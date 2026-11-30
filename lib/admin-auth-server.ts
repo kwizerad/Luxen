@@ -3,6 +3,41 @@ import { getAuthUserFromRequest } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isAdmin, isStrictlyStudentEmail } from "@/lib/permissions";
 import { DEFAULT_ADMIN_EMAIL } from "@/lib/server-config";
+import { CACHE_KEYS, invalidateCache } from "@/lib/server-cache";
+
+export const DEFAULT_HIDDEN_ADMIN_NAME = "Navo's Admin";
+const ADMIN_REVEAL_NAME_KEY = "admin_reveal_name";
+
+export async function isAdminNameRevealed(): Promise<boolean> {
+  try {
+    const adminClient = createAdminClient();
+    const { data } = await adminClient
+      .from("system_config")
+      .select("value")
+      .eq("key", ADMIN_REVEAL_NAME_KEY)
+      .maybeSingle();
+    return data?.value === "true";
+  } catch {
+    return false;
+  }
+}
+
+export async function setAdminNameRevealed(reveal: boolean): Promise<boolean> {
+  const adminClient = createAdminClient();
+  const nextVal = reveal ? "true" : "false";
+  const { error } = await adminClient.from("system_config").upsert(
+    {
+      key: ADMIN_REVEAL_NAME_KEY,
+      value: nextVal,
+      description: "Whether Admin's real profile name is revealed to students in Agora & chat",
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: "key" }
+  );
+  if (error) throw error;
+  invalidateCache(CACHE_KEYS.SYSTEM_CONFIG_ALL);
+  return reveal;
+}
 
 export async function verifyAdminRequest(request: NextRequest) {
   const user = await getAuthUserFromRequest(request);
@@ -57,9 +92,10 @@ export async function checkUserIdIsAdmin(userId: string): Promise<boolean> {
   }
 }
 
-export async function getPrimaryAdminProfile() {
+export async function getPrimaryAdminProfile(options?: { includeRealName?: boolean }) {
   const adminClient = createAdminClient();
   const targetEmail = (process.env.NEXT_PUBLIC_ADMIN_EMAIL || DEFAULT_ADMIN_EMAIL).toLowerCase();
+  const revealed = options?.includeRealName ? true : await isAdminNameRevealed();
 
   // First try exact primary admin email
   const { data: exactAdmin } = await adminClient
@@ -72,12 +108,15 @@ export async function getPrimaryAdminProfile() {
   if (exactAdmin && !isStrictlyStudentEmail(exactAdmin.email)) {
     return {
       id: exactAdmin.id,
-      full_name: exactAdmin.full_name?.trim() || "Navo Admin",
-      username: exactAdmin.username?.trim() || "admin",
+      full_name: revealed
+        ? exactAdmin.full_name?.trim() || DEFAULT_HIDDEN_ADMIN_NAME
+        : DEFAULT_HIDDEN_ADMIN_NAME,
+      username: revealed ? exactAdmin.username?.trim() || "admin" : "admin",
       avatar_url: exactAdmin.avatar_url || undefined,
       last_seen: exactAdmin.last_seen || undefined,
-      email: exactAdmin.email || undefined,
+      email: undefined,
       is_admin_friend: true as const,
+      is_name_revealed: revealed,
     };
   }
 
@@ -94,11 +133,14 @@ export async function getPrimaryAdminProfile() {
 
   return {
     id: validAdmin.id,
-    full_name: validAdmin.full_name?.trim() || "Navo Admin",
-    username: validAdmin.username?.trim() || "admin",
+    full_name: revealed
+      ? validAdmin.full_name?.trim() || DEFAULT_HIDDEN_ADMIN_NAME
+      : DEFAULT_HIDDEN_ADMIN_NAME,
+    username: revealed ? validAdmin.username?.trim() || "admin" : "admin",
     avatar_url: validAdmin.avatar_url || undefined,
     last_seen: validAdmin.last_seen || undefined,
-    email: validAdmin.email || undefined,
+    email: undefined,
     is_admin_friend: true as const,
+    is_name_revealed: revealed,
   };
 }

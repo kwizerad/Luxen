@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { checkUserIdIsAdmin } from "@/lib/admin-auth-server";
+import {
+  checkUserIdIsAdmin,
+  DEFAULT_HIDDEN_ADMIN_NAME,
+  isAdminNameRevealed,
+} from "@/lib/admin-auth-server";
 
 export const dynamic = "force-dynamic";
 
@@ -15,6 +19,7 @@ export async function GET(request: NextRequest) {
     }
 
     const adminClient = createAdminClient();
+    const revealAdminName = await isAdminNameRevealed();
 
     const { data: asDriver, error: driverErr } = await adminClient
       .from("chat_conversations")
@@ -32,19 +37,31 @@ export async function GET(request: NextRequest) {
 
     if (studentErr) throw studentErr;
 
+    const formatOtherParty = (party: any) => {
+      if (!party) return null;
+      const partyIsAdmin = party.role?.toLowerCase() === "admin";
+      if (!partyIsAdmin) {
+        return { ...party, is_admin_friend: false };
+      }
+      return {
+        ...party,
+        full_name: revealAdminName
+          ? party.full_name?.trim() || DEFAULT_HIDDEN_ADMIN_NAME
+          : DEFAULT_HIDDEN_ADMIN_NAME,
+        username: revealAdminName ? party.username?.trim() || "admin" : "admin",
+        is_admin_friend: true,
+      };
+    };
+
     const all = [
       ...(asDriver || []).map((c: any) => ({
         ...c,
-        other_party: c.student
-          ? { ...c.student, is_admin_friend: c.student.role?.toLowerCase() === "admin" }
-          : null,
+        other_party: formatOtherParty(c.student),
         role: "peer",
       })),
       ...(asStudent || []).map((c: any) => ({
         ...c,
-        other_party: c.driver
-          ? { ...c.driver, is_admin_friend: c.driver.role?.toLowerCase() === "admin" }
-          : null,
+        other_party: formatOtherParty(c.driver),
         role: "student",
       })),
     ].sort((a, b) => new Date(b.last_message_at).getTime() - new Date(a.last_message_at).getTime());

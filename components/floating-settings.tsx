@@ -52,25 +52,37 @@ export function FloatingSettings() {
   };
 
   const [isExamActive, setIsExamActive] = useState(false);
+  const [isChatOverlayHidden, setIsChatOverlayHidden] = useState(false);
   const currentTheme = theme ?? "light";
 
   useEffect(() => {
-    const checkExamActive = () => {
+    const checkOverlayState = () => {
       const hash = window.location.hash.replace(/^#/, "").split("?")[0];
       const isHashExam = pathname === "/dashboard" && (hash === "exam" || hash === "exams");
       const isActive = sessionStorage.getItem("exam-active") === "true" || isHashExam;
+      const isAgoraChat =
+        pathname === "/dashboard" &&
+        (hash === "classmates" ||
+          hash === "chat/conversation" ||
+          sessionStorage.getItem("chat-active") === "true" ||
+          sessionStorage.getItem("student-chat-active") === "true");
       setIsExamActive(isActive);
+      setIsChatOverlayHidden(isAgoraChat);
     };
-    checkExamActive();
-    window.addEventListener("exam-state-change", checkExamActive);
-    window.addEventListener("storage", checkExamActive);
-    window.addEventListener("hashchange", checkExamActive);
-    window.addEventListener("navo-hash-route-change", checkExamActive);
+    checkOverlayState();
+    window.addEventListener("exam-state-change", checkOverlayState);
+    window.addEventListener("chat-state-change", checkOverlayState);
+    window.addEventListener("student-chat-state-change", checkOverlayState);
+    window.addEventListener("storage", checkOverlayState);
+    window.addEventListener("hashchange", checkOverlayState);
+    window.addEventListener("navo-hash-route-change", checkOverlayState);
     return () => {
-      window.removeEventListener("exam-state-change", checkExamActive);
-      window.removeEventListener("storage", checkExamActive);
-      window.removeEventListener("hashchange", checkExamActive);
-      window.removeEventListener("navo-hash-route-change", checkExamActive);
+      window.removeEventListener("exam-state-change", checkOverlayState);
+      window.removeEventListener("chat-state-change", checkOverlayState);
+      window.removeEventListener("student-chat-state-change", checkOverlayState);
+      window.removeEventListener("storage", checkOverlayState);
+      window.removeEventListener("hashchange", checkOverlayState);
+      window.removeEventListener("navo-hash-route-change", checkOverlayState);
     };
   }, [pathname]);
 
@@ -212,7 +224,7 @@ export function FloatingSettings() {
     isExamActive ||
     (typeof window !== "undefined" && sessionStorage.getItem("exam-active") === "true");
 
-  if (isExamSessionActive) {
+  if (isExamSessionActive || isChatOverlayHidden) {
     return null;
   }
 

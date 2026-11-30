@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { getPrimaryAdminProfile } from "@/lib/admin-auth-server";
+import {
+  DEFAULT_HIDDEN_ADMIN_NAME,
+  getPrimaryAdminProfile,
+  isAdminNameRevealed,
+} from "@/lib/admin-auth-server";
 
 export const dynamic = "force-dynamic";
 
@@ -34,14 +38,24 @@ export async function GET(request: NextRequest) {
       r.sender_id === user.id ? r.receiver_id : r.sender_id
     );
 
+    const revealAdminName = await isAdminNameRevealed();
     let profileMap: Record<string, any> = {};
     if (otherUserIds.length > 0) {
       const { data: profiles } = await supabase
         .from("user_profiles")
-        .select("id, full_name, username, avatar_url, last_seen")
+        .select("id, full_name, username, avatar_url, last_seen, role")
         .in("id", otherUserIds);
       for (const p of profiles || []) {
-        profileMap[p.id] = p;
+        const isProfileAdmin = p.role?.toLowerCase() === "admin";
+        profileMap[p.id] =
+          isProfileAdmin && !revealAdminName
+            ? {
+                ...p,
+                full_name: DEFAULT_HIDDEN_ADMIN_NAME,
+                username: "admin",
+                is_admin_friend: true,
+              }
+            : p;
       }
     }
 

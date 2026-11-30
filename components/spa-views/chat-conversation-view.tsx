@@ -31,27 +31,12 @@ export function ChatConversationView({ navigate, params }: ChatConversationViewP
       setLoading(true);
 
       try {
-        const supabase = createClient();
-
-        const { data: conv } = await supabase
-          .from("chat_conversations")
-          .select("driver_id, student_id")
-          .eq("id", conversationId)
-          .single();
-
-        if (conv) {
-          const otherId = conv.driver_id === user.id ? conv.student_id : conv.driver_id;
-          const { data: profile } = await supabase
-            .from("user_profiles")
-            .select("id, full_name, username, avatar_url")
-            .eq("id", otherId)
-            .maybeSingle();
-          setOtherParty(profile);
-        }
-
-        // Fetch messages via API route (handles delivered_at marking and error recovery)
+        // Fetch messages & masked other_party via API route
         const msgRes = await fetch(`/api/chat/messages?conversation_id=${conversationId}`);
         const msgData = await msgRes.json();
+        if (msgData.other_party) {
+          setOtherParty(msgData.other_party);
+        }
         if (msgData.messages) {
           setMessages(msgData.messages as ChatMessage[]);
         }
@@ -149,7 +134,7 @@ export function ChatConversationView({ navigate, params }: ChatConversationViewP
   };
 
   return (
-    <div className="flex flex-col w-full h-[calc(100dvh-3.5rem-4rem-max(0.25rem,env(safe-area-inset-bottom,0px)))] sm:h-[calc(100dvh-4rem-4rem-max(0.25rem,env(safe-area-inset-bottom,0px)))] lg:h-[calc(100dvh-4rem)] overflow-hidden bg-background">
+    <div className="flex flex-col w-full h-[calc(100dvh-9.75rem-env(safe-area-inset-bottom,0px))] sm:h-[calc(100dvh-11.25rem)] overflow-hidden bg-background">
       {/* Header */}
       <div className="shrink-0 border-b px-4 py-2.5 flex items-center gap-3 bg-background">
         <button onClick={() => navigate("back", { fallback: "chat" })} className="rounded-lg p-1 hover:bg-muted" title={t("back") || "Back"}>
@@ -166,7 +151,7 @@ export function ChatConversationView({ navigate, params }: ChatConversationViewP
       </div>
 
       {/* Messages */}
-      <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-3 space-y-2">
+      <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto px-4 py-3 space-y-2">
         {loading ? (
           <ChatMessageBubblesSkeleton count={5} />
         ) : messages.filter((msg) => !(msg.message?.startsWith("🏆 ") && msg.message?.includes("exam together"))).length === 0 ? (
@@ -215,7 +200,7 @@ export function ChatConversationView({ navigate, params }: ChatConversationViewP
       </div>
 
       {/* Input */}
-      <div className="shrink-0 border-t bg-background px-3 py-2 flex items-center gap-2">
+      <div className="shrink-0 border-t bg-background px-3 pt-2 pb-2.5 sm:pb-3 flex items-center gap-2">
         <input
           type="text"
           value={newMessage}

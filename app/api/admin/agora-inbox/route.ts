@@ -1,6 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { getPrimaryAdminProfile, verifyAdminRequest } from "@/lib/admin-auth-server";
+import {
+  DEFAULT_HIDDEN_ADMIN_NAME,
+  getPrimaryAdminProfile,
+  isAdminNameRevealed,
+  setAdminNameRevealed,
+  verifyAdminRequest,
+} from "@/lib/admin-auth-server";
 
 export const dynamic = "force-dynamic";
 
@@ -163,10 +169,17 @@ export async function GET(request: NextRequest) {
         new Date(b.last_message_time || 0).getTime() - new Date(a.last_message_time || 0).getTime()
     );
 
+    const [revealAdminName, realAdminProfile] = await Promise.all([
+      isAdminNameRevealed(),
+      getPrimaryAdminProfile({ includeRealName: true }),
+    ]);
+
     return NextResponse.json({
       threads,
       primary_admin: primaryAdmin,
       admin_ids: adminIds,
+      reveal_admin_name: revealAdminName,
+      real_admin_name: realAdminProfile?.full_name || DEFAULT_HIDDEN_ADMIN_NAME,
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to load Agora inbox";
@@ -252,6 +265,39 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ message: inserted, status: "success" });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to send admin reply";
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+
+export async function PATCH(request: NextRequest) {
+  try {
+    const { user, isAdminUser } = await verifyAdminRequest(request);
+    if (!user) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    if (!isAdminUser) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body.reveal_admin_name !== "boolean") {
+      return NextResponse.json(
+        { error: "reveal_admin_name boolean is required" },
+        { status: 400 }
+      );
+    }
+
+    const saved = await setAdminNameRevealed(body.reveal_admin_name);
+    const realAdminProfile = await getPrimaryAdminProfile({ includeRealName: true });
+
+    return NextResponse.json({
+      reveal_admin_name: saved,
+      real_admin_name: realAdminProfile?.full_name || DEFAULT_HIDDEN_ADMIN_NAME,
+      status: "success",
+    });
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Failed to update Admin name visibility";
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }

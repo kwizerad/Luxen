@@ -1052,6 +1052,10 @@ export function ClassmatesView({ navigate, params }: ClassmatesViewProps) {
   const [loading, setLoading] = useState(!cachedData);
   const [friends, setFriends] = useState<FriendProfile[]>(cachedData?.friends || []);
   const [adminFriend, setAdminFriend] = useState<FriendProfile | null>(cachedData?.adminFriend ?? null);
+  const adminFriendRef = useRef<FriendProfile | null>(adminFriend);
+  useEffect(() => {
+    adminFriendRef.current = adminFriend;
+  }, [adminFriend]);
   const [classmates, setClassmates] = useState<FriendProfile[]>(cachedData?.classmates || []);
   const [requests, setRequests] = useState<ClassmateRequestWithProfile[]>(cachedData?.requests || []);
   const [sentRequestIds, setSentRequestIds] = useState<Map<string, string>>(
@@ -1444,14 +1448,23 @@ export function ClassmatesView({ navigate, params }: ClassmatesViewProps) {
             });
           });
 
-          // Fetch sender profile
-          const { data: senderProfile } = await supabase
-            .from("user_profiles")
-            .select("full_name, username")
-            .eq("id", newMsg.sender_id)
-            .maybeSingle();
+          const currentAdminFriend = adminFriendRef.current;
+          let senderName = "Friend";
+          if (currentAdminFriend && newMsg.sender_id === currentAdminFriend.id) {
+            senderName = currentAdminFriend.full_name || "Navo's Admin";
+          } else {
+            // Fetch sender profile
+            const { data: senderProfile } = await supabase
+              .from("user_profiles")
+              .select("full_name, username, role")
+              .eq("id", newMsg.sender_id)
+              .maybeSingle();
 
-          const senderName = senderProfile?.full_name || senderProfile?.username || "Friend";
+            const isSenderAdmin = senderProfile?.role?.toLowerCase() === "admin";
+            senderName = isSenderAdmin
+              ? currentAdminFriend?.full_name || "Navo's Admin"
+              : senderProfile?.full_name || senderProfile?.username || "Friend";
+          }
           setUnreadNotifications((prev) => {
             const filtered = prev.filter((n) => n.conversationId !== newMsg.conversation_id);
             return [...filtered, {
@@ -2180,7 +2193,7 @@ export function ClassmatesView({ navigate, params }: ClassmatesViewProps) {
   const adminMatchesSearch =
     Boolean(adminFriend) &&
     (!searchQuery ||
-      (adminFriend?.full_name || "Navo Admin").toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (adminFriend?.full_name || "Navo's Admin").toLowerCase().includes(searchQuery.toLowerCase()) ||
       (adminFriend?.username || "admin").toLowerCase().includes(searchQuery.toLowerCase()));
 
   if (loading) return <ClassmatesViewSkeleton />;
@@ -2222,9 +2235,15 @@ export function ClassmatesView({ navigate, params }: ClassmatesViewProps) {
   };
 
   return (
-    <div className="flex w-full h-[calc(100dvh-3.5rem-4rem-max(0.25rem,env(safe-area-inset-bottom,0px)))] sm:h-[calc(100dvh-4rem-4rem-max(0.25rem,env(safe-area-inset-bottom,0px)))] lg:h-[calc(100dvh-4rem)] overflow-hidden bg-background">
+    <div
+      className={`flex w-full overflow-hidden bg-background ${
+        selectedFriend
+          ? "h-[calc(100dvh-5.75rem-env(safe-area-inset-bottom,0px))] sm:h-[calc(100dvh-6.625rem)]"
+          : "h-[calc(100dvh-9.75rem-env(safe-area-inset-bottom,0px))] sm:h-[calc(100dvh-11.25rem)]"
+      }`}
+    >
       {/* Left Sidebar */}
-      <div className={`${selectedFriend || showRequestsPanel ? 'hidden sm:flex' : 'flex'} w-full sm:w-96 md:w-[400px] border-r flex flex-col bg-background h-full`}>
+      <div className={`${selectedFriend || showRequestsPanel ? 'hidden sm:flex' : 'flex'} w-full sm:w-96 md:w-[400px] border-r flex-col bg-background h-full min-h-0`}>
         {/* Tab Switcher + Visibility */}
         <div className="px-3 py-2 border-b space-y-2">
           <div className="flex items-center justify-between gap-1">
@@ -2414,7 +2433,7 @@ export function ClassmatesView({ navigate, params }: ClassmatesViewProps) {
                               : "text-zinc-900 dark:text-zinc-100"
                           }`}
                         >
-                          {adminFriend.full_name || "Navo Admin"}
+                          {adminFriend.full_name || "Navo's Admin"}
                         </p>
                         <span
                           className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md shrink-0 ${
@@ -2633,7 +2652,7 @@ export function ClassmatesView({ navigate, params }: ClassmatesViewProps) {
       </div>
 
       {/* Right Panel — Chat & Friend Requests */}
-      <div className={`${selectedFriend || showRequestsPanel ? 'flex' : 'hidden sm:flex'} flex-1 flex-col bg-background h-full overflow-hidden`}>
+      <div className={`${selectedFriend || showRequestsPanel ? 'flex' : 'hidden sm:flex'} flex-1 flex-col bg-background h-full min-h-0 overflow-hidden`}>
         {!selectedFriend ? (
           pendingReceivedRequests.length > 0 ? (
             <div className="flex-1 flex flex-col overflow-y-auto bg-gradient-to-br from-indigo-50/95 via-sky-50/70 to-slate-100 dark:from-[#0e192d] dark:via-[#12203b] dark:to-[#0b1323]">
@@ -2813,7 +2832,9 @@ export function ClassmatesView({ navigate, params }: ClassmatesViewProps) {
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2">
                   <h2 className="font-bold text-sm truncate">
-                    {selectedFriend.full_name || selectedFriend.username}
+                    {selectedFriend.is_admin_friend
+                      ? selectedFriend.full_name || "Navo's Admin"
+                      : selectedFriend.full_name || selectedFriend.username}
                   </h2>
                   {selectedFriend.is_admin_friend && (
                     <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-600 text-white shrink-0">
@@ -2855,7 +2876,7 @@ export function ClassmatesView({ navigate, params }: ClassmatesViewProps) {
             )}
 
             {/* Messages */}
-            <div ref={scrollRef} className="relative flex-1 overflow-y-auto px-4 py-4 space-y-3">
+            <div ref={scrollRef} className="relative flex-1 min-h-0 overflow-y-auto px-4 py-4 space-y-3">
               {/* Floating Reaction Animation Burst */}
               {floatingReactions.length > 0 && (
                 <div className="pointer-events-none absolute inset-x-0 bottom-16 z-30 flex justify-center items-center">
@@ -2995,7 +3016,7 @@ export function ClassmatesView({ navigate, params }: ClassmatesViewProps) {
             )}
 
             {/* Message Input */}
-            <div className="shrink-0 border-t bg-background px-3 py-2 flex items-center gap-2">
+            <div className="shrink-0 border-t bg-background px-3 pt-2 pb-2.5 sm:pb-3 flex items-center gap-2">
               {groupExamEnabled && !selectedFriend.is_admin_friend && (
               <button
                 onClick={openInviteModal}

@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, Loader2, MessageSquare, RefreshCw, Send, ShieldCheck } from "lucide-react";
+import { ArrowLeft, Eye, EyeOff, Loader2, MessageSquare, RefreshCw, Send, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { authFetch } from "@/lib/e2e-crypto";
 import { createClient } from "@/lib/supabase/client";
@@ -43,6 +44,9 @@ export function AdminAgoraInbox() {
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [replyText, setReplyText] = useState("");
   const [sending, setSending] = useState(false);
+  const [revealAdminName, setRevealAdminName] = useState(false);
+  const [realAdminName, setRealAdminName] = useState("Navo's Admin");
+  const [togglingReveal, setTogglingReveal] = useState(false);
 
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -54,6 +58,12 @@ export function AdminAgoraInbox() {
       if (res.ok) {
         setThreads(data.threads || []);
         setAdminIds(data.admin_ids || []);
+        if (typeof data.reveal_admin_name === "boolean") {
+          setRevealAdminName(data.reveal_admin_name);
+        }
+        if (typeof data.real_admin_name === "string" && data.real_admin_name.trim()) {
+          setRealAdminName(data.real_admin_name);
+        }
       }
     } catch {
       toast.error("Failed to load Agora inbox");
@@ -61,6 +71,35 @@ export function AdminAgoraInbox() {
       setLoading(false);
     }
   }, []);
+
+  const handleToggleRevealName = async (nextValue: boolean) => {
+    setTogglingReveal(true);
+    const prevValue = revealAdminName;
+    setRevealAdminName(nextValue);
+    try {
+      const res = await authFetch("/api/admin/agora-inbox", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reveal_admin_name: nextValue }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || "Failed to update setting");
+      setRevealAdminName(Boolean(data.reveal_admin_name));
+      if (typeof data.real_admin_name === "string" && data.real_admin_name.trim()) {
+        setRealAdminName(data.real_admin_name);
+      }
+      toast.success(
+        data.reveal_admin_name
+          ? "Your name is now revealed to students"
+          : "Your name is hidden (shown as Navo's Admin)"
+      );
+    } catch (err: any) {
+      setRevealAdminName(prevValue);
+      toast.error(err?.message || "Failed to update name visibility");
+    } finally {
+      setTogglingReveal(false);
+    }
+  };
 
   useEffect(() => {
     void loadThreads();
@@ -165,7 +204,7 @@ export function AdminAgoraInbox() {
 
   return (
     <div className="admin-card border border-[var(--admin-border)] overflow-hidden">
-      <div className="p-5 sm:p-6 border-b border-[var(--admin-border)] flex items-center justify-between gap-3">
+      <div className="p-5 sm:p-6 border-b border-[var(--admin-border)] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <div className="p-2.5 rounded-xl bg-indigo-500/15 text-indigo-400 border border-indigo-500/25">
             <MessageSquare className="h-5 w-5" />
@@ -180,14 +219,39 @@ export function AdminAgoraInbox() {
               )}
             </h2>
             <p className="text-xs text-[var(--admin-muted)]">
-              Direct questions & issue reports sent by students to Navo Admin in Agora.
+              Direct questions & issue reports sent by students to Navo&apos;s Admin in Agora.
             </p>
           </div>
         </div>
-        <Button type="button" variant="outline" size="sm" onClick={() => void loadThreads()} disabled={loading}>
-          <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-          <span>Refresh</span>
-        </Button>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-3 px-3.5 py-2 rounded-xl border border-[var(--admin-border)] bg-[var(--admin-input-bg)]">
+            <div className="flex items-center gap-2 text-xs">
+              {revealAdminName ? (
+                <Eye className="h-4 w-4 text-emerald-400 shrink-0" />
+              ) : (
+                <EyeOff className="h-4 w-4 text-amber-400 shrink-0" />
+              )}
+              <div className="leading-tight">
+                <p className="font-semibold text-[var(--admin-text)]">
+                  {revealAdminName ? `Visible: ${realAdminName}` : "Hidden: Navo's Admin"}
+                </p>
+                <p className="text-[11px] text-[var(--admin-muted)]">
+                  {revealAdminName ? "Students see your real name" : "Students see Navo's Admin"}
+                </p>
+              </div>
+            </div>
+            <Switch
+              checked={revealAdminName}
+              disabled={togglingReveal || loading}
+              onCheckedChange={(checked) => void handleToggleRevealName(checked)}
+              aria-label="Reveal Admin Name"
+            />
+          </div>
+          <Button type="button" variant="outline" size="sm" onClick={() => void loadThreads()} disabled={loading}>
+            <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+            <span>Refresh</span>
+          </Button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-[320px_1fr] min-h-[420px] max-h-[540px]">

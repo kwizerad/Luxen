@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import {
+  DEFAULT_HIDDEN_ADMIN_NAME,
+  isAdminNameRevealed,
+} from "@/lib/admin-auth-server";
 
 export const dynamic = "force-dynamic";
 
@@ -62,7 +66,32 @@ export async function GET(request: NextRequest) {
       // delivered_at column may not exist yet — ignore
     }
 
-    return NextResponse.json({ messages: messages || [] });
+    const otherUserId = conv.driver_id === user.id ? conv.student_id : conv.driver_id;
+    const [{ data: otherRawProfile }, revealAdminName] = await Promise.all([
+      adminClient
+        .from("user_profiles")
+        .select("id, full_name, username, avatar_url, role")
+        .eq("id", otherUserId)
+        .maybeSingle(),
+      isAdminNameRevealed(),
+    ]);
+
+    const otherIsAdmin = otherRawProfile?.role?.toLowerCase() === "admin";
+    const otherParty = otherRawProfile
+      ? {
+          id: otherRawProfile.id,
+          full_name:
+            otherIsAdmin && !revealAdminName
+              ? DEFAULT_HIDDEN_ADMIN_NAME
+              : otherRawProfile.full_name,
+          username:
+            otherIsAdmin && !revealAdminName ? "admin" : otherRawProfile.username,
+          avatar_url: otherRawProfile.avatar_url,
+          is_admin_friend: otherIsAdmin,
+        }
+      : null;
+
+    return NextResponse.json({ messages: messages || [], other_party: otherParty });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to fetch messages.";
     return NextResponse.json({ error: message }, { status: 500 });
