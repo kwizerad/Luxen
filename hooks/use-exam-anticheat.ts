@@ -344,7 +344,16 @@ export function useExamAnticheat({
       }
     };
 
+    const isEditableInsideDialog = (target: EventTarget | null) => {
+      if (!(target instanceof HTMLElement)) return false;
+      return (
+        isInsideDialog(target) &&
+        (target.tagName === "TEXTAREA" || target.tagName === "INPUT" || target.isContentEditable)
+      );
+    };
+
     const handleCopy = (e: ClipboardEvent) => {
+      if (isEditableInsideDialog(e.target)) return;
       if (!securitySettings.violationMeasuresEnabled || !securitySettings.copyPasteEnabled) return;
       e.preventDefault();
       e.stopPropagation();
@@ -352,6 +361,7 @@ export function useExamAnticheat({
     };
 
     const handlePaste = (e: ClipboardEvent) => {
+      if (isEditableInsideDialog(e.target)) return;
       if (!securitySettings.violationMeasuresEnabled || !securitySettings.copyPasteEnabled) return;
       e.preventDefault();
       e.stopPropagation();
@@ -359,6 +369,7 @@ export function useExamAnticheat({
     };
 
     const handleCut = (e: ClipboardEvent) => {
+      if (isEditableInsideDialog(e.target)) return;
       if (!securitySettings.violationMeasuresEnabled || !securitySettings.copyPasteEnabled) return;
       e.preventDefault();
       e.stopPropagation();
@@ -366,6 +377,7 @@ export function useExamAnticheat({
     };
 
     const handleSelectStart = (e: Event) => {
+      if (isEditableInsideDialog(e.target)) return;
       if (securitySettings.violationMeasuresEnabled && securitySettings.copyPasteEnabled) {
         e.preventDefault();
         e.stopPropagation();

@@ -23,6 +23,7 @@ import {
   Users,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
   Dialog,
@@ -182,15 +183,26 @@ export function OSExamWorkspace({
 
   const [flaggedQuestionIds, setFlaggedQuestionIds] = useState<Set<string>>(() => new Set());
   const [flagModalOpen, setFlagModalOpen] = useState(false);
+  const [flagTargetQuestion, setFlagTargetQuestion] = useState<TakeExamQuestion | null>(null);
   const [flagDescription, setFlagDescription] = useState("");
   const [submittingFlag, setSubmittingFlag] = useState(false);
 
   const reportHeading = getQuestionReportHeading(language);
+  const reportFieldLabel = isRw
+    ? "Sobanura ikibazo"
+    : isFr
+    ? "Description du problème"
+    : "Issue description";
   const reportPlaceholder = isRw
     ? "Sobanura ikibazo kiri kuri iki kibazo..."
     : isFr
     ? "Décrivez le problème avec cette question..."
     : "Describe what is wrong with this question...";
+  const reportHelperText = isRw
+    ? "Ubutumwa buhita bugera kuri Admin kugira ngo agikosore."
+    : isFr
+    ? "Votre signalement sera envoyé directement à l'administrateur."
+    : "Your note is sent directly to the Admin for review.";
   const reportSuccessMsg = isRw
     ? "Ikibazo cyoherejwe kuri Admin. Murakoze!"
     : isFr
@@ -199,22 +211,24 @@ export function OSExamWorkspace({
 
   const handleOpenFlagModal = () => {
     if (!activeQuestion) return;
+    setFlagTargetQuestion(activeQuestion);
     setFlagDescription("");
     setFlagModalOpen(true);
   };
 
   const handleSubmitFlag = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeQuestion || !flagDescription.trim() || submittingFlag) return;
+    const targetQuestion = flagTargetQuestion || activeQuestion;
+    if (!targetQuestion || !flagDescription.trim() || submittingFlag) return;
     setSubmittingFlag(true);
     try {
       const res = await authFetch("/api/exam-question-reports", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          question_id: activeQuestion.id,
+          question_id: targetQuestion.id,
           category_id: exam.categoryId || "",
-          question_text: activeQuestion.question || "",
+          question_text: targetQuestion.question || "",
           exam_language: examLanguage || language,
           description: flagDescription.trim(),
         }),
@@ -225,11 +239,12 @@ export function OSExamWorkspace({
       }
       setFlaggedQuestionIds((prev) => {
         const next = new Set(prev);
-        next.add(activeQuestion.id);
+        next.add(targetQuestion.id);
         return next;
       });
       toast.success(reportSuccessMsg);
       setFlagModalOpen(false);
+      setFlagTargetQuestion(null);
       setFlagDescription("");
     } catch (err: any) {
       toast.error(err?.message || "Failed to send report");
@@ -1008,33 +1023,57 @@ export function OSExamWorkspace({
         </DialogContent>
       </Dialog>
       {/* Question Report Modal ("Ni kibazo iki?") — Solid Non-Transparent */}
-      <Dialog open={flagModalOpen} onOpenChange={setFlagModalOpen}>
+      <Dialog
+        open={flagModalOpen}
+        onOpenChange={(open) => {
+          setFlagModalOpen(open);
+          if (!open) {
+            setFlagTargetQuestion(null);
+          }
+        }}
+      >
         <DialogContent className="max-w-md !bg-white dark:!bg-[#111318] border border-zinc-200 dark:border-zinc-800 shadow-2xl rounded-2xl text-zinc-900 dark:text-zinc-100">
-          <DialogHeader>
+          <DialogHeader className="flex-col sm:flex-col items-start text-left gap-1.5 pr-6">
             <DialogTitle className="flex items-center gap-2 text-base sm:text-lg font-bold text-zinc-900 dark:text-zinc-50">
               <span className="h-8 w-8 rounded-lg bg-red-600 text-white flex items-center justify-center shrink-0">
                 <Flag className="h-4 w-4" />
               </span>
               <span>{reportHeading}</span>
             </DialogTitle>
-            {activeQuestion?.question && (
-              <DialogDescription className="text-xs text-zinc-600 dark:text-zinc-400 line-clamp-2 pt-1">
-                {activeQuestion.question}
+            {(flagTargetQuestion || activeQuestion)?.question && (
+              <DialogDescription className="text-xs text-zinc-600 dark:text-zinc-400 line-clamp-2 pt-1 text-left">
+                {(flagTargetQuestion || activeQuestion)?.question}
               </DialogDescription>
             )}
           </DialogHeader>
 
           <form onSubmit={handleSubmitFlag} className="space-y-4">
-            <Textarea
-              value={flagDescription}
-              onChange={(e) => setFlagDescription(e.target.value)}
-              placeholder={reportPlaceholder}
-              rows={4}
-              required
-              maxLength={1000}
-              disabled={submittingFlag}
-              className="!bg-zinc-50 dark:!bg-[#181B22] border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400"
-            />
+            <div className="space-y-1.5">
+              <Label
+                htmlFor="question-report-description"
+                className="text-xs font-semibold text-zinc-800 dark:text-zinc-200"
+              >
+                {reportFieldLabel}
+              </Label>
+              <Textarea
+                id="question-report-description"
+                name="description"
+                autoFocus
+                value={flagDescription}
+                onChange={(e) => setFlagDescription(e.target.value)}
+                onKeyDown={(e) => e.stopPropagation()}
+                placeholder={reportPlaceholder}
+                rows={4}
+                required
+                maxLength={1000}
+                disabled={submittingFlag}
+                className="min-h-[110px] w-full select-text !bg-zinc-50 dark:!bg-[#181B22] border border-zinc-300 dark:border-zinc-700 text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus-visible:ring-red-500/40"
+              />
+              <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-500 dark:text-zinc-400">
+                <span>{reportHelperText}</span>
+                <span className="tabular-nums shrink-0">{flagDescription.length}/1000</span>
+              </div>
+            </div>
             <DialogFooter className="gap-2">
               <Button
                 type="button"

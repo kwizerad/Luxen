@@ -57,32 +57,61 @@ export function FloatingSettings() {
 
   useEffect(() => {
     const checkOverlayState = () => {
-      const hash = window.location.hash.replace(/^#/, "").split("?")[0];
-      const isHashExam = pathname === "/dashboard" && (hash === "exam" || hash === "exams");
-      const isActive = sessionStorage.getItem("exam-active") === "true" || isHashExam;
-      const isAgoraChat =
-        pathname === "/dashboard" &&
+      const currentPath = (window.location.pathname || pathname || "").toLowerCase();
+      const hash = window.location.hash.replace(/^#/, "").split("?")[0].toLowerCase();
+      const isHashExam =
+        currentPath === "/dashboard" &&
+        (hash === "exam" || hash === "exams" || hash === "services/group-exam");
+      const isExamPage =
+        currentPath === "/exam" ||
+        currentPath.startsWith("/exam/") ||
+        currentPath.startsWith("/guest-exam");
+      const isActive =
+        sessionStorage.getItem("exam-active") === "true" ||
+        sessionStorage.getItem("waiting-chamber-active") === "true" ||
+        sessionStorage.getItem("group-creation-active") === "true" ||
+        isHashExam ||
+        isExamPage;
+
+      const isStudentAgora =
+        currentPath === "/dashboard" &&
         (hash === "classmates" ||
-          hash === "chat/conversation" ||
-          sessionStorage.getItem("chat-active") === "true" ||
-          sessionStorage.getItem("student-chat-active") === "true");
+          hash.startsWith("classmates/") ||
+          hash === "chat" ||
+          hash.startsWith("chat/") ||
+          hash === "agora");
+      const isAdminAgora =
+        currentPath.startsWith("/admin/notifications") ||
+        currentPath.startsWith("/admin/agora");
+      const isAgoraChat =
+        isStudentAgora ||
+        isAdminAgora ||
+        sessionStorage.getItem("chat-active") === "true" ||
+        sessionStorage.getItem("student-chat-active") === "true";
+
       setIsExamActive(isActive);
       setIsChatOverlayHidden(isAgoraChat);
     };
     checkOverlayState();
     window.addEventListener("exam-state-change", checkOverlayState);
+    window.addEventListener("group-creation-state-change", checkOverlayState);
     window.addEventListener("chat-state-change", checkOverlayState);
     window.addEventListener("student-chat-state-change", checkOverlayState);
     window.addEventListener("storage", checkOverlayState);
     window.addEventListener("hashchange", checkOverlayState);
+    window.addEventListener("popstate", checkOverlayState);
     window.addEventListener("navo-hash-route-change", checkOverlayState);
+    window.addEventListener("luxen:admin-spa-navigate", checkOverlayState);
     return () => {
       window.removeEventListener("exam-state-change", checkOverlayState);
+      window.removeEventListener("group-creation-state-change", checkOverlayState);
       window.removeEventListener("chat-state-change", checkOverlayState);
       window.removeEventListener("student-chat-state-change", checkOverlayState);
       window.removeEventListener("storage", checkOverlayState);
       window.removeEventListener("hashchange", checkOverlayState);
+      window.removeEventListener("popstate", checkOverlayState);
       window.removeEventListener("navo-hash-route-change", checkOverlayState);
+      window.removeEventListener("luxen:admin-spa-navigate", checkOverlayState);
     };
   }, [pathname]);
 
@@ -220,11 +249,19 @@ export function FloatingSettings() {
     }
   };
 
+  const lowerPath = (pathname || "").toLowerCase();
+  const isImmediateHiddenRoute =
+    lowerPath === "/exam" ||
+    lowerPath.startsWith("/exam/") ||
+    lowerPath.startsWith("/guest-exam") ||
+    lowerPath.startsWith("/admin/notifications") ||
+    lowerPath.startsWith("/admin/agora");
+
   const isExamSessionActive =
     isExamActive ||
     (typeof window !== "undefined" && sessionStorage.getItem("exam-active") === "true");
 
-  if (isExamSessionActive || isChatOverlayHidden) {
+  if (isExamSessionActive || isChatOverlayHidden || isImmediateHiddenRoute) {
     return null;
   }
 

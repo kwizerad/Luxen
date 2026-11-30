@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { Lightbulb, X } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
@@ -55,34 +55,25 @@ export function DidYouKnowWidget() {
   const [activeIndex, setActiveIndex] = useState(0);
   const [widgetClosed, setWidgetClosed] = useState(false);
   const [popoutOpen, setPopoutOpen] = useState(false);
+  const [gifLoadFailed, setGifLoadFailed] = useState(false);
+
+  const lastFetchedAtRef = useRef<number>(0);
 
   const userScope = user?.id || "guest";
   const widgetDismissKey = `navo_waruziko_widget_closed_${userScope}`;
   const popoutSeenKey = `navo_waruziko_popout_seen_${userScope}`;
 
-  useEffect(() => {
-    let mounted = true;
-
-    try {
-      if (sessionStorage.getItem(widgetDismissKey) === "1") {
-        setWidgetClosed(true);
-      } else {
-        setWidgetClosed(false);
-      }
-    } catch {
-      // ignore storage errors
-    }
-
-    async function fetchActiveTips() {
+  const fetchActiveTips = useCallback(
+    async (isInitial: boolean) => {
       try {
+        lastFetchedAtRef.current = Date.now();
         const res = await fetch("/api/did-you-know", { cache: "no-store" });
         const data = await res.json();
-        if (!mounted) return;
         const list = Array.isArray(data?.tips) ? (data.tips as DidYouKnowTip[]) : [];
         setTips(list);
         setLoaded(true);
 
-        if (list.length > 0) {
+        if (isInitial && list.length > 0) {
           try {
             const alreadySeen = sessionStorage.getItem(popoutSeenKey) === "1";
             const widgetWasClosed = sessionStorage.getItem(widgetDismissKey) === "1";
@@ -94,16 +85,39 @@ export function DidYouKnowWidget() {
           }
         }
       } catch {
-        if (mounted) setLoaded(true);
+        setLoaded(true);
       }
+    },
+    [popoutSeenKey, widgetDismissKey]
+  );
+
+  useEffect(() => {
+    try {
+      if (sessionStorage.getItem(widgetDismissKey) === "1") {
+        setWidgetClosed(true);
+      } else {
+        setWidgetClosed(false);
+      }
+    } catch {
+      // ignore storage errors
     }
 
-    void fetchActiveTips();
+    void fetchActiveTips(true);
 
-    return () => {
-      mounted = false;
+    const handleRefreshIfStale = () => {
+      if (document.visibilityState === "hidden") return;
+      if (Date.now() - lastFetchedAtRef.current > 15_000) {
+        void fetchActiveTips(false);
+      }
     };
-  }, [popoutSeenKey, widgetDismissKey]);
+
+    window.addEventListener("focus", handleRefreshIfStale);
+    document.addEventListener("visibilitychange", handleRefreshIfStale);
+    return () => {
+      window.removeEventListener("focus", handleRefreshIfStale);
+      document.removeEventListener("visibilitychange", handleRefreshIfStale);
+    };
+  }, [fetchActiveTips, widgetDismissKey]);
 
   // Gently rotate automatically if Admin published multiple tips (view-only, no controls)
   useEffect(() => {
@@ -123,6 +137,10 @@ export function DidYouKnowWidget() {
     () => sanitizeSafeImageUrl(currentTip?.gif_url),
     [currentTip?.gif_url]
   );
+
+  useEffect(() => {
+    setGifLoadFailed(false);
+  }, [currentTip?.id, safeGifUrl]);
 
   const heading = getWaruzikoHeading(language);
 
@@ -149,6 +167,9 @@ export function DidYouKnowWidget() {
   if (!loaded || !currentTip) {
     return null;
   }
+
+  const showGif = Boolean(safeGifUrl && !gifLoadFailed);
+  const hasAssets = Boolean(currentTip.emoji || showGif);
 
   return (
     <>
@@ -186,10 +207,10 @@ export function DidYouKnowWidget() {
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.2 }}
-              className="flex flex-col sm:flex-row sm:items-center gap-3.5"
+              className="flex flex-row items-center gap-3.5"
             >
-              {(currentTip.emoji || safeGifUrl) && (
-                <div className="flex items-center gap-3 shrink-0">
+              {hasAssets && (
+                <div className="flex items-center gap-2.5 shrink-0">
                   {currentTip.emoji && (
                     <div className="h-12 w-12 rounded-xl bg-zinc-100 dark:bg-[#181B22] border border-zinc-200 dark:border-zinc-800 flex items-center justify-center shrink-0">
                       <AnimatedTipEmoji
@@ -198,13 +219,14 @@ export function DidYouKnowWidget() {
                       />
                     </div>
                   )}
-                  {safeGifUrl && (
-                    <div className="rounded-xl overflow-hidden border border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-[#181B22] shrink-0">
+                  {showGif && (
+                    <div className="rounded-xl overflow-hidden border border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-[#181B22] shrink-0 p-0.5">
                       <img
                         src={safeGifUrl}
                         alt=""
                         referrerPolicy="no-referrer"
-                        className="h-16 sm:h-20 w-auto max-w-[160px] object-cover block"
+                        onError={() => setGifLoadFailed(true)}
+                        className="h-14 sm:h-16 w-auto max-w-[110px] sm:max-w-[150px] object-contain block rounded-lg"
                       />
                     </div>
                   )}
@@ -264,13 +286,14 @@ export function DidYouKnowWidget() {
               </div>
 
               <div className="space-y-3.5">
-                {safeGifUrl && (
-                  <div className="w-full rounded-xl overflow-hidden border border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-[#181B22] flex items-center justify-center">
+                {showGif && (
+                  <div className="w-full rounded-xl overflow-hidden border border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-[#181B22] flex items-center justify-center p-1">
                     <img
                       src={safeGifUrl}
                       alt=""
                       referrerPolicy="no-referrer"
-                      className="w-full max-h-52 object-contain block"
+                      onError={() => setGifLoadFailed(true)}
+                      className="w-full max-h-52 object-contain block rounded-lg"
                     />
                   </div>
                 )}

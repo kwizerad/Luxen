@@ -98,7 +98,14 @@ export async function POST(request: NextRequest) {
     const emojiAnimation: EmojiAnimationPreset = VALID_ANIMATIONS.includes(rawAnim as EmojiAnimationPreset)
       ? (rawAnim as EmojiAnimationPreset)
       : "float";
-    const gifUrl = sanitizeSafeImageUrl(typeof body.gif_url === "string" ? body.gif_url : "");
+    const rawGifUrl = typeof body.gif_url === "string" ? body.gif_url.trim() : "";
+    const gifUrl = sanitizeSafeImageUrl(rawGifUrl);
+    if (rawGifUrl && !gifUrl) {
+      return NextResponse.json(
+        { error: "GIF URL must be a valid http(s):// URL or / path" },
+        { status: 400 }
+      );
+    }
     const isActive = body.is_active !== false;
 
     const now = new Date().toISOString();
@@ -169,9 +176,14 @@ export async function PATCH(request: NextRequest) {
       const nextAnim: EmojiAnimationPreset = VALID_ANIMATIONS.includes(rawAnim as EmojiAnimationPreset)
         ? (rawAnim as EmojiAnimationPreset)
         : tip.emoji_animation;
+      const rawNextGif =
+        body.gif_url !== undefined && typeof body.gif_url === "string" ? body.gif_url.trim() : null;
+      if (rawNextGif && !sanitizeSafeImageUrl(rawNextGif)) {
+        throw new Error("INVALID_GIF_URL");
+      }
       const nextGifUrl =
         body.gif_url !== undefined
-          ? sanitizeSafeImageUrl(typeof body.gif_url === "string" ? body.gif_url : "") || undefined
+          ? sanitizeSafeImageUrl(rawNextGif || "") || undefined
           : tip.gif_url;
       const nextActive = typeof body.is_active === "boolean" ? body.is_active : tip.is_active;
 
@@ -190,6 +202,12 @@ export async function PATCH(request: NextRequest) {
     await writeTips(updated);
     return NextResponse.json({ tips: updated });
   } catch (error) {
+    if (error instanceof Error && error.message === "INVALID_GIF_URL") {
+      return NextResponse.json(
+        { error: "GIF URL must be a valid http(s):// URL or / path" },
+        { status: 400 }
+      );
+    }
     const message = error instanceof Error ? error.message : "Failed to update tip";
     return NextResponse.json({ error: message }, { status: 500 });
   }

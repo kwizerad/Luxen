@@ -270,11 +270,19 @@ export function useExamSecurity({
       }
     };
 
+    const isEditableInsideDialog = (target: EventTarget | null) => {
+      if (!(target instanceof HTMLElement)) return false;
+      return (
+        isInsideDialog(target) &&
+        (target.tagName === "TEXTAREA" || target.tagName === "INPUT" || target.isContentEditable)
+      );
+    };
+
     const handleKeyDown = (e: KeyboardEvent) => {
       const ctrlOrCmd = e.ctrlKey || e.metaKey;
 
-      // Unconditionally block Copy / Paste / Cut / Select-All keyboard shortcuts during exam
-      if (ctrlOrCmd && ["c", "C", "v", "V", "x", "X", "a", "A"].includes(e.key)) {
+      // Unconditionally block Copy / Paste / Cut / Select-All keyboard shortcuts during exam (except inside dialog text inputs)
+      if (!isEditableInsideDialog(e.target) && ctrlOrCmd && ["c", "C", "v", "V", "x", "X", "a", "A"].includes(e.key)) {
         e.preventDefault();
         e.stopPropagation();
         e.stopImmediatePropagation();
@@ -403,6 +411,11 @@ export function useExamSecurity({
         }
       }
 
+      // Allow normal typing inside dialog textareas/inputs (only blocking devtools/tab switching above)
+      if (isEditableInsideDialog(e.target) && !ctrlOrCmd && !e.altKey) {
+        return;
+      }
+
       // All other keys are blocked — only arrow keys are allowed for navigation
       e.preventDefault();
       e.stopPropagation();
@@ -452,12 +465,14 @@ export function useExamSecurity({
     };
 
     const handleSelectStart = (e: Event) => {
+      if (isEditableInsideDialog(e.target)) return;
       e.preventDefault();
       e.stopPropagation();
       return false;
     };
 
     const handleMouseDown = (e: MouseEvent) => {
+      if (isEditableInsideDialog(e.target)) return;
       if (e.detail > 1) {
         e.preventDefault();
         return false;
