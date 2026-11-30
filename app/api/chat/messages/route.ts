@@ -20,7 +20,9 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: "Conversation ID is required" }, { status: 400 });
     }
 
-    const { data: conv } = await supabase
+    const adminClient = createAdminClient();
+
+    const { data: conv } = await adminClient
       .from("chat_conversations")
       .select("driver_id, student_id")
       .eq("id", conversationId)
@@ -34,7 +36,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 403 });
     }
 
-    const { data: messages, error } = await supabase
+    const { data: messages, error } = await adminClient
       .from("chat_messages")
       .select("*")
       .eq("conversation_id", conversationId)
@@ -44,14 +46,13 @@ export async function GET(request: NextRequest) {
     if (error) throw error;
 
     // Mark received messages as delivered (sender sees double tick)
-    // Use try/catch so this doesn't block message fetching if delivered_at column doesn't exist yet
     try {
       const receivedMsgIds = (messages || [])
         .filter((m: any) => m.sender_id !== user.id && !m.delivered_at)
         .map((m: any) => m.id);
 
       if (receivedMsgIds.length > 0) {
-        await supabase
+        await adminClient
           .from("chat_messages")
           .update({ delivered_at: new Date().toISOString() })
           .in("id", receivedMsgIds)
@@ -80,13 +81,14 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     const { conversation_id, message } = body;
 
-    if (!conversation_id || !message) {
+    if (!conversation_id || typeof message !== "string" || !message.trim()) {
       return NextResponse.json(
         { error: "Conversation ID and message are required" },
         { status: 400 }
       );
     }
 
+    const cleanMessage = message.trim().slice(0, 2000);
     const adminClient = createAdminClient();
 
     const { data: conv } = await adminClient
@@ -105,7 +107,7 @@ export async function POST(request: NextRequest) {
 
     const { data: msg, error } = await adminClient
       .from("chat_messages")
-      .insert([{ conversation_id, sender_id: user.id, message }])
+      .insert([{ conversation_id, sender_id: user.id, message: cleanMessage }])
       .select()
       .single();
 
@@ -139,7 +141,9 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ error: "Conversation ID is required" }, { status: 400 });
     }
 
-    const { data: conv } = await supabase
+    const adminClient = createAdminClient();
+
+    const { data: conv } = await adminClient
       .from("chat_conversations")
       .select("driver_id, student_id")
       .eq("id", conversation_id)
@@ -155,7 +159,7 @@ export async function PATCH(request: NextRequest) {
 
     // Update read status — try with delivered_at first, fall back without it
     let updateError: any = null;
-    const { error: err1 } = await supabase
+    const { error: err1 } = await adminClient
       .from("chat_messages")
       .update({ is_read: true, read_at: new Date().toISOString(), delivered_at: new Date().toISOString() })
       .eq("conversation_id", conversation_id)
@@ -164,7 +168,7 @@ export async function PATCH(request: NextRequest) {
 
     if (err1) {
       // delivered_at column may not exist — try without it
-      const { error: err2 } = await supabase
+      const { error: err2 } = await adminClient
         .from("chat_messages")
         .update({ is_read: true, read_at: new Date().toISOString() })
         .eq("conversation_id", conversation_id)

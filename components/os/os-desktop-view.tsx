@@ -16,6 +16,7 @@ import { getDashboardData, type ContinueLearningData } from "@/app/dashboard/act
 import { OSWallpaper } from "./os-wallpaper";
 import { AgoraIcon } from "@/components/ui/agora-icon";
 import { OSContextMenu } from "./os-context-menu";
+import { DidYouKnowWidget } from "./did-you-know-widget";
 import { useServiceVisibilityManager } from "@/hooks/useServiceVisibilityManager";
 import { usePendingFriendRequests } from "@/hooks/usePendingFriendRequests";
 
@@ -123,11 +124,11 @@ export function OSDesktopView({ navigate, onOpenSpotlight }: OSDesktopViewProps)
 
   return (
     <OSContextMenu navigate={navigate} onOpenSpotlight={onOpenSpotlight}>
-      <div className="relative w-full h-full flex-1 p-3 sm:p-5 lg:p-6 flex flex-col justify-start select-none overflow-hidden min-h-0">
+      <div className="relative w-full h-full flex-1 p-3 sm:p-5 lg:p-6 pb-24 flex flex-col justify-start select-none overflow-y-auto min-h-0">
         {/* High-Aesthetic Luminous OS Wallpaper */}
         <OSWallpaper />
 
-        <div className="max-w-5xl mx-auto w-full pt-2 sm:pt-4">
+        <div className="relative z-10 max-w-5xl mx-auto w-full pt-2 sm:pt-4 space-y-5 sm:space-y-6">
           {/* Desktop Applications Grid */}
           <div className="space-y-4 sm:space-y-6">
             <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-4 gap-3 sm:gap-6 p-0.5 sm:p-1">
@@ -167,6 +168,9 @@ export function OSDesktopView({ navigate, onOpenSpotlight }: OSDesktopViewProps)
               })}
             </div>
           </div>
+
+          {/* Admin-Configured Waruziko? / Did You Know? Widget */}
+          <DidYouKnowWidget />
         </div>
       </div>
     </OSContextMenu>

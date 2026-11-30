@@ -32,6 +32,8 @@ import { createClient } from "@/lib/supabase/client";
 import { getCurrentUser } from "@/lib/auth-utils";
 import { canRead, canWrite, type User as PermUser } from "@/lib/permissions";
 import { AdminAnnouncementWidget } from "@/components/admin-announcement-widget";
+import { AdminDidYouKnowManager } from "@/components/admin/admin-did-you-know-manager";
+import { AdminAgoraInbox } from "@/components/admin/admin-agora-inbox";
 
 interface StudentItem {
   id: string;
@@ -271,6 +273,12 @@ export default function AdminNotificationsPage() {
 
       {/* Admin Announcement Creator Widget */}
       <AdminAnnouncementWidget isAdminMode={true} />
+
+      {/* Waruziko? / Did You Know Tips Manager */}
+      <AdminDidYouKnowManager readOnly={readOnly} />
+
+      {/* Agora Student Direct Support Inbox */}
+      <AdminAgoraInbox />
 
       {/* Broadcast Composer Card */}
       <div className="admin-card p-6 sm:p-8 border border-[var(--admin-border)]">

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import {
   AlertCircle,
   AlertTriangle,
@@ -13,6 +13,7 @@ import {
   Eye,
   EyeOff,
   FileText,
+  Flag,
   HelpCircle,
   Loader2,
   LogOut,
@@ -22,6 +23,7 @@ import {
   Users,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
 import {
   Dialog,
   DialogContent,
@@ -34,6 +36,9 @@ import { SmartImage, preloadImages } from "@/components/smart-image";
 import { QuestionTTSButton } from "@/components/course/question-tts-button";
 import { GroupExamLiveHUD } from "@/components/group-exam-live-hud";
 import { useLanguage } from "@/lib/language-context";
+import { authFetch } from "@/lib/e2e-crypto";
+import { getQuestionReportHeading } from "@/lib/navo-features";
+import { toast } from "sonner";
 import type { ExamQuestion } from "@/lib/database.types";
 import type { SecuritySettings } from "@/lib/security-config";
 import type { ViolationType } from "@/hooks/use-exam-anticheat";
@@ -174,6 +179,65 @@ export function OSExamWorkspace({
 
   const isRw = language === "Kinyarwanda" || language === "rw";
   const isFr = language === "French" || language === "fr";
+
+  const [flaggedQuestionIds, setFlaggedQuestionIds] = useState<Set<string>>(() => new Set());
+  const [flagModalOpen, setFlagModalOpen] = useState(false);
+  const [flagDescription, setFlagDescription] = useState("");
+  const [submittingFlag, setSubmittingFlag] = useState(false);
+
+  const reportHeading = getQuestionReportHeading(language);
+  const reportPlaceholder = isRw
+    ? "Sobanura ikibazo kiri kuri iki kibazo..."
+    : isFr
+    ? "Décrivez le problème avec cette question..."
+    : "Describe what is wrong with this question...";
+  const reportSuccessMsg = isRw
+    ? "Ikibazo cyoherejwe kuri Admin. Murakoze!"
+    : isFr
+    ? "Signalement envoyé à l'administrateur."
+    : "Question report sent to Admin.";
+
+  const handleOpenFlagModal = () => {
+    if (!activeQuestion) return;
+    setFlagDescription("");
+    setFlagModalOpen(true);
+  };
+
+  const handleSubmitFlag = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeQuestion || !flagDescription.trim() || submittingFlag) return;
+    setSubmittingFlag(true);
+    try {
+      const res = await authFetch("/api/exam-question-reports", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          question_id: activeQuestion.id,
+          category_id: exam.categoryId || "",
+          question_text: activeQuestion.question || "",
+          exam_language: examLanguage || language,
+          description: flagDescription.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.error || "Failed to submit report");
+      }
+      setFlaggedQuestionIds((prev) => {
+        const next = new Set(prev);
+        next.add(activeQuestion.id);
+        return next;
+      });
+      toast.success(reportSuccessMsg);
+      setFlagModalOpen(false);
+      setFlagDescription("");
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to send report");
+    } finally {
+      setSubmittingFlag(false);
+    }
+  };
+
   const imageRetryLabel = isRw
     ? "Kanda wongere ufungure ifoto"
     : isFr
@@ -372,15 +436,31 @@ export function OSExamWorkspace({
                   <h2 className="text-base sm:text-xl font-semibold text-foreground leading-snug tracking-tight break-words">
                     {activeQuestion.question}
                   </h2>
-                  {activeQuestion.question && (
-                    <QuestionTTSButton
-                      entityId={activeQuestion.id}
-                      text={activeQuestion.question}
-                      language={examLanguage}
-                      scope="exam"
-                      className="shrink-0 mt-0.5"
-                    />
-                  )}
+                  <div className="flex items-center gap-1.5 shrink-0 mt-0.5">
+                    {activeQuestion.question && (
+                      <QuestionTTSButton
+                        entityId={activeQuestion.id}
+                        text={activeQuestion.question}
+                        language={examLanguage}
+                        scope="exam"
+                        className="shrink-0"
+                      />
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleOpenFlagModal}
+                      title={reportHeading}
+                      aria-label={reportHeading}
+                      className={cn(
+                        "h-8 w-8 rounded-lg border flex items-center justify-center transition-colors cursor-pointer shrink-0",
+                        flaggedQuestionIds.has(activeQuestion.id)
+                          ? "bg-red-600 text-white border-red-600"
+                          : "bg-white dark:bg-[#111318] text-red-600 dark:text-red-400 border-zinc-200 dark:border-zinc-800 hover:bg-red-50 dark:hover:bg-red-950"
+                      )}
+                    >
+                      <Flag className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
 
                 {/* Tactile Answer Options */}
@@ -925,6 +1005,62 @@ export function OSExamWorkspace({
               {t("confirm") || "Confirm"}
             </Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      {/* Question Report Modal ("Ni kibazo iki?") — Solid Non-Transparent */}
+      <Dialog open={flagModalOpen} onOpenChange={setFlagModalOpen}>
+        <DialogContent className="max-w-md !bg-white dark:!bg-[#111318] border border-zinc-200 dark:border-zinc-800 shadow-2xl rounded-2xl text-zinc-900 dark:text-zinc-100">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base sm:text-lg font-bold text-zinc-900 dark:text-zinc-50">
+              <span className="h-8 w-8 rounded-lg bg-red-600 text-white flex items-center justify-center shrink-0">
+                <Flag className="h-4 w-4" />
+              </span>
+              <span>{reportHeading}</span>
+            </DialogTitle>
+            {activeQuestion?.question && (
+              <DialogDescription className="text-xs text-zinc-600 dark:text-zinc-400 line-clamp-2 pt-1">
+                {activeQuestion.question}
+              </DialogDescription>
+            )}
+          </DialogHeader>
+
+          <form onSubmit={handleSubmitFlag} className="space-y-4">
+            <Textarea
+              value={flagDescription}
+              onChange={(e) => setFlagDescription(e.target.value)}
+              placeholder={reportPlaceholder}
+              rows={4}
+              required
+              maxLength={1000}
+              disabled={submittingFlag}
+              className="!bg-zinc-50 dark:!bg-[#181B22] border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400"
+            />
+            <DialogFooter className="gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setFlagModalOpen(false)}
+                disabled={submittingFlag}
+                className="rounded-xl"
+              >
+                {t("cancel") || "Cancel"}
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                disabled={submittingFlag || !flagDescription.trim()}
+                className="rounded-xl bg-red-600 hover:bg-red-700 text-white font-semibold"
+              >
+                {submittingFlag ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Flag className="h-4 w-4" />
+                )}
+                <span>{t("submit") || (isRw ? "Ohereza" : isFr ? "Envoyer" : "Submit")}</span>
+              </Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
     </div>

@@ -1,5 +1,5 @@
-import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { getAuthUserFromRequest } from "@/lib/supabase/server";
 import { NextRequest, NextResponse } from "next/server";
 import { isAdmin } from "@/lib/permissions";
 import { compressUploadedImage } from "@/lib/server-image-compress";
@@ -12,21 +12,16 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Server configuration error" }, { status: 500 });
     }
 
-    const supabase = await createClient();
-    
-    // Check authentication
-    const { data: { user }, error: authError } = await supabase.auth.getUser();
-    if (authError) {
-      console.error("Auth error:", authError);
-      return NextResponse.json({ error: "Authentication failed", details: authError.message }, { status: 401 });
-    }
+    // Check authentication (supports both Bearer header and cookies)
+    const user = await getAuthUserFromRequest(request);
     if (!user) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
     const formData = await request.formData();
     const file = formData.get("file") as File;
-    const folder = formData.get("folder") as string || "exam-images";
+    const rawFolder = (formData.get("folder") as string) || "exam-images";
+    const folder = rawFolder.replace(/[^a-zA-Z0-9_-]/g, "") || "exam-images";
     const isLessonAsset = folder.startsWith("lesson-");
 
     if (!file) {
@@ -91,7 +86,8 @@ export async function POST(request: NextRequest) {
     const filePath = `${folder}/${fileName}`;
 
     // Upload to Supabase Storage with long cacheControl for fast CDN/browser loading
-    const { data, error } = await supabase.storage
+    const adminSupabase = createAdminClient();
+    const { error } = await adminSupabase.storage
       .from("images")
       .upload(filePath, buffer, {
         contentType,
@@ -105,7 +101,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Get public URL
-    const { data: { publicUrl } } = supabase.storage
+    const { data: { publicUrl } } = adminSupabase.storage
       .from("images")
       .getPublicUrl(filePath);
 
@@ -130,10 +126,8 @@ export async function POST(request: NextRequest) {
 
 export async function DELETE(request: NextRequest) {
   try {
-    const supabase = await createClient();
-    
-    // Check authentication
-    const { data: { user } } = await supabase.auth.getUser();
+    // Check authentication (supports both Bearer header and cookies)
+    const user = await getAuthUserFromRequest(request);
     if (!user) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
@@ -146,7 +140,8 @@ export async function DELETE(request: NextRequest) {
     }
 
     // Delete from Supabase Storage
-    const { error } = await supabase.storage
+    const adminSupabase = createAdminClient();
+    const { error } = await adminSupabase.storage
       .from("images")
       .remove([path]);
 

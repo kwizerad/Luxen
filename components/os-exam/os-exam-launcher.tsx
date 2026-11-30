@@ -17,6 +17,14 @@ import {
 } from "lucide-react";
 import { motion } from "framer-motion";
 import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useLanguage } from "@/lib/language-context";
 import type { ExamCategory } from "@/lib/database.types";
@@ -222,7 +230,7 @@ export function OSExamLauncher({
         </div>
       )}
 
-      {/* Main Content Area: Stage 1 (Select Language) vs Stage 2 (File-style Mode Chooser) */}
+      {/* Main Content Area: Stage 1 (Select Language) vs Stage 2 (Exam Mode Cards) */}
       <div className="flex-1 flex flex-col items-center justify-center py-6 sm:py-8">
         {loadingCategories ? (
           <div className="w-full max-w-2xl space-y-6">
@@ -321,9 +329,8 @@ export function OSExamLauncher({
             </div>
           </div>
         ) : (
-          /* Stage 2: Tactile Exam File Chooser (Individual Solo File vs Group Room File) */
-          <div className="w-full max-w-2xl space-y-6 animate-in fade-in duration-200">
-            {/* Quiet Editorial Header */}
+          /* Stage 2: Exam Mode Cards & Action Buttons */
+          <div className="w-full max-w-3xl space-y-6 animate-in fade-in duration-200">
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-border/50 pb-4">
               <div className="space-y-1">
                 <p className="text-xs text-muted-foreground">
@@ -331,90 +338,77 @@ export function OSExamLauncher({
                 </p>
                 <h2 className="text-lg sm:text-xl font-semibold tracking-tight text-foreground">
                   {isRw
-                    ? "Hitamo Dosiye y'Ikizamini"
+                    ? "Hitamo Uburyo bw'Ikizamini"
                     : isFr
-                    ? "Choisissez votre dossier d'examen"
-                    : "Choose Your Exam File"}
+                    ? "Choisissez le mode d'examen"
+                    : "Choose Exam Mode"}
                 </h2>
               </div>
 
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="sm"
                 onClick={() => setSelectedLanguageForMode(null)}
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors self-start sm:self-auto cursor-pointer"
+                className="self-start sm:self-auto text-xs text-muted-foreground hover:text-foreground gap-1.5 cursor-pointer"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
                 <span>{isRw ? "Hindura ururimi" : isFr ? "Changer de langue" : "Change language"}</span>
-              </button>
+              </Button>
             </div>
 
-            {/* File Tiles: Individual (.exam) vs Group (.room) */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-              {/* File 1: Individual Solo Exam File */}
-              <motion.button
-                type="button"
-                disabled={loadingExam}
-                whileHover={{ y: -3 }}
-                whileTap={{ scale: 0.99 }}
-                transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-                onClick={() => {
-                  if (!loadingExam) {
-                    onStartExam(targetCategoryId, selectedLanguageForMode);
-                  }
-                }}
-                className={cn(
-                  "group relative text-left flex flex-col justify-between p-5 pt-6 min-h-[245px]",
-                  "rounded-2xl rounded-tr-[4px] [clip-path:polygon(0_0,calc(100%-24px)_0,100%_24px,100%_100%,0_100%)]",
-                  "bg-emerald-500/[0.06] dark:bg-emerald-500/[0.08] border border-emerald-500/25 hover:border-emerald-500/55 hover:bg-emerald-500/[0.1] transition-colors shadow-sm cursor-pointer",
-                  loadingExam && "opacity-60 cursor-not-allowed"
-                )}
-              >
-                {/* Dog-ear folded corner */}
-                <span
-                  aria-hidden="true"
-                  className="pointer-events-none absolute top-0 right-0 w-6 h-6 bg-emerald-500/20 dark:bg-emerald-400/20 border-b border-l border-emerald-500/35 rounded-bl-md"
-                />
-
-                <div className="space-y-4">
-                  {/* File icon + extension tag */}
-                  <div className="flex items-start justify-between gap-3 pr-4">
-                    <div className="w-11 h-11 rounded-xl bg-emerald-600 dark:bg-emerald-500 text-white flex items-center justify-center shadow-sm shrink-0">
-                      <UserCheck className="w-5 h-5" />
-                    </div>
-                    <span className="text-[11px] font-mono text-emerald-700 dark:text-emerald-300 pt-1">
-                      SOLO.EXAM
-                    </span>
+              {/* Card 1: Individual Exam */}
+              <Card className="flex flex-col justify-between border border-border/80 dark:border-white/10 bg-card/95 hover:border-emerald-500/45 transition-colors shadow-sm">
+                <CardHeader className="space-y-3 pb-3">
+                  <div className="w-11 h-11 rounded-xl bg-emerald-500/12 border border-emerald-500/25 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+                    <UserCheck className="w-5 h-5" />
                   </div>
-
                   <div className="space-y-1.5">
-                    <h3 className="text-base font-semibold text-foreground group-hover:text-emerald-700 dark:group-hover:text-emerald-300 transition-colors">
+                    <CardTitle className="text-base sm:text-lg font-semibold text-foreground">
                       {isRw ? "Ikizamini Cyawe Wenyine" : isFr ? "Examen Individuel" : "Individual Exam"}
-                    </h3>
-                    <p className="text-xs text-muted-foreground leading-relaxed">
+                    </CardTitle>
+                    <CardDescription className="text-xs sm:text-sm leading-relaxed">
                       {isRw
                         ? `Kora ikizamini wenyine mu ${chosenTrack?.label || selectedLanguageForMode} urebe amanota n'ibisobanuro ako kanya.`
                         : isFr
                         ? `Passez l'épreuve individuellement en ${chosenTrack?.label || selectedLanguageForMode} avec correction détaillée.`
                         : `Practice on your own in ${chosenTrack?.label || selectedLanguageForMode} with full answer review afterward.`}
-                    </p>
+                    </CardDescription>
                   </div>
-                </div>
+                </CardHeader>
 
-                {/* File metadata footer */}
-                <div className="mt-5 pt-3 border-t border-emerald-500/20 flex items-center justify-between gap-2 text-xs">
-                  <span className="inline-flex items-center gap-2 text-muted-foreground tabular-nums">
-                    <span className="inline-flex items-center gap-1">
-                      <HelpCircle className="w-3.5 h-3.5" />
-                      {categoryQuestionsCount}
+                <CardContent className="pb-4">
+                  <div className="flex items-center gap-3 text-xs text-muted-foreground tabular-nums">
+                    <span className="inline-flex items-center gap-1.5">
+                      <HelpCircle className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                      <span>
+                        {categoryQuestionsCount}{" "}
+                        {isRw ? "ibibazo" : isFr ? "questions" : "questions"}
+                      </span>
                     </span>
-                    <span>·</span>
-                    <span className="inline-flex items-center gap-1">
-                      <Clock className="w-3.5 h-3.5" />
-                      {categoryDurationMinutes}m
+                    <span aria-hidden="true">·</span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <Clock className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                      <span>
+                        {categoryDurationMinutes}{" "}
+                        {isRw ? "iminota" : isFr ? "min" : "min"}
+                      </span>
                     </span>
-                  </span>
+                  </div>
+                </CardContent>
 
-                  <span className="inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-300">
+                <CardFooter className="pt-0">
+                  <Button
+                    type="button"
+                    disabled={loadingExam}
+                    onClick={() => {
+                      if (!loadingExam) {
+                        onStartExam(targetCategoryId, selectedLanguageForMode);
+                      }
+                    }}
+                    className="w-full rounded-xl font-semibold gap-2 bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
+                  >
                     <span>
                       {loadingExam
                         ? isRw
@@ -423,132 +417,97 @@ export function OSExamLauncher({
                           ? "Préparation..."
                           : "Preparing..."
                         : isRw
-                        ? "Fungura"
+                        ? "Tangira Ikizamini"
                         : isFr
-                        ? "Ouvrir"
-                        : "Open File"}
+                        ? "Commencer l'examen"
+                        : "Start Individual Exam"}
                     </span>
-                    <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
-                  </span>
-                </div>
-              </motion.button>
+                    <ArrowRight className="w-4 h-4" />
+                  </Button>
+                </CardFooter>
+              </Card>
 
-              {/* File 2: Group Multiplayer Exam File */}
-              <motion.button
-                type="button"
-                disabled={!groupExamEnabled || loadingExam}
-                whileHover={groupExamEnabled ? { y: -3 } : undefined}
-                whileTap={groupExamEnabled ? { scale: 0.99 } : undefined}
-                transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-                onClick={() => {
-                  if (groupExamEnabled && !loadingExam) {
-                    onOpenGroupChallenge(targetCategoryId, selectedLanguageForMode);
-                  }
-                }}
+              {/* Card 2: Group Exam */}
+              <Card
                 className={cn(
-                  "group relative text-left flex flex-col justify-between p-5 pt-6 min-h-[245px]",
-                  "rounded-2xl rounded-tr-[4px] [clip-path:polygon(0_0,calc(100%-24px)_0,100%_24px,100%_100%,0_100%)] transition-colors shadow-sm",
+                  "flex flex-col justify-between border bg-card/95 transition-colors shadow-sm",
                   groupExamEnabled
-                    ? "bg-sky-500/[0.06] dark:bg-sky-500/[0.08] border border-sky-500/25 hover:border-sky-500/55 hover:bg-sky-500/[0.1] cursor-pointer"
-                    : "bg-muted/30 border border-border/50 opacity-65 cursor-not-allowed"
+                    ? "border-border/80 dark:border-white/10 hover:border-sky-500/45"
+                    : "border-border/50 opacity-70"
                 )}
               >
-                {/* Dog-ear folded corner */}
-                <span
-                  aria-hidden="true"
-                  className={cn(
-                    "pointer-events-none absolute top-0 right-0 w-6 h-6 border-b border-l rounded-bl-md",
-                    groupExamEnabled
-                      ? "bg-sky-500/20 dark:bg-sky-400/20 border-sky-500/35"
-                      : "bg-muted border-border/50"
-                  )}
-                />
-
-                <div className="space-y-4">
-                  {/* File icon + extension tag */}
-                  <div className="flex items-start justify-between gap-3 pr-4">
-                    <div
-                      className={cn(
-                        "w-11 h-11 rounded-xl flex items-center justify-center shadow-sm shrink-0",
-                        groupExamEnabled
-                          ? "bg-sky-600 dark:bg-sky-500 text-white"
-                          : "bg-muted text-muted-foreground"
-                      )}
-                    >
-                      <Users className="w-5 h-5" />
-                    </div>
-                    <span
-                      className={cn(
-                        "text-[11px] font-mono pt-1",
-                        groupExamEnabled
-                          ? "text-sky-700 dark:text-sky-300"
-                          : "text-muted-foreground"
-                      )}
-                    >
-                      GROUP.ROOM
-                    </span>
+                <CardHeader className="space-y-3 pb-3">
+                  <div
+                    className={cn(
+                      "w-11 h-11 rounded-xl border flex items-center justify-center",
+                      groupExamEnabled
+                        ? "bg-sky-500/12 border-sky-500/25 text-sky-600 dark:text-sky-400"
+                        : "bg-muted border-border/50 text-muted-foreground"
+                    )}
+                  >
+                    <Users className="w-5 h-5" />
                   </div>
-
                   <div className="space-y-1.5">
-                    <h3
-                      className={cn(
-                        "text-base font-semibold text-foreground transition-colors",
-                        groupExamEnabled && "group-hover:text-sky-700 dark:group-hover:text-sky-300"
-                      )}
-                    >
+                    <CardTitle className="text-base sm:text-lg font-semibold text-foreground">
                       {isRw ? "Ikizamini cy'Itsinda" : isFr ? "Examen en Groupe" : "Group Exam"}
-                    </h3>
-                    <p className="text-xs text-muted-foreground leading-relaxed">
+                    </CardTitle>
+                    <CardDescription className="text-xs sm:text-sm leading-relaxed">
                       {isRw
                         ? `Tumira inshuti mukorere hamwe mu ${chosenTrack?.label || selectedLanguageForMode} ku gihe kimwe n'urutonde rw'amanota.`
                         : isFr
                         ? `Invitez vos amis en ${chosenTrack?.label || selectedLanguageForMode} avec chronomètre partagé et classement.`
                         : `Invite friends to compete side-by-side in ${chosenTrack?.label || selectedLanguageForMode} with a shared timer and live rankings.`}
-                    </p>
+                    </CardDescription>
                   </div>
-                </div>
+                </CardHeader>
 
-                {/* File metadata footer */}
-                <div
-                  className={cn(
-                    "mt-5 pt-3 border-t flex items-center justify-between gap-2 text-xs",
-                    groupExamEnabled ? "border-sky-500/20" : "border-border/50"
-                  )}
-                >
-                  <span className="inline-flex items-center gap-1.5 text-muted-foreground tabular-nums">
+                <CardContent className="pb-4">
+                  <div className="flex items-center gap-2 text-xs text-muted-foreground">
                     <Trophy className="w-3.5 h-3.5 text-amber-500 shrink-0" />
                     <span>
-                      {isRw ? "Urutonde rw'itsinda" : isFr ? "Classement en direct" : "Live leaderboard"}
+                      {isRw
+                        ? "Urutonde rw'itsinda ako kanya"
+                        : isFr
+                        ? "Classement en direct"
+                        : "Live leaderboard & shared timer"}
                     </span>
-                  </span>
+                  </div>
+                </CardContent>
 
-                  <span
+                <CardFooter className="pt-0">
+                  <Button
+                    type="button"
+                    variant={groupExamEnabled ? "default" : "outline"}
+                    disabled={!groupExamEnabled || loadingExam}
+                    onClick={() => {
+                      if (groupExamEnabled && !loadingExam) {
+                        onOpenGroupChallenge(targetCategoryId, selectedLanguageForMode);
+                      }
+                    }}
                     className={cn(
-                      "inline-flex items-center gap-1 font-semibold",
+                      "w-full rounded-xl font-semibold gap-2",
                       groupExamEnabled
-                        ? "text-sky-700 dark:text-sky-300"
-                        : "text-muted-foreground"
+                        ? "bg-sky-600 hover:bg-sky-700 text-white cursor-pointer"
+                        : "cursor-not-allowed"
                     )}
                   >
                     <span>
                       {groupExamEnabled
                         ? isRw
-                          ? "Fungura"
+                          ? "Tangira Ikizamini cy'Itsinda"
                           : isFr
-                          ? "Ouvrir"
-                          : "Open File"
+                          ? "Ouvrir l'examen en groupe"
+                          : "Open Group Exam"
                         : isRw
                         ? "Byahagaritswe"
                         : isFr
                         ? "Suspendu"
                         : "Paused"}
                     </span>
-                    {groupExamEnabled && (
-                      <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
-                    )}
-                  </span>
-                </div>
-              </motion.button>
+                    {groupExamEnabled && <ArrowRight className="w-4 h-4" />}
+                  </Button>
+                </CardFooter>
+              </Card>
             </div>
           </div>
         )}

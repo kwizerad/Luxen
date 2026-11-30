@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
@@ -21,15 +21,16 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { FileText, Plus, BookOpen, CheckCircle, Image as ImageIcon, X, Edit, Trash2, Loader2, ChevronDown, Settings, Eye, EyeOff, AlertTriangle, Trophy, Users, Globe, Lock, ArrowUpDown, Database } from "lucide-react";
+import { FileText, Plus, BookOpen, CheckCircle, Image as ImageIcon, X, Edit, Trash2, Loader2, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Settings, Eye, EyeOff, AlertTriangle, Trophy, Users, Globe, Lock, ArrowUpDown, Database, Flag, Check } from "lucide-react";
 import { Watermark } from "@/components/watermark";
 import { toast } from "sonner";
 import type { ExamCategory, ExamQuestion, ExamQuestionSortingMode } from "@/lib/database.types";
+import { authFetch } from "@/lib/e2e-crypto";
+import type { ExamQuestionReport } from "@/lib/navo-features";
 import { ImageUpload } from "@/components/image-upload";
 import { createClient } from "@/lib/supabase/client";
 import {
   getExamCategories,
-  getExamQuestions,
   createExamCategory,
   updateExamCategory,
   deleteExamCategory,
@@ -58,7 +59,6 @@ export default function ExamManagementPage() {
   const { t } = useLanguage();
   const [categories, setCategories] = useState<ExamCategory[]>(cachedExamCategories || []);
   const [questions, setQuestions] = useState<ExamQuestion[]>([]);
-  const [filteredQuestions, setFilteredQuestions] = useState<ExamQuestion[]>([]);
   const [loadingQuestions, setLoadingQuestions] = useState(false);
   const [questionsError, setQuestionsError] = useState<string | null>(null);
   const [categoryQuestionCounts, setCategoryQuestionCounts] = useState<Record<string, number>>(cachedCategoryQuestionCounts || {});
@@ -71,9 +71,15 @@ export default function ExamManagementPage() {
   const [currentUser, setCurrentUser] = useState<any>(null);
   const isPrimaryAdmin = checkIsPrimaryAdmin(currentUser) || currentUser?.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase();
   
-  // Search/filter state
+  // Server-side search, filter, sort, and pagination state
   const [searchQuery, setSearchQuery] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [filterByImage, setFilterByImage] = useState<"all" | "with" | "without">("all");
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
+  const [totalQuestions, setTotalQuestions] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+  const questionsRequestIdRef = useRef(0);
 
   // Sorting state
   type SortField = 'question' | 'correct_answer' | 'created_at';
@@ -147,6 +153,11 @@ export default function ExamManagementPage() {
   const [loadingSavingConfig, setLoadingSavingConfig] = useState(false);
   const [savingPersistence, setSavingPersistence] = useState(false);
 
+  // Student-reported exam questions queue
+  const [questionReports, setQuestionReports] = useState<ExamQuestionReport[]>([]);
+  const [loadingReports, setLoadingReports] = useState(false);
+  const [showReportsQueue, setShowReportsQueue] = useState(false);
+
   const openSavingModal = async () => {
     setShowSavingModal(true);
     setLoadingSavingConfig(true);
@@ -205,6 +216,7 @@ export default function ExamManagementPage() {
       setCanViewQuestionsTab(canView);
       setCanManageSettings(canManage);
       loadCategories();
+      void loadQuestionReports();
       // Check if editing a question from query params
       if (editQuestionId) {
         loadQuestionForEdit(editQuestionId);
@@ -213,6 +225,44 @@ export default function ExamManagementPage() {
 
     checkPermissions();
   }, [editQuestionId, router]);
+
+  const loadQuestionReports = async () => {
+    setLoadingReports(true);
+    try {
+      const res = await authFetch("/api/exam-question-reports");
+      const data = await res.json();
+      if (res.ok && Array.isArray(data.reports)) {
+        setQuestionReports(data.reports);
+        if (data.reports.some((r: ExamQuestionReport) => r.status === "open")) {
+          setShowReportsQueue(true);
+        }
+      }
+    } catch {
+      // ignore report fetch failure
+    } finally {
+      setLoadingReports(false);
+    }
+  };
+
+  const handleUpdateReportStatus = async (
+    reportId: string,
+    status: "resolved" | "dismissed"
+  ) => {
+    try {
+      const res = await authFetch("/api/exam-question-reports", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: reportId, status }),
+      });
+      const data = await res.json();
+      if (res.ok && Array.isArray(data.reports)) {
+        setQuestionReports(data.reports);
+        toast.success(status === "resolved" ? "Report marked resolved" : "Report dismissed");
+      }
+    } catch {
+      toast.error("Failed to update report");
+    }
+  };
 
   const loadCategories = async () => {
     try {
@@ -232,82 +282,126 @@ export default function ExamManagementPage() {
     }
   };
 
-  const loadQuestions = async (categoryId: string) => {
-    setLoadingQuestions(true);
-    setQuestionsError(null);
-    try {
-      const data = await getExamQuestions(categoryId);
-      if (data.questions) {
-        setQuestions(data.questions);
-        setFilteredQuestions(data.questions);
-        // Update the count for this category
-        setCategoryQuestionCounts(prev => ({
-          ...prev,
-          [categoryId]: data.questions.length
-        }));
-      } else {
+  const loadQuestionsPage = useCallback(
+    async (
+      categoryId: string,
+      pageNum: number,
+      size: number,
+      searchText: string,
+      imageMode: "all" | "with" | "without",
+      sortBy: SortField,
+      sortDir: SortDirection
+    ) => {
+      const reqId = ++questionsRequestIdRef.current;
+      setLoadingQuestions(true);
+      setQuestionsError(null);
+      try {
+        const qs = new URLSearchParams({
+          category_id: categoryId,
+          page: String(pageNum),
+          page_size: String(size),
+          image_filter: imageMode,
+          sort_field: sortBy,
+          sort_direction: sortDir,
+        });
+        if (searchText.trim()) {
+          qs.set("search", searchText.trim());
+        }
+
+        const res = await authFetch(`/api/admin/exam-questions?${qs.toString()}`, {
+          cache: "no-store",
+        });
+        const data = await res.json();
+        if (reqId !== questionsRequestIdRef.current) return;
+
+        if (!res.ok) {
+          throw new Error(data?.error || "Failed to load questions from database");
+        }
+
+        const list = Array.isArray(data.questions) ? (data.questions as ExamQuestion[]) : [];
+        const serverTotal = typeof data.total === "number" ? data.total : list.length;
+        const serverTotalPages = typeof data.totalPages === "number" ? Math.max(1, data.totalPages) : 1;
+        const serverPage = typeof data.page === "number" ? data.page : pageNum;
+
+        setQuestions(list);
+        setTotalQuestions(serverTotal);
+        setTotalPages(serverTotalPages);
+        if (serverPage !== pageNum) {
+          setCurrentPage(serverPage);
+        }
+
+        if (typeof data.categoryTotal === "number") {
+          setCategoryQuestionCounts((prev) => ({
+            ...prev,
+            [categoryId]: data.categoryTotal,
+          }));
+        }
+      } catch (error: any) {
+        if (reqId !== questionsRequestIdRef.current) return;
+        const msg = error?.message || "Failed to load questions from database";
+        setQuestionsError(msg);
+        toast.error(t("failedToLoadQuestions") + ": " + msg);
         setQuestions([]);
-        setFilteredQuestions([]);
+        setTotalQuestions(0);
+        setTotalPages(1);
+      } finally {
+        if (reqId === questionsRequestIdRef.current) {
+          setLoadingQuestions(false);
+        }
       }
-    } catch (error: any) {
-      const msg = error?.message || "Failed to load questions from database";
-      setQuestionsError(msg);
-      toast.error(t("failedToLoadQuestions") + ": " + msg);
-      setQuestions([]);
-      setFilteredQuestions([]);
-    } finally {
-      setLoadingQuestions(false);
-    }
-  };
+    },
+    [t]
+  );
 
+  // Debounce search input before requesting paginated server results
   useEffect(() => {
-    let filtered = questions;
+    const trimmed = searchQuery.trim();
+    if (trimmed === debouncedSearch) return;
+    const timer = setTimeout(() => {
+      setDebouncedSearch(trimmed);
+      setCurrentPage(1);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchQuery, debouncedSearch]);
 
-    // Apply search filter
-    if (searchQuery.trim()) {
-      const query = searchQuery.toLowerCase();
-      filtered = filtered.filter(q => 
-        q.question?.toLowerCase().includes(query) ||
-        q.option_a?.toLowerCase().includes(query) ||
-        q.option_b?.toLowerCase().includes(query) ||
-        q.option_c?.toLowerCase().includes(query) ||
-        q.option_d?.toLowerCase().includes(query) ||
-        q.explanation?.toLowerCase().includes(query)
-      );
+  // Fetch current question bank page from server whenever category, page, filter, or sort changes
+  useEffect(() => {
+    if (!activeCategory) return;
+    void loadQuestionsPage(
+      activeCategory,
+      currentPage,
+      pageSize,
+      debouncedSearch,
+      filterByImage,
+      sortField,
+      sortDirection
+    );
+  }, [
+    activeCategory,
+    currentPage,
+    pageSize,
+    debouncedSearch,
+    filterByImage,
+    sortField,
+    sortDirection,
+    loadQuestionsPage,
+  ]);
+
+  const paginationItems = useMemo(() => {
+    if (totalPages <= 7) {
+      return Array.from({ length: totalPages }, (_, idx) => idx + 1);
     }
-
-    // Apply image filter
-    if (filterByImage === "with") {
-      filtered = filtered.filter(q => 
-        q.question_image || q.option_a_image || q.option_b_image || 
-        q.option_c_image || q.option_d_image
-      );
-    } else if (filterByImage === "without") {
-      filtered = filtered.filter(q => 
-        !q.question_image && !q.option_a_image && !q.option_b_image && 
-        !q.option_c_image && !q.option_d_image
-      );
+    const items: Array<number | "ellipsis-left" | "ellipsis-right"> = [1];
+    const start = Math.max(2, currentPage - 1);
+    const end = Math.min(totalPages - 1, currentPage + 1);
+    if (start > 2) items.push("ellipsis-left");
+    for (let p = start; p <= end; p++) {
+      items.push(p);
     }
-
-    // Sort questions
-    const sorted = [...filtered].sort((a, b) => {
-      let comparison = 0;
-      switch (sortField) {
-        case 'question':
-          comparison = (a.question || '').localeCompare(b.question || '');
-          break;
-        case 'correct_answer':
-          comparison = a.correct_answer.localeCompare(b.correct_answer);
-          break;
-        case 'created_at':
-          comparison = new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
-          break;
-      }
-      return sortDirection === 'asc' ? comparison : -comparison;
-    });
-
-    setFilteredQuestions(sorted);
-  }, [questions, searchQuery, filterByImage, sortField, sortDirection]);
+    if (end < totalPages - 1) items.push("ellipsis-right");
+    items.push(totalPages);
+    return items;
+  }, [currentPage, totalPages]);
 
   const toLocalInputValue = (iso: string) => {
     const d = new Date(iso);
@@ -458,7 +552,9 @@ export default function ExamManagementPage() {
       if (activeCategory === categoryId) {
         setActiveCategory(null);
         setQuestions([]);
-        setFilteredQuestions([]);
+        setTotalQuestions(0);
+        setTotalPages(1);
+        setCurrentPage(1);
       }
     } catch (error: any) {
       toast.error(t("failedToDeleteCategory") + ": " + error.message);
@@ -476,17 +572,29 @@ export default function ExamManagementPage() {
 
     setCreatingQuestion(true);
     try {
-      const data = await createExamQuestion({
+      await createExamQuestion({
         ...questionForm,
         category_id: activeCategory,
       });
       toast.success(t("questionAddedSuccess"));
-      setQuestions([data.question, ...questions]);
-      // Update category question count
+      // Update category question count and reload paginated view
       setCategoryQuestionCounts(prev => ({
         ...prev,
         [activeCategory]: (prev[activeCategory] || 0) + 1
       }));
+      if (currentPage === 1) {
+        void loadQuestionsPage(
+          activeCategory,
+          1,
+          pageSize,
+          debouncedSearch,
+          filterByImage,
+          sortField,
+          sortDirection
+        );
+      } else {
+        setCurrentPage(1);
+      }
       // Reset form but keep modal open for simultaneous inserts
       setQuestionForm({
         question: "",
@@ -512,13 +620,34 @@ export default function ExamManagementPage() {
   };
 
   const selectCategory = (categoryId: string) => {
+    if (activeCategory === categoryId) {
+      if (currentPage === 1) {
+        void loadQuestionsPage(
+          categoryId,
+          1,
+          pageSize,
+          debouncedSearch,
+          filterByImage,
+          sortField,
+          sortDirection
+        );
+      } else {
+        setCurrentPage(1);
+      }
+      return;
+    }
     setActiveCategory(categoryId);
-    loadQuestions(categoryId);
+    setCurrentPage(1);
+    setSearchQuery("");
+    setDebouncedSearch("");
+    setFilterByImage("all");
   };
 
   const openAddQuestionModal = (categoryId: string) => {
-    setActiveCategory(categoryId);
-    loadQuestions(categoryId);
+    if (activeCategory !== categoryId) {
+      setActiveCategory(categoryId);
+      setCurrentPage(1);
+    }
     closeQuestionModal();
     setTimeout(() => {
       openQuestionModal();
@@ -583,11 +712,38 @@ export default function ExamManagementPage() {
 
     setCreatingQuestion(true);
     try {
-      const data = await updateExamQuestion(editingQuestion, {
+      const editedId = editingQuestion;
+      const data = await updateExamQuestion(editedId, {
         ...questionForm,
       });
       toast.success(t("questionUpdatedSuccess"));
-      setQuestions(questions.map(q => q.id === editingQuestion ? data.question : q));
+      setQuestions(questions.map(q => q.id === editedId ? data.question : q));
+      if (activeCategory) {
+        void loadQuestionsPage(
+          activeCategory,
+          currentPage,
+          pageSize,
+          debouncedSearch,
+          filterByImage,
+          sortField,
+          sortDirection
+        );
+      }
+      // Auto-resolve any open student reports targeting this question
+      if (questionReports.some((r) => r.question_id === editedId && r.status === "open")) {
+        authFetch("/api/exam-question-reports", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ question_id: editedId, status: "resolved" }),
+        })
+          .then((r) => r.json())
+          .then((resData) => {
+            if (Array.isArray(resData?.reports)) {
+              setQuestionReports(resData.reports);
+            }
+          })
+          .catch(() => {});
+      }
       closeQuestionModal();
       // If came from questions page, go back
       if (returnTo === "questions") {
@@ -607,13 +763,26 @@ export default function ExamManagementPage() {
     try {
       await deleteExamQuestion(questionId);
       toast.success(t("questionDeletedSuccess"));
-      setQuestions(questions.filter(q => q.id !== questionId));
       // Update category question count
       if (activeCategory) {
         setCategoryQuestionCounts(prev => ({
           ...prev,
           [activeCategory]: Math.max(0, (prev[activeCategory] || 0) - 1)
         }));
+        const nextPage = questions.length <= 1 && currentPage > 1 ? currentPage - 1 : currentPage;
+        if (nextPage !== currentPage) {
+          setCurrentPage(nextPage);
+        } else {
+          void loadQuestionsPage(
+            activeCategory,
+            nextPage,
+            pageSize,
+            debouncedSearch,
+            filterByImage,
+            sortField,
+            sortDirection
+          );
+        }
       }
     } catch (error: any) {
       toast.error(t("failedToDeleteQuestion") + ": " + error.message);
@@ -632,40 +801,44 @@ export default function ExamManagementPage() {
 
   const loadQuestionForEdit = async (questionId: string) => {
     try {
-      const data = await getExamQuestions();
-      if (data.questions) {
-        const q = data.questions.find((q: ExamQuestion) => q.id === questionId);
-        if (q) {
-          setEditingQuestion(q.id);
-          setActiveCategory(q.category_id);
-          loadQuestions(q.category_id);
-          setQuestionForm({
-            question: q.question || "",
-            question_image: q.question_image || "",
-            option_a: q.option_a || "",
-            option_a_image: q.option_a_image || "",
-            option_b: q.option_b || "",
-            option_b_image: q.option_b_image || "",
-            option_c: q.option_c || "",
-            option_c_image: q.option_c_image || "",
-            option_d: q.option_d || "",
-            option_d_image: q.option_d_image || "",
-            correct_answer: q.correct_answer,
-            explanation: q.explanation || "",
-          });
-          // Set image visibility based on existing data
-          setShowQuestionImage(!!q.question_image);
-          setShowOptionImages({
-            A: !!q.option_a_image,
-            B: !!q.option_b_image,
-            C: !!q.option_c_image,
-            D: !!q.option_d_image,
-          });
-          // Open modal after a short delay
-          setTimeout(() => {
-            setShowQuestionModal(true);
-          }, 100);
-        }
+      const res = await authFetch(
+        `/api/admin/exam-questions?question_id=${encodeURIComponent(questionId)}`,
+        { cache: "no-store" }
+      );
+      const data = await res.json();
+      const q = data?.question as ExamQuestion | undefined;
+      if (res.ok && q) {
+        setEditingQuestion(q.id);
+        setActiveCategory(q.category_id);
+        setCurrentPage(1);
+        setQuestionForm({
+          question: q.question || "",
+          question_image: q.question_image || "",
+          option_a: q.option_a || "",
+          option_a_image: q.option_a_image || "",
+          option_b: q.option_b || "",
+          option_b_image: q.option_b_image || "",
+          option_c: q.option_c || "",
+          option_c_image: q.option_c_image || "",
+          option_d: q.option_d || "",
+          option_d_image: q.option_d_image || "",
+          correct_answer: q.correct_answer,
+          explanation: q.explanation || "",
+        });
+        // Set image visibility based on existing data
+        setShowQuestionImage(!!q.question_image);
+        setShowOptionImages({
+          A: !!q.option_a_image,
+          B: !!q.option_b_image,
+          C: !!q.option_c_image,
+          D: !!q.option_d_image,
+        });
+        // Open modal after a short delay
+        setTimeout(() => {
+          setShowQuestionModal(true);
+        }, 100);
+      } else {
+        toast.error(data?.error || t("failedToLoadQuestionForEdit"));
       }
     } catch (error: any) {
       toast.error(t("failedToLoadQuestionForEdit") + ": " + error.message);
@@ -767,38 +940,174 @@ export default function ExamManagementPage() {
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant={showReportsQueue ? "default" : "outline"}
+              size="sm"
+              onClick={() => setShowReportsQueue((prev) => !prev)}
+            >
+              <Flag className="h-4 w-4 text-rose-400" />
+              <span>
+                Reported Questions (
+                {questionReports.filter((r) => r.status === "open").length})
+              </span>
+            </Button>
             {(isPrimaryAdmin || canManageSettings) && (
               <>
-                <Link href="/Admin/settings?tab=exam">
-                  <Button
-                    variant="outline"
-                    className="rounded-xl bg-[var(--admin-input-bg)] border-[var(--admin-border)] text-[var(--admin-text)] hover:bg-[var(--admin-hover-bg)]"
-                  >
-                    <Settings className="h-4 w-4 mr-2" />
+                <Button variant="outline" size="sm" asChild>
+                  <Link href="/Admin/settings?tab=exam">
+                    <Settings className="h-4 w-4" />
                     {t("guestFreeExamsQuota") || "Guest Quota & Exam Settings"}
-                  </Button>
-                </Link>
+                  </Link>
+                </Button>
                 <Button
+                  type="button"
                   variant="outline"
+                  size="sm"
                   onClick={openSavingModal}
-                  className="rounded-xl bg-[var(--admin-input-bg)] border-[var(--admin-border)] text-[var(--admin-text)] hover:bg-[var(--admin-hover-bg)]"
                 >
-                  <Database className="h-4 w-4 mr-2" />
+                  <Database className="h-4 w-4" />
                   {t("examSavingControls") || "Exam Saving Controls"}
                 </Button>
               </>
             )}
             <Button
+              type="button"
+              size="sm"
+              variant={showCategoryForm ? "outline" : "default"}
               onClick={() => setShowCategoryForm(!showCategoryForm)}
-              className="rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold shadow-sm shadow-indigo-600/25"
             >
-              <Plus className="h-4 w-4 mr-2" />
-              {showCategoryForm ? t("cancel") : t("addCategory")}
+              {showCategoryForm ? (
+                <>
+                  <X className="h-4 w-4" />
+                  {t("cancel")}
+                </>
+              ) : (
+                <>
+                  <Plus className="h-4 w-4" />
+                  {t("addCategory")}
+                </>
+              )}
             </Button>
           </div>
         </div>
 
       <div className="space-y-6">
+        {/* Reported Questions Queue */}
+        {showReportsQueue && (
+          <div className="admin-card p-5 sm:p-6 border border-[var(--admin-border)] space-y-4">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="h-9 w-9 rounded-xl bg-rose-500/15 text-rose-400 border border-rose-500/25 flex items-center justify-center shrink-0">
+                  <Flag className="h-4 w-4" />
+                </div>
+                <div>
+                  <h2 className="text-base font-bold text-[var(--admin-text)]">
+                    Student Reported Questions
+                  </h2>
+                  <p className="text-xs text-[var(--admin-muted)]">
+                    Review flagged questions from students and edit them directly.
+                  </p>
+                </div>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void loadQuestionReports()}
+                disabled={loadingReports}
+              >
+                {loadingReports ? <Loader2 className="h-4 w-4 animate-spin" /> : "Refresh"}
+              </Button>
+            </div>
+
+            {loadingReports ? (
+              <div className="py-6 flex justify-center">
+                <Loader2 className="h-5 w-5 animate-spin text-indigo-400" />
+              </div>
+            ) : questionReports.length === 0 ? (
+              <p className="text-xs text-[var(--admin-muted)] py-4 text-center">
+                No reported questions yet.
+              </p>
+            ) : (
+              <div className="space-y-3 max-h-[380px] overflow-y-auto">
+                {questionReports.map((report) => (
+                  <div
+                    key={report.id}
+                    className="p-4 rounded-xl border border-[var(--admin-border)] bg-[var(--admin-input-bg)] flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span
+                          className={`font-bold ${
+                            report.status === "open"
+                              ? "text-rose-400"
+                              : report.status === "resolved"
+                              ? "text-emerald-400"
+                              : "text-[var(--admin-muted)]"
+                          }`}
+                        >
+                          {report.status.toUpperCase()}
+                        </span>
+                        <span className="text-[var(--admin-muted)]">·</span>
+                        <span className="font-semibold text-[var(--admin-text)]">
+                          {report.reporter_name}
+                        </span>
+                        <span className="text-[var(--admin-muted)]">·</span>
+                        <span className="text-[var(--admin-muted)]">{report.exam_language}</span>
+                        <span className="text-[var(--admin-muted)]">·</span>
+                        <span className="text-[var(--admin-muted)]">
+                          {new Date(report.created_at).toLocaleString()}
+                        </span>
+                      </div>
+                      <p className="text-sm font-medium text-[var(--admin-text)] break-words">
+                        {report.description}
+                      </p>
+                      {report.question_text && (
+                        <p className="text-xs text-[var(--admin-muted)] line-clamp-2">
+                          Question: {report.question_text}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => void loadQuestionForEdit(report.question_id)}
+                      >
+                        <Edit className="h-3.5 w-3.5" />
+                        <span>Edit Question</span>
+                      </Button>
+                      {report.status === "open" && (
+                        <>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => void handleUpdateReportStatus(report.id, "resolved")}
+                          >
+                            <Check className="h-3.5 w-3.5" />
+                            <span>Resolve</span>
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => void handleUpdateReportStatus(report.id, "dismissed")}
+                          >
+                            <X className="h-3.5 w-3.5" />
+                            <span>Dismiss</span>
+                          </Button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
         {/* Create Category Form */}
         {showCategoryForm && currentUser?.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase() && (
           <div className="admin-card p-6 border border-[var(--admin-border)]">
@@ -823,15 +1132,15 @@ export default function ExamManagementPage() {
                   className="rounded-xl bg-[var(--admin-input-bg)] border-[var(--admin-border)] text-[var(--admin-text)]"
                 />
               </div>
-              <Button type="submit" disabled={creatingCategory} className="rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold">
+              <Button type="submit" disabled={creatingCategory}>
                 {creatingCategory ? (
                   <>
-                    <div className="h-4 w-4 mr-2 animate-spin rounded-full border-2 border-current border-t-transparent" />
+                    <Loader2 className="h-4 w-4 animate-spin" />
                     {t("creating")}
                   </>
                 ) : (
                   <>
-                    <Plus className="h-4 w-4 mr-2" />
+                    <Plus className="h-4 w-4" />
                     {t("createCategory")}
                   </>
                 )}
@@ -867,12 +1176,12 @@ export default function ExamManagementPage() {
                 <Button type="submit" disabled={creatingCategory} className="flex-1">
                   {creatingCategory ? (
                     <>
-                      <div className="h-4 w-4 mr-2 animate-spin rounded-full border-2 border-current border-t-transparent" />
+                      <Loader2 className="h-4 w-4 animate-spin" />
                       {t("updating")}
                     </>
                   ) : (
                     <>
-                      <Edit className="h-4 w-4 mr-2" />
+                      <Edit className="h-4 w-4" />
                       {t("updateCategory")}
                     </>
                   )}
@@ -927,11 +1236,13 @@ export default function ExamManagementPage() {
                       {/* Publish Toggle */}
                       {(isPrimaryAdmin || canManageSettings) && (
                         <Button
+                          type="button"
                           variant="ghost"
-                          size="sm"
+                          size="icon"
                           onClick={(e) => togglePublishCategory(category, e)}
-                          className={category.is_published ? "text-emerald-400" : "text-[var(--admin-muted)]"}
+                          className={`h-8 w-8 ${category.is_published ? "text-emerald-400 hover:text-emerald-300" : "text-[var(--admin-muted)]"}`}
                           title={category.is_published ? t("unpublishCategory") : t("publishCategory")}
+                          aria-label={category.is_published ? t("unpublishCategory") : t("publishCategory")}
                         >
                           {category.is_published ? (
                             <Globe className="h-4 w-4" />
@@ -943,7 +1254,13 @@ export default function ExamManagementPage() {
                       {isPrimaryAdmin && (
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}>
-                            <Button variant="ghost" size="icon" className="h-8 w-8">
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              className="h-8 w-8"
+                              aria-label={t("actions") || "Actions"}
+                            >
                               <ChevronDown className="h-4 w-4" />
                             </Button>
                           </DropdownMenuTrigger>
@@ -972,38 +1289,42 @@ export default function ExamManagementPage() {
                     </span>
                   </div>
                 </div>
-                <div className="pt-2">
-                  <div className="grid grid-cols-2 gap-2">
-                    {canAddQuestionPermission && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="w-full rounded-xl bg-[var(--admin-input-bg)] border-[var(--admin-border)] text-[var(--admin-text)] hover:bg-[var(--admin-hover-bg)]"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      openAddQuestionModal(category.id);
-                    }}
-                  >
-                    <Plus className="h-4 w-4 mr-2" />
-                    {t("addQuestions")}
-                  </Button>
-                )}
-                {canManageSettings && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="w-full rounded-xl bg-[var(--admin-input-bg)] border-[var(--admin-border)] text-[var(--admin-text)] hover:bg-[var(--admin-hover-bg)]"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      openSettingsForCategory(category);
-                    }}
-                  >
-                    <Settings className="h-4 w-4 mr-2" />
-                    {t("settings")}
-                  </Button>
-                )}
+                {(canAddQuestionPermission || canManageSettings) && (
+                  <div className="pt-2">
+                    <div className={`grid gap-2 ${canAddQuestionPermission && canManageSettings ? "grid-cols-2" : "grid-cols-1"}`}>
+                      {canAddQuestionPermission && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="w-full"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openAddQuestionModal(category.id);
+                          }}
+                        >
+                          <Plus className="h-4 w-4" />
+                          {t("addQuestions")}
+                        </Button>
+                      )}
+                      {canManageSettings && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="w-full"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openSettingsForCategory(category);
+                          }}
+                        >
+                          <Settings className="h-4 w-4" />
+                          {t("settings")}
+                        </Button>
+                      )}
+                    </div>
                   </div>
-                </div>
+                )}
               </div>
             );
           })}
@@ -1012,14 +1333,39 @@ export default function ExamManagementPage() {
         {/* Questions List for Selected Category */}
         {activeCategory && (
           <div className="admin-card p-6 border border-[var(--admin-border)] space-y-4">
-            <div>
-              <h3 className="text-lg font-bold text-[var(--admin-text)] flex items-center gap-2">
-                <BookOpen className="h-5 w-5 text-indigo-400" />
-                {t("questions")} - {categories.find(c => c.id === activeCategory)?.name}
-              </h3>
-              <p className="text-xs text-[var(--admin-muted)] mt-0.5">
-                {filteredQuestions.length} {filteredQuestions.length !== 1 ? t("questionsFoundPlural") : t("questionFoundSingular")}
-              </p>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h3 className="text-lg font-bold text-[var(--admin-text)] flex items-center gap-2">
+                  <BookOpen className="h-5 w-5 text-indigo-400" />
+                  {t("questions")} - {categories.find(c => c.id === activeCategory)?.name}
+                </h3>
+                <p className="text-xs text-[var(--admin-muted)] mt-0.5 tabular-nums">
+                  {totalQuestions} {totalQuestions !== 1 ? t("questionsFoundPlural") : t("questionFoundSingular")}
+                  {totalQuestions > 0 && ` · ${t("page") || "Page"} ${currentPage} ${t("of") || "of"} ${totalPages}`}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 self-start sm:self-auto">
+                <span className="text-xs text-[var(--admin-muted)] whitespace-nowrap">
+                  Per page
+                </span>
+                <Select
+                  value={String(pageSize)}
+                  onValueChange={(v) => {
+                    setPageSize(Number(v));
+                    setCurrentPage(1);
+                  }}
+                >
+                  <SelectTrigger className="w-[84px] h-8 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="10">10</SelectItem>
+                    <SelectItem value="20">20</SelectItem>
+                    <SelectItem value="50">50</SelectItem>
+                    <SelectItem value="100">100</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
             <div className="space-y-4">
               {/* Search, Filter, and Sort Controls */}
@@ -1031,7 +1377,13 @@ export default function ExamManagementPage() {
                     onChange={(e) => setSearchQuery(e.target.value)}
                   />
                 </div>
-                <Select value={filterByImage} onValueChange={(v: any) => setFilterByImage(v)}>
+                <Select
+                  value={filterByImage}
+                  onValueChange={(v: "all" | "with" | "without") => {
+                    setFilterByImage(v);
+                    setCurrentPage(1);
+                  }}
+                >
                   <SelectTrigger className="w-full sm:w-[150px]">
                     <SelectValue />
                   </SelectTrigger>
@@ -1047,6 +1399,7 @@ export default function ExamManagementPage() {
                     const [field, direction] = v.split('-') as [SortField, SortDirection];
                     setSortField(field);
                     setSortDirection(direction);
+                    setCurrentPage(1);
                   }}
                 >
                   <SelectTrigger className="w-full sm:w-[180px]">
@@ -1062,8 +1415,8 @@ export default function ExamManagementPage() {
                     <SelectItem value="correct_answer-desc">{t("answerDA")}</SelectItem>
                   </SelectContent>
                 </Select>
-                <Button onClick={() => openAddQuestionModal(activeCategory)}>
-                  <Plus className="h-4 w-4 mr-2" />
+                <Button type="button" onClick={() => openAddQuestionModal(activeCategory)}>
+                  <Plus className="h-4 w-4" />
                   {t("addQuestion")}
                 </Button>
               </div>
@@ -1084,72 +1437,181 @@ export default function ExamManagementPage() {
                   </p>
                   {activeCategory && (
                     <Button
+                      type="button"
                       variant="outline"
                       size="sm"
-                      onClick={() => loadQuestions(activeCategory)}
+                      onClick={() =>
+                        void loadQuestionsPage(
+                          activeCategory,
+                          currentPage,
+                          pageSize,
+                          debouncedSearch,
+                          filterByImage,
+                          sortField,
+                          sortDirection
+                        )
+                      }
                     >
                       {t("retry") || "Retry"}
                     </Button>
                   )}
                 </div>
-              ) : filteredQuestions.length === 0 ? (
+              ) : questions.length === 0 ? (
                 <div className="text-center py-8 text-muted-foreground">
-                  {searchQuery || filterByImage !== "all" ? t("noQuestionsMatchFilters") : t("noQuestionsInCategory")}
+                  {debouncedSearch || filterByImage !== "all" ? t("noQuestionsMatchFilters") : t("noQuestionsInCategory")}
                 </div>
               ) : (
-                <div className="space-y-3 max-h-[600px] overflow-y-auto">
-                  {filteredQuestions.map((question) => (
-                    <div
-                      key={question.id}
-                      className="p-4 border rounded-lg hover:border-primary/50 transition-colors"
-                    >
-                      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-                        <div className="flex-1 min-w-0">
-                          <div className="flex flex-wrap items-center gap-2 mb-2">
-                            <Badge variant="outline" className="text-xs">{t("correct")}: {question.correct_answer}</Badge>
-                            {(question.question_image || question.option_a_image || question.option_b_image ||
-                              question.option_c_image || question.option_d_image) && (
-                              <Badge variant="secondary" className="flex items-center gap-1 text-xs">
-                                <ImageIcon className="h-3 w-3" />
-                                {t("hasImages")}
-                              </Badge>
+                <>
+                  <div className="space-y-3">
+                    {questions.map((question) => (
+                      <div
+                        key={question.id}
+                        className="p-4 border rounded-lg hover:border-primary/50 transition-colors"
+                      >
+                        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+                          <div className="flex-1 min-w-0">
+                            <div className="flex flex-wrap items-center gap-2 mb-2">
+                              <Badge variant="outline" className="text-xs">{t("correct")}: {question.correct_answer}</Badge>
+                              {(question.question_image || question.option_a_image || question.option_b_image ||
+                                question.option_c_image || question.option_d_image) && (
+                                <Badge variant="secondary" className="flex items-center gap-1 text-xs">
+                                  <ImageIcon className="h-3 w-3" />
+                                  {t("hasImages")}
+                                </Badge>
+                              )}
+                            </div>
+                            {question.question && (
+                              <p className="text-sm mb-2 break-words">{question.question}</p>
                             )}
+                            <div className="text-xs text-muted-foreground grid grid-cols-1 sm:grid-cols-2 gap-2">
+                              <div>A: {question.option_a || t("imageOnly")}</div>
+                              <div>B: {question.option_b || t("imageOnly")}</div>
+                              <div>C: {question.option_c || t("imageOnly")}</div>
+                              <div>D: {question.option_d || t("imageOnly")}</div>
+                            </div>
                           </div>
-                          {question.question && (
-                            <p className="text-sm mb-2 break-words">{question.question}</p>
-                          )}
-                          <div className="text-xs text-muted-foreground grid grid-cols-1 sm:grid-cols-2 gap-2">
-                            <div>A: {question.option_a || t("imageOnly")}</div>
-                            <div>B: {question.option_b || t("imageOnly")}</div>
-                            <div>C: {question.option_c || t("imageOnly")}</div>
-                            <div>D: {question.option_d || t("imageOnly")}</div>
+                          <div className="flex gap-2 sm:self-start">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => handleEditQuestion(question)}
+                              disabled={deletingQuestion === question.id}
+                              title={t("edit")}
+                              aria-label={t("edit")}
+                            >
+                              <Edit className="h-4 w-4" />
+                              <span>{t("edit")}</span>
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="destructive"
+                              size="sm"
+                              onClick={() => handleDeleteQuestion(question.id)}
+                              disabled={deletingQuestion === question.id}
+                              title={t("delete")}
+                              aria-label={t("delete")}
+                            >
+                              {deletingQuestion === question.id ? (
+                                <Loader2 className="h-4 w-4 animate-spin" />
+                              ) : (
+                                <>
+                                  <Trash2 className="h-4 w-4" />
+                                  <span>{t("delete")}</span>
+                                </>
+                              )}
+                            </Button>
                           </div>
-                        </div>
-                        <div className="flex gap-2 sm:self-start">
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => handleEditQuestion(question)}
-                          >
-                            <Edit className="h-4 w-4" />
-                          </Button>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => handleDeleteQuestion(question.id)}
-                            disabled={deletingQuestion === question.id}
-                          >
-                            {deletingQuestion === question.id ? (
-                              <Loader2 className="h-4 w-4 animate-spin" />
-                            ) : (
-                              <Trash2 className="h-4 w-4" />
-                            )}
-                          </Button>
                         </div>
                       </div>
+                    ))}
+                  </div>
+
+                  {/* Server-side Pagination Bar */}
+                  <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-4 border-t border-[var(--admin-border)]">
+                    <p className="text-xs text-[var(--admin-muted)] tabular-nums">
+                      {(currentPage - 1) * pageSize + 1}–{Math.min(currentPage * pageSize, totalQuestions)} {t("of") || "of"} {totalQuestions}
+                    </p>
+                    <div className="flex flex-wrap items-center justify-center gap-1.5">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={currentPage <= 1 || loadingQuestions}
+                        onClick={() => setCurrentPage(1)}
+                        aria-label="First page"
+                        className="h-8 px-2"
+                      >
+                        <ChevronsLeft className="h-4 w-4" />
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={currentPage <= 1 || loadingQuestions}
+                        onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                        aria-label={t("previous") || "Previous"}
+                        className="h-8 px-2.5"
+                      >
+                        <ChevronLeft className="h-4 w-4" />
+                        <span className="hidden sm:inline">{t("previous") || "Previous"}</span>
+                      </Button>
+
+                      <div className="hidden sm:flex items-center gap-1">
+                        {paginationItems.map((item) =>
+                          typeof item === "number" ? (
+                            <Button
+                              key={item}
+                              type="button"
+                              variant={item === currentPage ? "default" : "outline"}
+                              size="sm"
+                              disabled={loadingQuestions}
+                              onClick={() => setCurrentPage(item)}
+                              className="h-8 min-w-[32px] px-2 tabular-nums"
+                            >
+                              {item}
+                            </Button>
+                          ) : (
+                            <span
+                              key={item}
+                              className="px-1.5 text-xs text-[var(--admin-muted)] select-none"
+                            >
+                              …
+                            </span>
+                          )
+                        )}
+                      </div>
+
+                      <span className="sm:hidden px-2 text-xs font-medium text-[var(--admin-text)] tabular-nums">
+                        {currentPage} / {totalPages}
+                      </span>
+
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={currentPage >= totalPages || loadingQuestions}
+                        onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                        aria-label={t("next") || "Next"}
+                        className="h-8 px-2.5"
+                      >
+                        <span className="hidden sm:inline">{t("next") || "Next"}</span>
+                        <ChevronRight className="h-4 w-4" />
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={currentPage >= totalPages || loadingQuestions}
+                        onClick={() => setCurrentPage(totalPages)}
+                        aria-label="Last page"
+                        className="h-8 px-2"
+                      >
+                        <ChevronsRight className="h-4 w-4" />
+                      </Button>
                     </div>
-                  ))}
-                </div>
+                  </div>
+                </>
               )}
             </div>
           </div>
@@ -1305,13 +1767,13 @@ export default function ExamManagementPage() {
                 </div>
 
                 <div className="flex justify-end gap-2 pt-2">
-                  <Button variant="outline" onClick={() => setShowSettingsModal(false)}>
+                  <Button type="button" variant="outline" onClick={() => setShowSettingsModal(false)}>
                     {t("cancel")}
                   </Button>
-                  <Button onClick={saveExamSettings} disabled={savingSettings} className="bg-indigo-600 hover:bg-indigo-500 text-white font-bold">
+                  <Button type="button" onClick={saveExamSettings} disabled={savingSettings}>
                     {savingSettings ? (
                       <>
-                        <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                        <Loader2 className="h-4 w-4 animate-spin" />
                         {t("saving")}
                       </>
                     ) : (
@@ -1408,13 +1870,13 @@ export default function ExamManagementPage() {
                 </div>
 
                 <div className="flex justify-end gap-2 pt-2">
-                  <Button variant="outline" onClick={() => setShowSavingModal(false)}>
+                  <Button type="button" variant="outline" onClick={() => setShowSavingModal(false)}>
                     {t("cancel") || "Cancel"}
                   </Button>
-                  <Button onClick={handleSavePersistenceConfig} disabled={savingPersistence}>
+                  <Button type="button" onClick={handleSavePersistenceConfig} disabled={savingPersistence}>
                     {savingPersistence ? (
                       <>
-                        <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                        <Loader2 className="h-4 w-4 animate-spin" />
                         {t("saving") || "Saving..."}
                       </>
                     ) : (
@@ -1679,15 +2141,21 @@ export default function ExamManagementPage() {
               <Button type="submit" disabled={creatingQuestion} className="flex-1">
                 {creatingQuestion ? (
                   <>
-                    <div className="h-4 w-4 mr-2 animate-spin rounded-full border-2 border-current border-t-transparent" />
+                    <Loader2 className="h-4 w-4 animate-spin" />
                     {editingQuestion ? t("updating") : t("adding")}
                   </>
                 ) : (
                   <>
                     {editingQuestion ? (
-                      <><Edit className="h-4 w-4 mr-2" /> {t("updateQuestion")}</>
+                      <>
+                        <Edit className="h-4 w-4" />
+                        {t("updateQuestion")}
+                      </>
                     ) : (
-                      <><Plus className="h-4 w-4 mr-2" /> {t("addQuestion")}</>
+                      <>
+                        <Plus className="h-4 w-4" />
+                        {t("addQuestion")}
+                      </>
                     )}
                   </>
                 )}
@@ -1717,7 +2185,7 @@ export default function ExamManagementPage() {
             <div className="text-center py-8 text-muted-foreground">{t("loading") || "Loading..."}</div>
           ) : selectedAttempt ? (
             <div className="space-y-4">
-              <Button variant="outline" onClick={() => setSelectedAttempt(null)}>
+              <Button type="button" variant="outline" onClick={() => setSelectedAttempt(null)}>
                 {t("backToAllResults")}
               </Button>
               

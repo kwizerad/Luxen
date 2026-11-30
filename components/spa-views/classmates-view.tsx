@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef, useCallback } from "react";
-import { Search, Send, Loader2, Users, UserPlus, MessageCircle, Trophy, X, Check, CheckCheck, ArrowLeft, ChevronRight, Eye, EyeOff, Bell, Clock, Play, Smile, Heart, Sparkles, CheckCircle2, Globe } from "lucide-react";
+import { Search, Send, Loader2, Users, UserPlus, MessageCircle, Trophy, X, Check, CheckCheck, ArrowLeft, ChevronRight, Eye, EyeOff, Bell, Clock, Play, Smile, Heart, Sparkles, CheckCircle2, Globe, ShieldCheck } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 
 const REACTION_EMOJIS = ["👍", "❤️", "😂", "🔥", "😮", "👏"] as const;
@@ -39,6 +39,7 @@ interface FriendProfile {
   username?: string;
   avatar_url?: string;
   last_seen?: string;
+  is_admin_friend?: boolean;
 }
 
 interface ClassmateRequestWithProfile {
@@ -1037,6 +1038,7 @@ export function ClassmatesView({ navigate, params }: ClassmatesViewProps) {
 
   const cachedData = user ? spaCache.get<{
     friends: FriendProfile[];
+    adminFriend?: FriendProfile | null;
     classmates: FriendProfile[];
     requests: ClassmateRequestWithProfile[];
     sentRequestIds: [string, string][];
@@ -1049,6 +1051,7 @@ export function ClassmatesView({ navigate, params }: ClassmatesViewProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [loading, setLoading] = useState(!cachedData);
   const [friends, setFriends] = useState<FriendProfile[]>(cachedData?.friends || []);
+  const [adminFriend, setAdminFriend] = useState<FriendProfile | null>(cachedData?.adminFriend ?? null);
   const [classmates, setClassmates] = useState<FriendProfile[]>(cachedData?.classmates || []);
   const [requests, setRequests] = useState<ClassmateRequestWithProfile[]>(cachedData?.requests || []);
   const [sentRequestIds, setSentRequestIds] = useState<Map<string, string>>(
@@ -1170,15 +1173,15 @@ export function ClassmatesView({ navigate, params }: ClassmatesViewProps) {
     }
   }, [requestedTab]);
 
-  // Auto-switch to classmates tab if friends tab is hidden (only once on initial load to prevent flickering)
+  // Auto-switch to classmates tab only if neither Admin friend nor friends/requests exist
   useEffect(() => {
     if (!loading && !hasAutoSwitchedRef.current) {
-      if (friends.length === 0 && requests.filter((r) => r.status === "pending").length === 0) {
+      if (!adminFriend && friends.length === 0 && requests.filter((r) => r.status === "pending").length === 0) {
         setActiveTab("classmates");
       }
       hasAutoSwitchedRef.current = true;
     }
-  }, [loading, friends.length, requests.length]);
+  }, [loading, adminFriend, friends.length, requests]);
 
   const isOnline = (lastSeen?: string) => {
     if (!lastSeen) return false;
@@ -1218,8 +1221,14 @@ export function ClassmatesView({ navigate, params }: ClassmatesViewProps) {
       ]);
 
       const classmatesData = classmatesRes as { classmates?: FriendProfile[]; error?: string };
-      const requestsData = requestsRes as { requests?: ClassmateRequestWithProfile[]; is_public?: boolean };
+      const requestsData = requestsRes as {
+        requests?: ClassmateRequestWithProfile[];
+        is_public?: boolean;
+        admin_friend?: FriendProfile | null;
+      };
       const allRequests: ClassmateRequestWithProfile[] = requestsData.requests || [];
+      const fetchedAdminFriend = requestsData.admin_friend || null;
+      setAdminFriend(fetchedAdminFriend);
 
       const acceptedFriends = allRequests
         .filter((r) => r.status === "accepted")
@@ -1231,20 +1240,25 @@ export function ClassmatesView({ navigate, params }: ClassmatesViewProps) {
       );
 
       const friendIds = new Set(acceptedFriends.map((f) => f.id));
+      if (fetchedAdminFriend?.id) {
+        friendIds.add(fetchedAdminFriend.id);
+      }
       const sentMap = new Map<string, string>();
       allRequests.filter((r) => r.direction === "sent" && r.status === "pending").forEach((r) => {
         sentMap.set(r.other_user.id, r.id);
       });
 
-      // Filter out any users who have pending requests from being in friends
-      const filteredFriends = acceptedFriends.filter((f) => !pendingRequestIds.has(f.id));
+      // Filter out any users who have pending requests or the pinned Admin from peer friends
+      const filteredFriends = acceptedFriends.filter(
+        (f) => !pendingRequestIds.has(f.id) && f.id !== fetchedAdminFriend?.id
+      );
       setFriends(filteredFriends);
       setSentRequestIds(sentMap);
       setRequests(allRequests.filter((r) => r.status === "pending"));
       setIsPublic(requestsData.is_public ?? true);
 
       const classmatesList = classmatesData.classmates || [];
-      // Filter out both accepted friends and users with pending requests
+      // Filter out both accepted friends, Admin friend, and users with pending requests
       const allKnownUserIds = new Set([...friendIds, ...pendingRequestIds]);
       const filteredClassmates = classmatesList.filter((c: FriendProfile) => !allKnownUserIds.has(c.id));
       setClassmates(filteredClassmates);
@@ -1252,6 +1266,7 @@ export function ClassmatesView({ navigate, params }: ClassmatesViewProps) {
       if (user?.id) {
         spaCache.set(`spa_classmates_${user.id}`, {
           friends: filteredFriends,
+          adminFriend: fetchedAdminFriend,
           classmates: filteredClassmates,
           requests: allRequests.filter((r) => r.status === "pending"),
           sentRequestIds: Array.from(sentMap.entries()),
@@ -1707,7 +1722,11 @@ export function ClassmatesView({ navigate, params }: ClassmatesViewProps) {
           body: JSON.stringify({ conversation_id: data.conversation.id }),
         });
 
-        fetchChallenges(friend.id);
+        if (!friend.is_admin_friend) {
+          fetchChallenges(friend.id);
+        } else {
+          setChallenges([]);
+        }
       }
     } catch (error) {
       console.error("Failed to open chat:", error);
@@ -2157,7 +2176,12 @@ export function ClassmatesView({ navigate, params }: ClassmatesViewProps) {
 
   const hasFriends = friends.length > 0;
   const hasPendingRequests = pendingReceivedRequests.length > 0 || pendingSentRequests.length > 0;
-  const showFriendsTab = hasFriends || hasPendingRequests;
+  const showFriendsTab = Boolean(adminFriend) || hasFriends || hasPendingRequests;
+  const adminMatchesSearch =
+    Boolean(adminFriend) &&
+    (!searchQuery ||
+      (adminFriend?.full_name || "Navo Admin").toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (adminFriend?.username || "admin").toLowerCase().includes(searchQuery.toLowerCase()));
 
   if (loading) return <ClassmatesViewSkeleton />;
 
@@ -2363,8 +2387,66 @@ export function ClassmatesView({ navigate, params }: ClassmatesViewProps) {
                 </div>
               )}
 
+              {/* Pinned Universal Admin Friend Card (Solid Non-Transparent) */}
+              {adminFriend && adminMatchesSearch && (
+                <div className="p-2 pb-1">
+                  <button
+                    type="button"
+                    onClick={() => openChat(adminFriend)}
+                    className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl border transition-colors text-left cursor-pointer ${
+                      selectedFriend?.id === adminFriend.id
+                        ? "bg-indigo-600 text-white border-indigo-600 shadow-sm"
+                        : "bg-white dark:bg-[#111318] border-indigo-200 dark:border-indigo-800 hover:bg-zinc-50 dark:hover:bg-[#181B22]"
+                    }`}
+                  >
+                    <div className="relative shrink-0">
+                      <ProfileAvatar profile={adminFriend} size="h-10 w-10" />
+                      <span className="absolute -bottom-0.5 -right-0.5 h-4 w-4 rounded-full bg-indigo-600 text-white border-2 border-white dark:border-[#111318] flex items-center justify-center">
+                        <ShieldCheck className="h-2.5 w-2.5" />
+                      </span>
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <p
+                          className={`text-sm font-bold leading-snug truncate ${
+                            selectedFriend?.id === adminFriend.id
+                              ? "text-white"
+                              : "text-zinc-900 dark:text-zinc-100"
+                          }`}
+                        >
+                          {adminFriend.full_name || "Navo Admin"}
+                        </p>
+                        <span
+                          className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md shrink-0 ${
+                            selectedFriend?.id === adminFriend.id
+                              ? "bg-white text-indigo-700"
+                              : "bg-indigo-600 text-white"
+                          }`}
+                        >
+                          Admin
+                        </span>
+                      </div>
+                      <p
+                        className={`text-xs truncate mt-0.5 ${
+                          selectedFriend?.id === adminFriend.id
+                            ? "text-indigo-100"
+                            : "text-zinc-500 dark:text-zinc-400"
+                        }`}
+                      >
+                        {friendLastMessages.get(adminFriend.id)?.message ||
+                          (language === "Kinyarwanda" || language === "rw"
+                            ? "Baza cyangwa utange ikibazo"
+                            : language === "French" || language === "fr"
+                            ? "Poser une question ou signaler"
+                            : "Ask a question or report an issue")}
+                      </p>
+                    </div>
+                  </button>
+                </div>
+              )}
+
               {/* Friends List */}
-              {filteredFriends.length === 0 ? (
+              {filteredFriends.length === 0 && !adminMatchesSearch ? (
                 <div className="text-center py-10 px-5">
                   <div className="h-12 w-12 rounded-2xl bg-muted/70 text-muted-foreground flex items-center justify-center mx-auto mb-3">
                     <Users className="h-6 w-6 opacity-70" />
@@ -2382,7 +2464,7 @@ export function ClassmatesView({ navigate, params }: ClassmatesViewProps) {
                     </Button>
                   )}
                 </div>
-              ) : (
+              ) : filteredFriends.length > 0 ? (
                 <div className="p-2 space-y-1">
                   {filteredFriends.map((friend) => {
                     const lastMessageData = friendLastMessages.get(friend.id);
@@ -2429,7 +2511,7 @@ export function ClassmatesView({ navigate, params }: ClassmatesViewProps) {
                     );
                   })}
                 </div>
-              )}
+              ) : null}
             </>
           ) : activeTab === "invitations" ? (
             <ExamInvitationsContent 
@@ -2729,12 +2811,25 @@ export function ClassmatesView({ navigate, params }: ClassmatesViewProps) {
               </button>
               <ProfileAvatar profile={selectedFriend} size="h-10 w-10" />
               <div className="flex-1 min-w-0">
-                <h2 className="font-bold text-sm truncate">
-                  {selectedFriend.full_name || selectedFriend.username}
-                </h2>
+                <div className="flex items-center gap-2">
+                  <h2 className="font-bold text-sm truncate">
+                    {selectedFriend.full_name || selectedFriend.username}
+                  </h2>
+                  {selectedFriend.is_admin_friend && (
+                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-600 text-white shrink-0">
+                      Admin
+                    </span>
+                  )}
+                </div>
                 <p className="text-xs text-muted-foreground">
                   {isFriendTyping
                     ? t("typing")
+                    : selectedFriend.is_admin_friend
+                    ? (language === "Kinyarwanda" || language === "rw"
+                        ? "Baza cyangwa utange ikibazo"
+                        : language === "French" || language === "fr"
+                        ? "Support direct Admin"
+                        : "Direct Admin Support")
                     : isOnline(selectedFriend.last_seen)
                     ? t("online")
                     : (formatLastSeen(selectedFriend.last_seen) || (selectedFriend.username ? `@${selectedFriend.username}` : ""))}
@@ -2743,7 +2838,7 @@ export function ClassmatesView({ navigate, params }: ClassmatesViewProps) {
             </div>
 
             {/* Group Exam Chat Invitations */}
-            {groupExamEnabled && challenges.length > 0 && (
+            {groupExamEnabled && !selectedFriend.is_admin_friend && challenges.length > 0 && (
               <div className="px-4 pt-2.5">
                 {challenges.map((ch) => (
                   <ChatExamInviteBanner
@@ -2901,7 +2996,7 @@ export function ClassmatesView({ navigate, params }: ClassmatesViewProps) {
 
             {/* Message Input */}
             <div className="shrink-0 border-t bg-background px-3 py-2 flex items-center gap-2">
-              {groupExamEnabled && (
+              {groupExamEnabled && !selectedFriend.is_admin_friend && (
               <button
                 onClick={openInviteModal}
                 title={t("inviteToGroupExam")}
@@ -3214,7 +3309,10 @@ export function ClassmatesView({ navigate, params }: ClassmatesViewProps) {
       {unreadNotifications.length > 0 && (
         <div className="fixed bottom-20 right-4 z-50 flex flex-col gap-2 max-w-xs">
           {unreadNotifications.map((notif, idx) => {
-            const friend = friends.find((f) => f.id === notif.senderId);
+            const friend =
+              adminFriend?.id === notif.senderId
+                ? adminFriend
+                : friends.find((f) => f.id === notif.senderId);
             return (
               <button
                 key={idx}

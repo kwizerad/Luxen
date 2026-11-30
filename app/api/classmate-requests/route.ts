@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { getPrimaryAdminProfile } from "@/lib/admin-auth-server";
 
 export const dynamic = "force-dynamic";
 
@@ -57,7 +58,24 @@ export async function GET(request: NextRequest) {
       .eq("id", user.id)
       .maybeSingle();
 
-    return NextResponse.json({ requests: enriched, is_public: myProfile?.is_public ?? true });
+    const primaryAdmin = await getPrimaryAdminProfile();
+    const adminFriend =
+      primaryAdmin && primaryAdmin.id !== user.id
+        ? {
+            id: primaryAdmin.id,
+            full_name: primaryAdmin.full_name,
+            username: primaryAdmin.username,
+            avatar_url: primaryAdmin.avatar_url,
+            last_seen: primaryAdmin.last_seen,
+            is_admin_friend: true,
+          }
+        : null;
+
+    return NextResponse.json({
+      requests: enriched,
+      is_public: myProfile?.is_public ?? true,
+      admin_friend: adminFriend,
+    });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to fetch classmate requests.";
     return NextResponse.json({ error: message }, { status: 500 });

@@ -1,0 +1,104 @@
+import { NextRequest } from "next/server";
+import { getAuthUserFromRequest } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { isAdmin, isStrictlyStudentEmail } from "@/lib/permissions";
+import { DEFAULT_ADMIN_EMAIL } from "@/lib/server-config";
+
+export async function verifyAdminRequest(request: NextRequest) {
+  const user = await getAuthUserFromRequest(request);
+  if (!user) return { user: null, isAdminUser: false };
+
+  if (isStrictlyStudentEmail(user.email)) {
+    return { user, isAdminUser: false };
+  }
+
+  if (isAdmin(user as any)) {
+    return { user, isAdminUser: true };
+  }
+
+  try {
+    const adminClient = createAdminClient();
+    const { data: profile } = await adminClient
+      .from("user_profiles")
+      .select("role, email")
+      .eq("id", user.id)
+      .maybeSingle();
+
+    if (
+      profile &&
+      !isStrictlyStudentEmail(profile.email) &&
+      (profile.role?.toLowerCase() === "admin" ||
+        profile.email?.toLowerCase() === DEFAULT_ADMIN_EMAIL.toLowerCase())
+    ) {
+      return { user, isAdminUser: true };
+    }
+  } catch {
+    // ignore lookup failure
+  }
+
+  return { user, isAdminUser: false };
+}
+
+export async function checkUserIdIsAdmin(userId: string): Promise<boolean> {
+  try {
+    const adminClient = createAdminClient();
+    const { data: profile } = await adminClient
+      .from("user_profiles")
+      .select("role, email")
+      .eq("id", userId)
+      .maybeSingle();
+    if (!profile || isStrictlyStudentEmail(profile.email)) return false;
+    return (
+      profile.role?.toLowerCase() === "admin" ||
+      profile.email?.toLowerCase() === DEFAULT_ADMIN_EMAIL.toLowerCase()
+    );
+  } catch {
+    return false;
+  }
+}
+
+export async function getPrimaryAdminProfile() {
+  const adminClient = createAdminClient();
+  const targetEmail = (process.env.NEXT_PUBLIC_ADMIN_EMAIL || DEFAULT_ADMIN_EMAIL).toLowerCase();
+
+  // First try exact primary admin email
+  const { data: exactAdmin } = await adminClient
+    .from("user_profiles")
+    .select("id, full_name, username, avatar_url, last_seen, email, role")
+    .ilike("email", targetEmail)
+    .limit(1)
+    .maybeSingle();
+
+  if (exactAdmin && !isStrictlyStudentEmail(exactAdmin.email)) {
+    return {
+      id: exactAdmin.id,
+      full_name: exactAdmin.full_name?.trim() || "Navo Admin",
+      username: exactAdmin.username?.trim() || "admin",
+      avatar_url: exactAdmin.avatar_url || undefined,
+      last_seen: exactAdmin.last_seen || undefined,
+      email: exactAdmin.email || undefined,
+      is_admin_friend: true as const,
+    };
+  }
+
+  // Fallback to any Admin role profile
+  const { data: anyAdmins } = await adminClient
+    .from("user_profiles")
+    .select("id, full_name, username, avatar_url, last_seen, email, role")
+    .eq("role", "Admin")
+    .order("created_at", { ascending: true })
+    .limit(5);
+
+  const validAdmin = (anyAdmins || []).find((a) => !isStrictlyStudentEmail(a.email));
+  if (!validAdmin) return null;
+
+  return {
+    id: validAdmin.id,
+    full_name: validAdmin.full_name?.trim() || "Navo Admin",
+    username: validAdmin.username?.trim() || "admin",
+    avatar_url: validAdmin.avatar_url || undefined,
+    last_seen: validAdmin.last_seen || undefined,
+    email: validAdmin.email || undefined,
+    is_admin_friend: true as const,
+  };
+}
