@@ -71,6 +71,14 @@ const AdminGazetteView = dynamic(() => import("@/app/Admin/gazette/page"), {
   loading: () => <AdminViewSkeleton label="Official Gazette Manager" />,
 });
 
+const AdminNavoLeagueView = dynamic(() => import("@/app/Admin/navo-league/page"), {
+  loading: () => <AdminViewSkeleton label="Navo League" />,
+});
+
+const AdminContactView = dynamic(() => import("@/app/Admin/contact/page"), {
+  loading: () => <AdminViewSkeleton label="Contact Directory" />,
+});
+
 const AdminSettingsView = dynamic(() => import("@/app/Admin/settings/page"), {
   loading: () => <AdminViewSkeleton label="System Settings" />,
 });
@@ -109,6 +117,10 @@ export function AdminSpaViewport() {
         return <AdminAuditView />;
       case "gazette":
         return <AdminGazetteView />;
+      case "navo-league":
+        return <AdminNavoLeagueView />;
+      case "contact":
+        return <AdminContactView />;
       case "settings":
         return <AdminSettingsView />;
       default:

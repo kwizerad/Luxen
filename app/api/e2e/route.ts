@@ -70,7 +70,14 @@ export async function POST(req: NextRequest) {
         });
       }
 
-      const targetUrl = `${supabaseUrl.replace(/\/$/, "")}${path}${search || ""}`;
+      const normalizedPath = String(path);
+      if (!normalizedPath.startsWith("/rest/v1/") && !normalizedPath.startsWith("/auth/v1/")) {
+        return NextResponse.json(await encryptPayload({ error: "Forbidden proxy path" }), {
+          status: 403,
+        });
+      }
+
+      const targetUrl = `${supabaseUrl.replace(/\/$/, "")}${normalizedPath}${search || ""}`;
       const forwardHeaders = new Headers();
       forwardHeaders.set("apikey", supabaseAnonKey);
 

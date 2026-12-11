@@ -2,7 +2,10 @@
 
 export const dynamic = "force-dynamic";
 
+import { useEffect } from "react";
 import { useHashRouter } from "@/hooks/use-hash-router";
+import { useAuth } from "@/lib/auth-context";
+import { useNavoLeagueStudentStatus } from "@/hooks/use-navo-league-enabled";
 import { useLanguage } from "@/lib/language-context";
 import { ViewTransition } from "@/components/spa-views/view-transition";
 import { OSDesktopView } from "@/components/os/os-desktop-view";
@@ -17,7 +20,13 @@ import {
   BarChart3,
   Settings,
   Trophy,
+  Phone,
 } from "lucide-react";
+import { AgoraIcon } from "@/components/ui/agora-icon";
+
+const AgoraWindowGlyph = ({ className }: { className?: string }) => (
+  <AgoraIcon variant="glyph" className={className} />
+);
 
 import nextDynamic from "next/dynamic";
 import {
@@ -59,13 +68,24 @@ const GroupExamResultsView = nextDynamic(() => import("@/components/group-exam-r
 const GroupExamView = nextDynamic(() => import("@/components/spa-views/group-exam-view").then(m => m.GroupExamView), { loading: () => <GroupExamViewSkeleton /> });
 const ChatListView = nextDynamic(() => import("@/components/spa-views/chat-list-view").then(m => m.ChatListView), { loading: () => <ChatListViewSkeleton /> });
 const ChatConversationView = nextDynamic(() => import("@/components/spa-views/chat-conversation-view").then(m => m.ChatConversationView), { loading: () => <ChatConversationViewSkeleton /> });
+const NavoLeagueView = nextDynamic(() => import("@/components/spa-views/navo-league-view").then(m => m.NavoLeagueView), { loading: () => <ExamHistorySkeleton /> });
+const PhoneView = nextDynamic(() => import("@/components/spa-views/phone-view").then(m => m.PhoneView), { loading: () => <SettingsViewSkeleton /> });
 
 export default function DashboardPage() {
+  const { user } = useAuth();
   const { view, params, navigate } = useHashRouter();
+  const { status: leagueStatus } = useNavoLeagueStudentStatus(user?.id);
   const { language } = useLanguage();
   const isRw = language === "Kinyarwanda" || language === "rw";
   const isFr = language === "French" || language === "fr";
   const loc = (rw: string, fr: string, en: string) => (isRw ? rw : isFr ? fr : en);
+
+  // When Admin turns Navo League OFF, completely hide and block access from the student panel
+  useEffect(() => {
+    if (view === "navo-league" && leagueStatus.loaded && !leagueStatus.enabled) {
+      navigate("home");
+    }
+  }, [view, leagueStatus.loaded, leagueStatus.enabled, navigate]);
 
   const renderView = () => {
     switch (view) {
@@ -235,9 +255,9 @@ export default function DashboardPage() {
       case "classmates":
         return (
           <OSWindow
-            title={loc("Abo Mwigana n'Inshuti", "Réseau des Camarades", "Classmates Network")}
+            title={loc("Agora — Abo Mwigana n'Inshuti", "Agora — Réseau des Camarades", "Agora — Classmates Network")}
             subtitle={loc("Amatsinda yo Kwiga & Urutonde", "Cercles d'étude & Classements", "Study Circles & Leaderboards")}
-            icon={Users}
+            icon={AgoraWindowGlyph}
             onMinimize={() => navigate("home")}
             onClose={() => navigate("home")}
           >
@@ -255,6 +275,51 @@ export default function DashboardPage() {
             onClose={() => navigate("classmates")}
           >
             <GroupExamResultsView navigate={navigate} params={params} />
+          </OSWindow>
+        );
+
+      case "navo-league":
+        if (!leagueStatus.enabled) {
+          return <OSDesktopView navigate={navigate} onOpenSpotlight={() => {}} />;
+        }
+        return (
+          <OSWindow
+            title="Navo League"
+            subtitle={loc("Irushanwa ry'Abanyeshuri", "Compétition des Étudiants", "Student Qualification & Competition Arena")}
+            icon={Trophy}
+            onMinimize={() => navigate("home")}
+            onClose={() => {
+              if (
+                typeof window !== "undefined" &&
+                sessionStorage.getItem("exam-active") === "true"
+              ) {
+                const closeEvent = new CustomEvent("navo:window-close-request", {
+                  cancelable: true,
+                });
+                const handled = !window.dispatchEvent(closeEvent);
+                if (handled) return;
+              }
+              if (typeof window !== "undefined") {
+                sessionStorage.removeItem("exam-active");
+                window.dispatchEvent(new CustomEvent("exam-state-change"));
+              }
+              navigate("home");
+            }}
+          >
+            <NavoLeagueView navigate={navigate} />
+          </OSWindow>
+        );
+
+      case "phone":
+        return (
+          <OSWindow
+            title={loc("Contact", "Contact", "Contact")}
+            subtitle={loc("Nimero yawe & Urutonde rw'Abarimu", "Votre numéro & Annuaire des instructeurs", "Your Number & Instructor Directory")}
+            icon={Phone}
+            onMinimize={() => navigate("home")}
+            onClose={() => navigate("home")}
+          >
+            <PhoneView navigate={navigate} />
           </OSWindow>
         );
 

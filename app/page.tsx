@@ -125,6 +125,12 @@ export default function Home() {
   const activeUser = authUser || userData;
   const isAuthenticated = Boolean(activeUser);
 
+  useEffect(() => {
+    if (isAuthenticated) {
+      router.prefetch("/dashboard");
+    }
+  }, [isAuthenticated, router]);
+
   // 1. Immediate Lightweight #050816 Dark Loading Screen while Auth Resolves
   if (authLoading && !activeUser) {
     return (
@@ -400,8 +406,7 @@ export default function Home() {
   // Authenticated: Render Navo OS Desktop
   return (
     <OSContextMenu navigate={handleNavigate} onOpenSpotlight={() => setIsSpotlightOpen(true)}>
-      <div className="relative min-h-screen w-full flex flex-col bg-cover bg-center bg-no-repeat text-foreground overflow-x-hidden selection:bg-emerald-500/30">
-
+      <div className="relative h-screen h-[100dvh] w-full flex flex-col bg-cover bg-center bg-no-repeat text-foreground overflow-hidden selection:bg-emerald-500/30">
         {/* OS Top Global Menu Bar */}
         <OSSystemBar
           activeView="home"
@@ -410,14 +415,14 @@ export default function Home() {
         />
 
         {/* Main OS Stage / Desktop */}
-        <main className="flex-1 w-full min-w-0 flex flex-col pt-9 pb-20 lg:pb-24 px-2 sm:px-4">
+        <main className="flex-1 min-h-0 w-full min-w-0 flex flex-col overflow-hidden pt-10 pb-[88px] px-2 sm:px-4">
           <OSDesktopView
             navigate={handleNavigate}
             onOpenSpotlight={() => setIsSpotlightOpen(true)}
           />
         </main>
 
-        {/* Bottom Floating OS Dock */}
+        {/* Classic Centered Floating Dock */}
         <OSDock
           activeView="home"
           navigate={handleNavigate}

@@ -3,6 +3,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getExternalAdminClient, EXTERNAL_COURSE_ID } from "@/lib/supabase/external";
+import { readStudyLedger } from "@/lib/study-ledger";
 import { translateTextSnippets, type TargetLanguage } from "@/lib/ai/tiptap-translator";
 import crypto from "crypto";
 import type {
@@ -308,36 +309,46 @@ async function loadPublishedExternalCourse(language: string): Promise<CourseWith
       });
 
       const courseOverride = quizSettings.perCourse?.[chap.id];
+      const chapSpecificQ = questionCountByChapter.get(chap.id) || 0;
+      const hasExternalQuestions = questions.length > 0;
       const durMins = Number(courseOverride?.durationMinutes) || Number(quizSettings.globalDurationMinutes) || 20;
-      const reqQCount = Number(courseOverride?.questionCount) || Number(quizSettings.globalQuestionCount) || 20;
-      const availableQ = questionCountByChapter.get(chap.id) || questions.length || 20;
-      const finalQCount = Math.min(reqQCount, Math.max(1, availableQ));
+      const reqQCount =
+        courseOverride?.questionCount !== undefined
+          ? Number(courseOverride.questionCount)
+          : Number(quizSettings.globalQuestionCount) || 20;
+      const hasExam = hasExternalQuestions && reqQCount > 0;
+      const availableQ = chapSpecificQ > 0 ? chapSpecificQ : questions.length;
+      const finalQCount = hasExam ? Math.min(reqQCount, Math.max(1, availableQ)) : 0;
       const displayChapTitle = translatedChapterTitles.get(chap.id) || chap.title;
 
-      const examSettings: ModuleExamSettings = {
-        id: `ext-exam-settings-${chap.id}`,
-        module_id: modId,
-        title: `Quiz: ${courseWord} ${chap.chapter_number || chapIdx + 1} - ${displayChapTitle}`,
-        question_count: finalQCount,
-        duration_minutes: durMins,
-        passing_percentage: 70,
-        randomize_questions: true,
-        randomize_answers: false,
-        max_attempts: 10,
-        retake_limit: 10,
-        allow_review: true,
-        show_results_immediately: true,
-        show_explanations: true,
-        status: "published",
-        created_at: now,
-        updated_at: now,
-      } as unknown as ModuleExamSettings;
+      const examSettings: ModuleExamSettings | null = hasExam
+        ? ({
+            id: `ext-exam-settings-${chap.id}`,
+            module_id: modId,
+            title: `Quiz: ${courseWord} ${chap.chapter_number || chapIdx + 1} - ${displayChapTitle}`,
+            question_count: finalQCount,
+            duration_minutes: durMins,
+            passing_percentage: 70,
+            randomize_questions: true,
+            randomize_answers: false,
+            max_attempts: 10,
+            retake_limit: 10,
+            allow_review: true,
+            show_results_immediately: true,
+            show_explanations: true,
+            status: "published",
+            created_at: now,
+            updated_at: now,
+          } as unknown as ModuleExamSettings)
+        : null;
 
       return {
         id: modId,
         language_id: EXTERNAL_COURSE_ID,
         title: `${courseWord} ${chap.chapter_number || chapIdx + 1}: ${displayChapTitle}`,
-        description: `${mappedLessons.length} ${lessonsWord} • ${finalQCount} ${quizQuestionsWord} (${durMins} min)`,
+        description: hasExam
+          ? `${mappedLessons.length} ${lessonsWord} • ${finalQCount} ${quizQuestionsWord} (${durMins} min)`
+          : `${mappedLessons.length} ${lessonsWord}`,
         order_index: chapIdx,
         is_published: true,
         status: "published",
@@ -462,13 +473,33 @@ export async function loadCourseByLanguage(
   const moduleIds = typedModules.map((m) => m.id);
 
   const examSettingsMap = new Map<string, ModuleExamSettings>();
+  const questionCountByModule = new Map<string, number>();
   if (moduleIds.length > 0) {
-    const { data: examSettings } = await supabase
-      .from("module_exam_settings")
-      .select("*")
-      .in("module_id", moduleIds)
-      .is("deleted_at", null);
-    (examSettings || []).forEach((es: ModuleExamSettings) => examSettingsMap.set(es.module_id, es));
+    const [{ data: examSettings }, { data: examQuestionRows }] = await Promise.all([
+      supabase
+        .from("module_exam_settings")
+        .select("*")
+        .in("module_id", moduleIds)
+        .is("deleted_at", null),
+      supabase
+        .from("module_exam_questions")
+        .select("id, module_id")
+        .in("module_id", moduleIds)
+        .is("deleted_at", null),
+    ]);
+    for (const qRow of examQuestionRows || []) {
+      if (qRow.module_id) {
+        questionCountByModule.set(
+          qRow.module_id,
+          (questionCountByModule.get(qRow.module_id) || 0) + 1
+        );
+      }
+    }
+    (examSettings || []).forEach((es: ModuleExamSettings) => {
+      if (es.status !== "draft" && (questionCountByModule.get(es.module_id) || 0) > 0) {
+        examSettingsMap.set(es.module_id, es);
+      }
+    });
   }
 
   const modules: ModuleWithLessons[] = typedModules.map((module) => {
@@ -689,7 +720,7 @@ export async function getDashboardData(
           .order("updated_at", { ascending: false }),
         supabase
           .from("student_module_progress")
-          .select("module_id, exam_attempts")
+          .select("module_id, exam_attempts, exam_passed")
           .eq("user_id", user.id)
           .in("module_id", moduleIds),
       ]);
@@ -706,10 +737,31 @@ export async function getDashboardData(
     lessonCompletedMap.set(p.lesson_id, p.completed);
   }
 
-  // Build module progress map: moduleId -> { examAttempts }
-  const moduleExamAttemptsMap = new Map<string, number>();
+  // Build module progress map: moduleId -> { examPassed }
+  const moduleExamPassedMap = new Map<string, boolean>();
   for (const p of moduleProgress) {
-    moduleExamAttemptsMap.set(p.module_id, (p as { exam_attempts?: number }).exam_attempts || 0);
+    const row = p as { module_id: string; exam_passed?: boolean | null };
+    moduleExamPassedMap.set(row.module_id, Boolean(row.exam_passed));
+  }
+
+  if (isExternalCourse) {
+    try {
+      const { readStudyLedger } = await import("@/lib/study-ledger");
+      const ledger = await readStudyLedger(createAdminClient());
+      const userLedger = ledger[user.id];
+      if (userLedger) {
+        for (const [lid, entry] of Object.entries(userLedger.extLessons || {})) {
+          if (entry?.completed) {
+            lessonCompletedMap.set(lid, true);
+          }
+        }
+        for (const [mid, entry] of Object.entries(userLedger.extPassedModules || {})) {
+          if (entry?.passed) {
+            moduleExamPassedMap.set(mid, true);
+          }
+        }
+      }
+    } catch {}
   }
 
   // Calculate progress matching course-view's buildFlatList logic:
@@ -722,10 +774,14 @@ export async function getDashboardData(
   let modulesCompleted = 0;
 
   for (const mod of course.modules) {
-    const allLessonsDone = mod.lessons.length > 0 && mod.lessons.every((l) => lessonCompletedMap.get(l.id) === true);
-    const examAttempts = moduleExamAttemptsMap.get(mod.id) || 0;
-    const examTaken = examAttempts > 0;
-    const isComplete = allLessonsDone && (examTaken || !mod.examSettings);
+    const allLessonsDone =
+      mod.lessons.length > 0
+        ? mod.lessons.every((l) => lessonCompletedMap.get(l.id) === true)
+        : true;
+    const examPassed = moduleExamPassedMap.get(mod.id) === true;
+    const isComplete = mod.examSettings
+      ? examPassed
+      : mod.lessons.length > 0 && allLessonsDone;
     if (isComplete) modulesCompleted++;
 
     for (const lesson of mod.lessons) {
@@ -755,7 +811,7 @@ export async function getDashboardData(
     // Exam item
     if (mod.examSettings) {
       totalItems++;
-      if (examTaken) completedItems++;
+      if (examPassed) completedItems++;
     }
   }
 

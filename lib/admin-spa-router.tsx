@@ -15,6 +15,8 @@ export type AdminViewId =
   | "notifications"
   | "audit"
   | "gazette"
+  | "navo-league"
+  | "contact"
   | "settings";
 
 export interface AdminRouteState {
@@ -46,6 +48,8 @@ export function resolveAdminViewFromPath(pathname: string): AdminViewId {
   if (lower === "/admin/notifications") return "notifications";
   if (lower === "/admin/audit") return "audit";
   if (lower === "/admin/gazette") return "gazette";
+  if (lower === "/admin/navo-league") return "navo-league";
+  if (lower === "/admin/contact") return "contact";
   if (lower === "/admin/settings") return "settings";
 
   return "dashboard";
@@ -90,6 +94,9 @@ export function resolvePathFromAdminInput(input: string): { pathname: string; se
     reports: "/Admin/reports",
     notifications: "/Admin/notifications",
     audit: "/Admin/audit",
+    gazette: "/Admin/gazette",
+    "navo-league": "/Admin/navo-league",
+    contact: "/Admin/contact",
     settings: "/Admin/settings",
   };
 

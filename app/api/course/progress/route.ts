@@ -1,15 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@/lib/supabase/server";
+import { getAuthUserFromRequest } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { readStudyLedger, recordStudyActivity } from "@/lib/study-ledger";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(request: NextRequest) {
   try {
-    const supabase = await createClient();
-    const { data: { user }, error: authError } = await supabase.auth.getUser();
+    const user = await getAuthUserFromRequest(request);
 
-    if (authError || !user) {
+    if (!user) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
@@ -20,39 +20,41 @@ export async function POST(request: NextRequest) {
       completed = false,
       timeSpentSeconds = 0,
       exceededTimeSeconds = 0,
-      topicId,
     } = body;
 
     if (!lessonId || !moduleId) {
       return NextResponse.json({ error: "lessonId and moduleId are required" }, { status: 400 });
     }
 
-    // External course modules/lessons use string prefixes (e.g., ext-mod-*, ext-lesson-*) and are tracked in localStorage
+    const adminSupabase = createAdminClient();
+
+    // External course modules/lessons use string prefixes (e.g., ext-mod-*, ext-les-*)
     if (String(lessonId).startsWith("ext-") || String(moduleId).startsWith("ext-")) {
+      await recordStudyActivity(adminSupabase, user.id, {
+        extModuleId: String(moduleId),
+        extLessonId: String(lessonId),
+        lessonCompleted: Boolean(completed),
+      }).catch((err) => {
+        console.warn("Failed to update external study ledger:", err);
+      });
       return NextResponse.json({ success: true, external: true });
     }
 
-    // Try user client first, fallback to admin client if RLS is restrictive
-    let client = supabase;
-    const adminSupabase = createAdminClient();
+    // Try admin client cleanly for reliable progress updates
+    const client = adminSupabase;
 
     // 1. Upsert student_lesson_progress
-    const { data: existingLesson, error: fetchErr } = await client
+    const { data: existingLesson } = await client
       .from("student_lesson_progress")
       .select("id, time_spent_seconds, exceeded_time_seconds, completed")
       .eq("user_id", user.id)
       .eq("lesson_id", lessonId)
       .maybeSingle();
 
-    if (fetchErr) {
-      console.warn("Retrying with admin client for progress:", fetchErr.message);
-      client = adminSupabase;
-    }
-
     const isNowCompleted = completed || (existingLesson?.completed ?? false);
 
     if (existingLesson) {
-      const { error: updateErr } = await client
+      await client
         .from("student_lesson_progress")
         .update({
           completed: isNowCompleted,
@@ -62,21 +64,8 @@ export async function POST(request: NextRequest) {
           updated_at: new Date().toISOString(),
         })
         .eq("id", existingLesson.id);
-
-      if (updateErr && client !== adminSupabase) {
-        await adminSupabase
-          .from("student_lesson_progress")
-          .update({
-            completed: isNowCompleted,
-            completed_at: isNowCompleted ? new Date().toISOString() : null,
-            time_spent_seconds: (existingLesson.time_spent_seconds || 0) + Number(timeSpentSeconds || 0),
-            exceeded_time_seconds: (existingLesson.exceeded_time_seconds || 0) + Number(exceededTimeSeconds || 0),
-            updated_at: new Date().toISOString(),
-          })
-          .eq("id", existingLesson.id);
-      }
     } else {
-      const { error: insertErr } = await client
+      await client
         .from("student_lesson_progress")
         .insert({
           user_id: user.id,
@@ -87,20 +76,6 @@ export async function POST(request: NextRequest) {
           time_spent_seconds: Number(timeSpentSeconds || 0),
           exceeded_time_seconds: Number(exceededTimeSeconds || 0),
         });
-
-      if (insertErr && client !== adminSupabase) {
-        await adminSupabase
-          .from("student_lesson_progress")
-          .insert({
-            user_id: user.id,
-            lesson_id: lessonId,
-            module_id: moduleId,
-            completed: completed,
-            completed_at: completed ? new Date().toISOString() : null,
-            time_spent_seconds: Number(timeSpentSeconds || 0),
-            exceeded_time_seconds: Number(exceededTimeSeconds || 0),
-          });
-      }
     }
 
     // 2. Count total completed lessons in this module
@@ -117,13 +92,39 @@ export async function POST(request: NextRequest) {
       .eq("module_id", moduleId)
       .is("deleted_at", null);
 
-    // 3. Upsert student_module_progress
+    // 3. Check if module has an active exam (settings + >0 questions)
+    let autoPassNoExam = false;
+    if ((totalLessonsCount || 0) > 0 && (completedLessonsCount || 0) >= (totalLessonsCount || 0)) {
+      const [{ data: modExamSettings }, { count: modExamQuestionsCount }] = await Promise.all([
+        adminSupabase
+          .from("module_exam_settings")
+          .select("id, status")
+          .eq("module_id", moduleId)
+          .is("deleted_at", null)
+          .maybeSingle(),
+        adminSupabase
+          .from("module_exam_questions")
+          .select("*", { count: "exact", head: true })
+          .eq("module_id", moduleId)
+          .is("deleted_at", null),
+      ]);
+      const hasExam =
+        Boolean(modExamSettings && modExamSettings.status !== "draft") &&
+        (modExamQuestionsCount || 0) > 0;
+      if (!hasExam) {
+        autoPassNoExam = true;
+      }
+    }
+
+    // 4. Upsert student_module_progress
     const { data: existingMod } = await adminSupabase
       .from("student_module_progress")
-      .select("id, time_spent_seconds, exceeded_time_seconds, lessons_completed")
+      .select("id, time_spent_seconds, exceeded_time_seconds, lessons_completed, exam_passed, completed_at")
       .eq("user_id", user.id)
       .eq("module_id", moduleId)
       .maybeSingle();
+
+    const nowIso = new Date().toISOString();
 
     if (existingMod) {
       await adminSupabase
@@ -131,9 +132,11 @@ export async function POST(request: NextRequest) {
         .update({
           lessons_completed: completedLessonsCount || 0,
           total_lessons: totalLessonsCount || 0,
+          exam_passed: existingMod.exam_passed || autoPassNoExam,
+          completed_at: existingMod.completed_at || (autoPassNoExam ? nowIso : null),
           time_spent_seconds: (existingMod.time_spent_seconds || 0) + Number(timeSpentSeconds || 0),
           exceeded_time_seconds: (existingMod.exceeded_time_seconds || 0) + Number(exceededTimeSeconds || 0),
-          updated_at: new Date().toISOString(),
+          updated_at: nowIso,
         })
         .eq("id", existingMod.id);
     } else {
@@ -144,14 +147,22 @@ export async function POST(request: NextRequest) {
           module_id: moduleId,
           lessons_completed: completedLessonsCount || 0,
           total_lessons: totalLessonsCount || 0,
-          exam_passed: false,
+          exam_passed: autoPassNoExam,
           exam_attempts: 0,
+          completed_at: autoPassNoExam ? nowIso : null,
           time_spent_seconds: Number(timeSpentSeconds || 0),
           exceeded_time_seconds: Number(exceededTimeSeconds || 0),
         });
     }
 
-    return NextResponse.json({ success: true, completedCount: completedLessonsCount });
+    // Record study day in ledger
+    await recordStudyActivity(adminSupabase, user.id).catch(() => {});
+
+    return NextResponse.json({
+      success: true,
+      completedCount: completedLessonsCount,
+      autoPassed: autoPassNoExam,
+    });
   } catch (error: any) {
     console.error("Error updating course progress:", error);
     return NextResponse.json({ error: error.message }, { status: 500 });
@@ -160,10 +171,9 @@ export async function POST(request: NextRequest) {
 
 export async function GET(request: NextRequest) {
   try {
-    const supabase = await createClient();
-    const { data: { user }, error: authError } = await supabase.auth.getUser();
+    const user = await getAuthUserFromRequest(request);
 
-    if (authError || !user) {
+    if (!user) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
@@ -182,16 +192,42 @@ export async function GET(request: NextRequest) {
       .select("*")
       .eq("user_id", user.id);
 
-    if (moduleId) {
+    if (moduleId && !moduleId.startsWith("ext-")) {
       lessonQuery = lessonQuery.eq("module_id", moduleId);
       moduleQuery = moduleQuery.eq("module_id", moduleId);
     }
 
-    const [lessonRes, moduleRes] = await Promise.all([lessonQuery, moduleQuery]);
+    const [lessonRes, moduleRes, ledger] = await Promise.all([
+      lessonQuery,
+      moduleQuery,
+      readStudyLedger(adminSupabase),
+    ]);
+
+    const userLedger = ledger[user.id];
+    const extLessons = userLedger
+      ? Object.entries(userLedger.extLessons || {})
+          .filter(([, l]) => !moduleId || l.moduleId === moduleId)
+          .map(([lessonKey, l]) => ({
+            lesson_id: lessonKey,
+            module_id: l.moduleId,
+            completed: Boolean(l.completed),
+            updated_at: l.updatedAt,
+          }))
+      : [];
+    const extModules = userLedger
+      ? Object.entries(userLedger.extPassedModules || {})
+          .filter(([modKey]) => !moduleId || modKey === moduleId)
+          .map(([modKey, m]) => ({
+            module_id: modKey,
+            exam_passed: Boolean(m.passed),
+            best_score: m.bestScore ?? null,
+            completed_at: m.passedAt,
+          }))
+      : [];
 
     return NextResponse.json({
-      lessons: lessonRes.data || [],
-      modules: moduleRes.data || [],
+      lessons: [...(lessonRes.data || []), ...extLessons],
+      modules: [...(moduleRes.data || []), ...extModules],
     });
   } catch (error: any) {
     console.error("Error fetching course progress:", error);

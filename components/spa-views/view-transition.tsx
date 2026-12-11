@@ -21,7 +21,7 @@ export function ViewTransition({ viewKey, children }: ViewTransitionProps) {
         animate={{ opacity: 1, y: 0 }}
         exit={{ opacity: 0 }}
         transition={{ duration: 0.12, ease: [0.16, 1, 0.3, 1] }}
-        className="w-full transform-gpu will-change-transform"
+        className="w-full h-full min-h-0 flex-1 flex flex-col transform-gpu will-change-transform"
       >
         {children}
       </motion.div>

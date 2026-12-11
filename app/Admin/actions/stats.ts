@@ -174,6 +174,28 @@ export interface AdminStats {
     latencyMs: number;
     lastUpdated: string;
   };
+  visitStats: {
+    todayVisits: number;
+    yesterdayVisits: number;
+    todayUniqueVisitors: number;
+    dailyVisitRatePercent: number;
+    dailyChangePercent: number;
+    dailyAvg30d: number;
+    monthlyVisits: number;
+    prevMonthlyVisits: number;
+    monthlyUniqueVisitors: number;
+    monthlyVisitRatePercent: number;
+    monthlyChangePercent: number;
+    totalUniqueVisitors: number;
+    totalRecordedVisits: number;
+    dailyVisitSeries: {
+      date: string;
+      fullDate: string;
+      visits: number;
+      uniqueVisitors: number;
+      ratePercent: number;
+    }[];
+  };
 }
 
 function handleError(error: unknown): { success: false; error: string } {
@@ -218,6 +240,9 @@ export async function getAdminStats(forceRefresh = false): Promise<ActionResult<
     const thirtyDaysAgo = new Date(today);
     thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 29);
     const thirtyDaysAgoIso = thirtyDaysAgo.toISOString();
+    const sixtyDaysAgo = new Date(today);
+    sixtyDaysAgo.setDate(sixtyDaysAgo.getDate() - 59);
+    const sixtyDaysAgoIso = sixtyDaysAgo.toISOString();
 
     const safeQuery = async <T,>(promise: PromiseLike<{ data: T | null; error?: any }>): Promise<T | null> => {
       try {
@@ -228,7 +253,7 @@ export async function getAdminStats(forceRefresh = false): Promise<ActionResult<
       }
     };
 
-    // Execute ALL database queries in a single parallel Promise.all batch (1 round-trip instead of 14 sequential round-trips)
+    // Execute ALL database queries in a single parallel Promise.all batch (1 round-trip instead of sequential round-trips)
     const [
       userProfiles,
       allCategories,
@@ -244,6 +269,9 @@ export async function getAdminStats(forceRefresh = false): Promise<ActionResult<
       modulesData,
       lessonsData,
       progressData,
+      visitorDeviceLogs,
+      visitorLogsFallback,
+      anonymousVisits,
     ] = await Promise.all([
       safeQuery(
         supabase
@@ -309,6 +337,29 @@ export async function getAdminStats(forceRefresh = false): Promise<ActionResult<
       ),
       safeQuery(supabase.from("course_lessons").select("id, module_id")),
       safeQuery(supabase.from("student_lesson_progress").select("id, module_id, completed").eq("completed", true)),
+      safeQuery(
+        supabase
+          .from("visitor_device_logs")
+          .select("created_at, ip_address, is_bot")
+          .gte("created_at", sixtyDaysAgoIso)
+          .order("created_at", { ascending: false })
+          .limit(5000)
+      ),
+      safeQuery(
+        supabase
+          .from("visitor_logs")
+          .select("created_at, ip_address, user_id")
+          .gte("created_at", sixtyDaysAgoIso)
+          .order("created_at", { ascending: false })
+          .limit(5000)
+      ),
+      safeQuery(
+        supabase
+          .from("anonymous_visits")
+          .select("id, fingerprint, visit_count, first_seen, last_seen, created_at, linked_user_id, ip_address")
+          .order("last_seen", { ascending: false })
+          .limit(5000)
+      ),
     ]);
 
     const allUsers = (userProfiles || []).map((u: any) => ({
@@ -720,6 +771,175 @@ export async function getAdminStats(forceRefresh = false): Promise<ActionResult<
 
     const latencyMs = Date.now() - startTime;
 
+    // 10. Daily & Monthly Visit Rate Analytics
+    const nonBotDeviceLogs = (visitorDeviceLogs || []).filter((r: any) => !r.is_bot);
+    const rawVisitEvents: { created_at: string; key: string }[] = [];
+
+    if (nonBotDeviceLogs.length > 0) {
+      for (const row of nonBotDeviceLogs as any[]) {
+        if (row.created_at) {
+          rawVisitEvents.push({
+            created_at: row.created_at,
+            key: row.ip_address || `log-${row.created_at}`,
+          });
+        }
+      }
+    } else if ((visitorLogsFallback || []).length > 0) {
+      for (const row of (visitorLogsFallback || []) as any[]) {
+        if (row.created_at) {
+          rawVisitEvents.push({
+            created_at: row.created_at,
+            key: row.user_id || row.ip_address || `vlog-${row.created_at}`,
+          });
+        }
+      }
+    }
+
+    const anonRows = (anonymousVisits || []) as any[];
+    const totalUniqueVisitorKeys = new Set<string>();
+    let totalRecordedVisits = 0;
+
+    for (const av of anonRows) {
+      totalRecordedVisits += Number(av.visit_count) || 1;
+      const k = av.linked_user_id || av.fingerprint || av.ip_address || av.id;
+      if (k) totalUniqueVisitorKeys.add(String(k));
+    }
+    for (const u of allUsers) {
+      if (u.id) totalUniqueVisitorKeys.add(String(u.id));
+    }
+    for (const ev of rawVisitEvents) {
+      if (ev.key) totalUniqueVisitorKeys.add(String(ev.key));
+    }
+    if (totalRecordedVisits < rawVisitEvents.length) {
+      totalRecordedVisits = rawVisitEvents.length;
+    }
+
+    const audienceBase = Math.max(totalUniqueVisitorKeys.size, totalUsers, 1);
+
+    const todayStartMs = today.getTime();
+    const tomorrowStartMs = todayStartMs + 24 * 60 * 60 * 1000;
+    const yesterdayStartMs = todayStartMs - 24 * 60 * 60 * 1000;
+    const thirtyDaysStartMs = thirtyDaysAgo.getTime();
+    const sixtyDaysStartMs = sixtyDaysAgo.getTime();
+
+    const getDayKey = (d: Date) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+    const dayEventsMap = new Map<string, { visits: number; uniqueKeys: Set<string> }>();
+
+    for (const ev of rawVisitEvents) {
+      const d = new Date(ev.created_at);
+      if (isNaN(d.getTime())) continue;
+      const k = getDayKey(d);
+      const entry = dayEventsMap.get(k) || { visits: 0, uniqueKeys: new Set<string>() };
+      entry.visits += 1;
+      entry.uniqueKeys.add(ev.key);
+      dayEventsMap.set(k, entry);
+    }
+
+    // Merge anonymous_visits and user_profiles last_seen into daily unique visitors & fallback counts
+    for (const av of anonRows) {
+      const ts = av.last_seen || av.first_seen || av.created_at;
+      if (!ts) continue;
+      const d = new Date(ts);
+      if (isNaN(d.getTime()) || d.getTime() < sixtyDaysStartMs) continue;
+      const k = getDayKey(d);
+      const entry = dayEventsMap.get(k) || { visits: 0, uniqueKeys: new Set<string>() };
+      const uKey = String(av.linked_user_id || av.fingerprint || av.ip_address || av.id);
+      if (!entry.uniqueKeys.has(uKey)) {
+        entry.uniqueKeys.add(uKey);
+        if (rawVisitEvents.length === 0) {
+          entry.visits += 1;
+        }
+      }
+      dayEventsMap.set(k, entry);
+    }
+
+    for (const u of allUsers) {
+      if (!u.last_seen) continue;
+      const d = new Date(u.last_seen);
+      if (isNaN(d.getTime()) || d.getTime() < sixtyDaysStartMs) continue;
+      const k = getDayKey(d);
+      const entry = dayEventsMap.get(k) || { visits: 0, uniqueKeys: new Set<string>() };
+      const uKey = String(u.id);
+      if (!entry.uniqueKeys.has(uKey)) {
+        entry.uniqueKeys.add(uKey);
+        if (rawVisitEvents.length === 0) {
+          entry.visits += 1;
+        }
+      }
+      dayEventsMap.set(k, entry);
+    }
+
+    const todayKey = getDayKey(today);
+    const yesterdayDate = new Date(yesterdayStartMs);
+    const yesterdayKey = getDayKey(yesterdayDate);
+
+    const todayBucket = dayEventsMap.get(todayKey);
+    const yesterdayBucket = dayEventsMap.get(yesterdayKey);
+
+    const todayUniqueVisitors = todayBucket ? todayBucket.uniqueKeys.size : 0;
+    const todayVisits = Math.max(todayBucket?.visits ?? 0, todayUniqueVisitors);
+    const yesterdayVisits = Math.max(yesterdayBucket?.visits ?? 0, yesterdayBucket?.uniqueKeys.size ?? 0);
+
+    // Compute 30-day series and monthly totals
+    const dailyVisitSeries: AdminStats["visitStats"]["dailyVisitSeries"] = [];
+    const monthlyUniqueKeys = new Set<string>();
+    let monthlyVisits = 0;
+    let prevMonthlyVisits = 0;
+
+    for (let i = 59; i >= 0; i--) {
+      const day = new Date(today);
+      day.setDate(day.getDate() - i);
+      const dKey = getDayKey(day);
+      const bucket = dayEventsMap.get(dKey);
+      const dayUnique = bucket ? bucket.uniqueKeys.size : 0;
+      const dayVisits = Math.max(bucket?.visits ?? 0, dayUnique);
+
+      if (i < 30) {
+        monthlyVisits += dayVisits;
+        if (bucket) {
+          bucket.uniqueKeys.forEach((uk) => monthlyUniqueKeys.add(uk));
+        }
+        const ratePercent = Math.min(100, Math.round((dayUnique / audienceBase) * 1000) / 10);
+        dailyVisitSeries.push({
+          date: `${day.getMonth() + 1}/${day.getDate()}`,
+          fullDate: day.toLocaleDateString("en-US", { month: "short", day: "numeric" }),
+          visits: dayVisits,
+          uniqueVisitors: dayUnique,
+          ratePercent,
+        });
+      } else {
+        prevMonthlyVisits += dayVisits;
+      }
+    }
+
+    // Also inspect any events in [thirtyDaysStartMs, tomorrowStartMs) and [sixtyDaysStartMs, thirtyDaysStartMs) directly if needed
+    const monthlyUniqueVisitors = monthlyUniqueKeys.size;
+    const dailyVisitRatePercent = Math.min(100, Math.round((todayUniqueVisitors / audienceBase) * 1000) / 10);
+    const monthlyVisitRatePercent = Math.min(100, Math.round((monthlyUniqueVisitors / audienceBase) * 1000) / 10);
+
+    const dailyChangePercent =
+      yesterdayVisits > 0
+        ? Math.round(((todayVisits - yesterdayVisits) / yesterdayVisits) * 1000) / 10
+        : todayVisits > 0
+        ? 100
+        : 0;
+
+    const monthlyChangePercent =
+      prevMonthlyVisits > 0
+        ? Math.round(((monthlyVisits - prevMonthlyVisits) / prevMonthlyVisits) * 1000) / 10
+        : monthlyVisits > 0
+        ? 100
+        : 0;
+
+    const dailyAvg30d = Math.round((monthlyVisits / 30) * 10) / 10;
+
+    // Ensure non-negative unused variables silence
+    void todayStartMs;
+    void tomorrowStartMs;
+    void thirtyDaysStartMs;
+
     const payload: AdminStats = {
       stats: {
         totalUsers,
@@ -768,6 +988,22 @@ export async function getAdminStats(forceRefresh = false): Promise<ActionResult<
         supabase: "connected",
         latencyMs,
         lastUpdated: new Date().toISOString(),
+      },
+      visitStats: {
+        todayVisits,
+        yesterdayVisits,
+        todayUniqueVisitors,
+        dailyVisitRatePercent,
+        dailyChangePercent,
+        dailyAvg30d,
+        monthlyVisits,
+        prevMonthlyVisits,
+        monthlyUniqueVisitors,
+        monthlyVisitRatePercent,
+        monthlyChangePercent,
+        totalUniqueVisitors: totalUniqueVisitorKeys.size,
+        totalRecordedVisits,
+        dailyVisitSeries,
       },
     };
 

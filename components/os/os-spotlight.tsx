@@ -6,17 +6,21 @@ import {
   Search,
   BookOpen,
   FileText,
-  Users,
   Settings,
   Trophy,
   Compass,
-  ArrowRight,
-  Sparkles,
-  Volume2,
   X,
   Languages,
+  Phone,
 } from "lucide-react";
+import { AgoraIcon } from "@/components/ui/agora-icon";
+import { useAuth } from "@/lib/auth-context";
+import { useNavoLeagueStudentStatus } from "@/hooks/use-navo-league-enabled";
 import { useLanguage } from "@/lib/language-context";
+
+const AgoraGlyph = ({ className }: { className?: string }) => (
+  <AgoraIcon variant="glyph" className={className} />
+);
 
 interface SpotlightItem {
   id: string;
@@ -35,6 +39,8 @@ interface OSSpotlightProps {
 }
 
 export function OSSpotlight({ isOpen, onClose, navigate }: OSSpotlightProps) {
+  const { user } = useAuth();
+  const { status: leagueStatus } = useNavoLeagueStudentStatus(user?.id);
   const { t, language, setLanguage } = useLanguage();
   const isRw = language === "Kinyarwanda" || language === "rw";
   const isFr = language === "French" || language === "fr";
@@ -135,14 +141,41 @@ export function OSSpotlight({ isOpen, onClose, navigate }: OSSpotlightProps) {
       badge: loc("Ibyapa", "Signalisation", "Visual Code"),
     },
     {
-      id: "app-classmates",
-      title: t("classmates") || loc("Abo Mwigana n'Inshuti", "Camarades d'étude", "Classmates & Collaborative Study"),
+      id: "app-phone",
+      title: loc("Contact & Nimero z'Abarimu", "Contact & Annuaire", "Contact & Instructor Directory"),
       category: appsLabel as SpotlightItem["category"],
-      icon: Users,
+      icon: Phone,
+      action: () => {
+        navigate("phone");
+        onClose();
+      },
+      badge: "Contact",
+    },
+    ...(leagueStatus.enabled
+      ? [
+          {
+            id: "app-navo-league",
+            title: "Navo League",
+            category: appsLabel as SpotlightItem["category"],
+            icon: Trophy,
+            action: () => {
+              navigate("navo-league");
+              onClose();
+            },
+            badge: loc("Irushanwa", "Compétition", "Championship"),
+          },
+        ]
+      : []),
+    {
+      id: "app-classmates",
+      title: loc("Agora — Abo Mwigana n'Inshuti", "Agora — Camarades d'étude", "Agora — Classmates & Study"),
+      category: appsLabel as SpotlightItem["category"],
+      icon: AgoraGlyph,
       action: () => {
         navigate("classmates");
         onClose();
       },
+      badge: "Agora",
       shortcut: "⌘5",
     },
     {
@@ -199,7 +232,7 @@ export function OSSpotlight({ isOpen, onClose, navigate }: OSSpotlightProps) {
       },
       badge: "🇫🇷 FR",
     },
-  ], [t, navigate, onClose, setLanguage, isRw, isFr, isSmallScreen, appsLabel, coursesCatLabel, systemLabel]);
+  ], [t, navigate, onClose, setLanguage, isRw, isFr, isSmallScreen, appsLabel, coursesCatLabel, systemLabel, leagueStatus.enabled]);
 
   const filteredItems = useMemo(() => {
     if (!query.trim()) return items;

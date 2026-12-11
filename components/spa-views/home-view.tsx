@@ -30,6 +30,7 @@ import {
   UserCheck,
   Compass,
   BarChart3,
+  Phone,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -56,10 +57,14 @@ import { createClient } from "@/lib/supabase/client";
 import { HomeViewSkeleton } from "@/components/skeletons";
 import { studentCache } from "@/lib/student-cache";
 import { getBrowserExamAttemptsAsync } from "@/lib/browser-exam-history";
-import { getExamResultLanguageName } from "@/lib/exam-settings";
+import {
+  getExamResultLanguageName,
+  resolveExplicitExamLanguage,
+} from "@/lib/exam-settings";
 import { formatDistanceToNow } from "date-fns";
 import type { UserProfile } from "@/lib/database.types";
 import { VerifyIdModal } from "@/components/verify-id-modal";
+import { StudentPhoneModal } from "@/components/student-phone-modal";
 import { SetPasswordModal } from "@/components/set-password-modal";
 import { checkAndDispatchPasswordReminder } from "@/lib/password-reminder-service";
 import { usePendingFriendRequests } from "@/hooks/usePendingFriendRequests";
@@ -96,6 +101,11 @@ function normalizeHomeAttempts(list: FullExamAttempt[]): FullExamAttempt[] {
       att.exam_type === "midterm" ||
       att.exam_type === "final";
     if (isMod) return att;
+    const explicitLang = resolveExplicitExamLanguage({
+      exam_language: att.exam_language,
+      category_name: att.category_name,
+      is_module: false,
+    });
     const langName = getExamResultLanguageName({
       exam_language: att.exam_language,
       category_name: att.category_name,
@@ -104,7 +114,7 @@ function normalizeHomeAttempts(list: FullExamAttempt[]): FullExamAttempt[] {
     return {
       ...att,
       category_name: langName,
-      exam_language: att.exam_language || langName,
+      exam_language: explicitLang || null,
     };
   });
 }
@@ -221,7 +231,7 @@ export function HomeView({ navigate }: HomeViewProps) {
   const { config } = useBrandingConfig();
   const { isCourseVisible, isNavItemVisible } = useNavigationVisibility(false);
 
-  const dashCacheKey = `dashboard_bundle_${interfaceLanguage || "Kinyarwanda"}`;
+  const dashCacheKey = `dashboard_bundle_v2_${interfaceLanguage || "Kinyarwanda"}`;
   const hotDash = user?.id
     ? studentCache.getHot<DashboardCacheBundle>(dashCacheKey, { tier: "private", userId: user.id })
     : null;
@@ -245,7 +255,16 @@ export function HomeView({ navigate }: HomeViewProps) {
   );
   const [actionLoadingKey, setActionLoadingKey] = useState<string | null>(null);
   const [showVerifyIdModal, setShowVerifyIdModal] = useState(false);
+  const [showPhoneModal, setShowPhoneModal] = useState(false);
+  const [phonePromptDismissedForever, setPhonePromptDismissedForever] = useState(false);
   const [showSetPasswordModal, setShowSetPasswordModal] = useState(false);
+
+  useEffect(() => {
+    if (!user?.id || typeof window === "undefined") return;
+    setPhonePromptDismissedForever(
+      localStorage.getItem(`navo_phone_prompt_never_${user.id}`) === "true"
+    );
+  }, [user?.id]);
   const pendingFriendRequests = usePendingFriendRequests();
   const [now, setNow] = useState(Date.now());
   const [localLastTopic, setLocalLastTopic] = useState<{
@@ -496,6 +515,11 @@ export function HomeView({ navigate }: HomeViewProps) {
 
                   const isPassed = scorePct >= 50;
 
+                  const explicitLang = resolveExplicitExamLanguage({
+                    exam_language: att.exam_language,
+                    category_name: att.category_name,
+                    is_module: false,
+                  });
                   const resolvedLangName = getExamResultLanguageName({
                     exam_language: att.exam_language,
                     category_name: att.category_name,
@@ -506,7 +530,7 @@ export function HomeView({ navigate }: HomeViewProps) {
                     id: att.id,
                     category_id: att.category_id,
                     category_name: resolvedLangName,
-                    exam_language: att.exam_language || resolvedLangName,
+                    exam_language: explicitLang || null,
                     total_questions: total,
                     correct_answers: correct ?? 0,
                     score_percentage: scorePct ?? 0,
@@ -594,6 +618,13 @@ export function HomeView({ navigate }: HomeViewProps) {
           const browserMapped: FullExamAttempt[] = (browserRaw || []).map((att) => {
             const pct = att.score_percentage ?? 0;
             const isMod = Boolean(att.is_module);
+            const explicitLang = isMod
+              ? null
+              : resolveExplicitExamLanguage({
+                  exam_language: att.exam_language,
+                  category_name: att.category_name,
+                  is_module: isMod,
+                });
             const resolvedLangName = isMod
               ? att.category_name
               : getExamResultLanguageName({
@@ -605,7 +636,7 @@ export function HomeView({ navigate }: HomeViewProps) {
               id: att.id,
               category_id: att.category_id,
               category_name: resolvedLangName,
-              exam_language: isMod ? null : att.exam_language || resolvedLangName,
+              exam_language: isMod ? null : explicitLang || null,
               total_questions: att.total_questions || 20,
               correct_answers: att.correct_answers ?? 0,
               score_percentage: pct,
@@ -779,6 +810,12 @@ export function HomeView({ navigate }: HomeViewProps) {
     if (authLoading || !user) return;
     let mounted = true;
 
+    if (typeof window !== "undefined") {
+      setPhonePromptDismissedForever(
+        localStorage.getItem(`navo_phone_prompt_never_${user.id}`) === "true"
+      );
+    }
+
     const hydrateAndSync = async () => {
       const persisted = await studentCache.read<DashboardCacheBundle>(dashCacheKey, {
         tier: "private",
@@ -817,10 +854,19 @@ export function HomeView({ navigate }: HomeViewProps) {
       }
     };
 
+    const handlePhoneUpdated = (e: Event) => {
+      const nextPhone = (e as CustomEvent<{ phoneNumber?: string }>)?.detail?.phoneNumber;
+      if (nextPhone) {
+        setUserProfile((prev) => (prev ? { ...prev, phone_number: nextPhone } : prev));
+      }
+    };
+
     window.addEventListener("navo-cache-invalidated", handleCacheInvalidated);
+    window.addEventListener("navo-phone-updated", handlePhoneUpdated);
     return () => {
       mounted = false;
       window.removeEventListener("navo-cache-invalidated", handleCacheInvalidated);
+      window.removeEventListener("navo-phone-updated", handlePhoneUpdated);
     };
   }, [authLoading, user, dashCacheKey, loadData]);
 
@@ -1340,6 +1386,25 @@ export function HomeView({ navigate }: HomeViewProps) {
                     + {t("unverifiedCandidate") || "Add National ID"}
                   </button>
                 )}
+
+                {userProfile?.phone_number ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowPhoneModal(true)}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-0.5 rounded-full hover:bg-emerald-500/15 transition-colors tabular-nums"
+                  >
+                    <Phone className="w-3 h-3" />
+                    {userProfile.phone_number}
+                  </button>
+                ) : !phonePromptDismissedForever ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowPhoneModal(true)}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:bg-primary/15 bg-primary/10 border border-primary/20 px-2.5 py-0.5 rounded-full transition-colors"
+                  >
+                    <Phone className="w-3 h-3" />+ {t("addPhoneNumber") || "Add Phone Number"}
+                  </button>
+                ) : null}
               </div>
 
               <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground truncate">
@@ -1791,6 +1856,26 @@ export function HomeView({ navigate }: HomeViewProps) {
               birthdate: citizen.dateOfBirth || userProfile.birthdate,
               avatar_url: citizen.photoUrl || userProfile.avatar_url,
             });
+          }
+        }}
+      />
+
+      {/* Student Phone Number Modal (always informs student before entry) */}
+      <StudentPhoneModal
+        open={showPhoneModal}
+        onOpenChange={setShowPhoneModal}
+        initialPhone={userProfile?.phone_number || ""}
+        onSaved={(savedPhone) => {
+          if (userProfile) {
+            setUserProfile({ ...userProfile, phone_number: savedPhone });
+          }
+        }}
+        onSkip={(permanent) => {
+          if (permanent && user?.id && typeof window !== "undefined") {
+            localStorage.setItem(`navo_phone_prompt_never_${user.id}`, "true");
+            setPhonePromptDismissedForever(true);
+          } else if (user?.id && typeof window !== "undefined") {
+            sessionStorage.setItem(`navo_phone_prompt_dismissed_${user.id}`, "true");
           }
         }}
       />

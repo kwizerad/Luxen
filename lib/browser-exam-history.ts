@@ -276,7 +276,7 @@ export async function saveBrowserExamAttempt(
     module_title: attempt.module_title ?? null,
     exam_type: attempt.exam_type ?? null,
     passed: attempt.passed,
-    exam_language: resolvedLang ?? (attempt.is_module ? null : resolvedCategoryName),
+    exam_language: resolvedLang ?? null,
     storage_source: "browser",
   };
 

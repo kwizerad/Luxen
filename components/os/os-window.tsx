@@ -1,14 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import { motion } from "framer-motion";
-import {
-  X,
-  Minus,
-  Maximize2,
-  Minimize2,
-  Compass,
-} from "lucide-react";
+import { X, Minus, Maximize2, Minimize2, Compass } from "lucide-react";
 import { useLanguage } from "@/lib/language-context";
 
 export interface OSWindowProps {
@@ -38,8 +31,7 @@ export function OSWindow({
 
   const checkExamState = useCallback(() => {
     if (typeof window === "undefined") return;
-    const active = sessionStorage.getItem("exam-active") === "true";
-    setIsExamActive(active);
+    setIsExamActive(sessionStorage.getItem("exam-active") === "true");
   }, []);
 
   useEffect(() => {
@@ -52,52 +44,49 @@ export function OSWindow({
     };
   }, [checkExamState]);
 
-  const toggleMaximize = () => {
-    setIsMaximized(!isMaximized);
-  };
-
   const isExamSessionActive = isExamActive;
 
   return (
     <div
       className={`flex flex-col transition-all duration-200 ${
         isExamSessionActive
-          ? `fixed inset-0 z-50 w-screen h-screen h-[100dvh] max-w-none m-0 rounded-none border-0 bg-background dark:bg-zinc-950 overflow-hidden ${className}`
+          ? `fixed inset-0 z-50 w-screen h-[100dvh] max-w-none m-0 rounded-none border-0 bg-background dark:bg-zinc-950 overflow-hidden ${className}`
           : isMaximized
-          ? `border border-slate-200/80 dark:border-white/10 bg-white dark:bg-zinc-950 backdrop-blur-2xl shadow-2xl overflow-hidden w-full max-w-none flex-1 min-h-[calc(100vh-6.5rem)] min-h-[calc(100dvh-6.5rem)] h-full my-0 rounded-xl sm:rounded-2xl z-30 ${className}`
-          : `border border-slate-200/80 dark:border-white/10 bg-white dark:bg-zinc-950 backdrop-blur-2xl shadow-2xl overflow-hidden rounded-xl sm:rounded-2xl w-full max-w-7xl mx-auto min-h-[calc(100vh-7.5rem)] min-h-[calc(100dvh-7.5rem)] sm:min-h-[calc(100vh-8.5rem)] my-1 sm:my-2 z-30 ${className}`
+          ? `border border-border/80 dark:border-white/12 bg-card/95 dark:bg-[#0B0E14]/94 backdrop-blur-2xl shadow-2xl overflow-hidden w-full max-w-none flex-1 min-h-0 h-full rounded-xl sm:rounded-2xl z-30 ${className}`
+          : `border border-border/80 dark:border-white/12 bg-card/95 dark:bg-[#0B0E14]/94 backdrop-blur-2xl shadow-2xl overflow-hidden rounded-2xl w-full max-w-[1320px] mx-auto flex-1 min-h-0 h-full z-30 ${className}`
       }`}
     >
-      {/* OS Window Header / Title Bar — Hidden completely during full-screen active exam */}
+      {/* Classic Navo OS Titlebar with Traffic Lights */}
       {!isExamSessionActive && (
         <div
           dir={isRTL ? "rtl" : "ltr"}
-          className="h-9 sm:h-10 px-2.5 sm:px-3.5 border-b border-slate-200/60 dark:border-white/10 bg-slate-100 dark:bg-zinc-900 backdrop-blur-md flex items-center justify-between select-none shrink-0 relative z-20"
+          className="h-10 sm:h-11 px-3.5 sm:px-4 border-b border-border/70 dark:border-white/10 bg-muted/50 dark:bg-white/[0.03] backdrop-blur-md flex items-center justify-between select-none shrink-0 relative z-20"
         >
-          {/* Left: Window App Icon & Title */}
-          <div className="flex items-center gap-2 truncate max-w-[65%] sm:max-w-md min-w-0">
-            <div className="p-1 rounded-md bg-primary/10 text-primary shrink-0">
+          {/* Left: App Icon + Title / Subtitle */}
+          <div className="flex items-center gap-2.5 min-w-0 max-w-[70%]">
+            <div className="w-6 h-6 rounded-md bg-emerald-500/15 border border-emerald-500/25 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
               <Icon className="w-3.5 h-3.5" />
             </div>
-            <span className="font-semibold text-xs sm:text-[13px] text-foreground truncate">
-              {title}
-            </span>
-            {subtitle && (
-              <>
-                <span className="text-muted-foreground/40 text-[10px] hidden sm:inline">/</span>
-                <span className="text-[11px] text-muted-foreground truncate hidden md:inline">
-                  {subtitle}
-                </span>
-              </>
-            )}
+            <div className="flex items-baseline gap-2 min-w-0">
+              <span className="font-bold text-xs sm:text-[13px] text-foreground tracking-tight truncate">
+                {title}
+              </span>
+              {subtitle && (
+                <>
+                  <span className="text-muted-foreground/40 text-xs hidden sm:inline">/</span>
+                  <span className="text-[11px] text-muted-foreground truncate hidden md:inline">
+                    {subtitle}
+                  </span>
+                </>
+              )}
+            </div>
           </div>
 
-          {/* Right: Toolbar Controls + Compact macOS-style Window Controls */}
-          <div className="flex items-center justify-end gap-1.5 sm:gap-2 shrink-0">
+          {/* Right: Optional Toolbar + Classic Colored Traffic-Light Dots */}
+          <div className="flex items-center justify-end gap-2 sm:gap-2.5 shrink-0">
             {toolbarRight}
 
-            <div className="group/controls flex items-center gap-1.5 sm:gap-2 ml-1.5 pl-2 border-l border-slate-200/80 dark:border-zinc-800">
-              {/* Minimize Button (macOS Amber) */}
+            <div className="flex items-center gap-2 pl-2.5 border-l border-border/60 dark:border-white/10">
               <button
                 type="button"
                 onPointerDown={(e) => e.stopPropagation()}
@@ -109,32 +98,30 @@ export function OSWindow({
                 }}
                 title="Minimize Window"
                 aria-label="Minimize Window"
-                className="w-4 h-4 sm:w-4 sm:h-4 rounded-full bg-[#FEBC2E] hover:bg-[#F5B01C] text-amber-950/90 flex items-center justify-center transition-transform cursor-pointer border border-[#E0A11B]/80 shadow-xs active:scale-90"
+                className="group w-3.5 h-3.5 rounded-full bg-amber-400 hover:bg-amber-300 flex items-center justify-center transition-transform hover:scale-110 cursor-pointer ring-1 ring-black/15"
               >
-                <Minus className="w-2.5 h-2.5 stroke-[3] opacity-70 group-hover/controls:opacity-100 transition-opacity" />
+                <Minus className="w-2.5 h-2.5 text-amber-950 opacity-0 group-hover:opacity-100 transition-opacity stroke-[3]" />
               </button>
 
-              {/* Maximize / Restore Button (macOS Emerald) */}
               <button
                 type="button"
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
                   e.preventDefault();
                   e.stopPropagation();
-                  toggleMaximize();
+                  setIsMaximized((prev) => !prev);
                 }}
-                title={isMaximized ? "Restore Window Size" : "Maximize Window"}
-                aria-label={isMaximized ? "Restore Window Size" : "Maximize Window"}
-                className="w-4 h-4 sm:w-4 sm:h-4 rounded-full bg-[#28C840] hover:bg-[#1FB835] text-emerald-950/90 flex items-center justify-center transition-transform cursor-pointer border border-[#1FA834]/80 shadow-xs active:scale-90"
+                title={isMaximized ? "Restore Window" : "Maximize Window"}
+                aria-label={isMaximized ? "Restore Window" : "Maximize Window"}
+                className="group w-3.5 h-3.5 rounded-full bg-emerald-500 hover:bg-emerald-400 flex items-center justify-center transition-transform hover:scale-110 cursor-pointer ring-1 ring-black/15"
               >
                 {isMaximized ? (
-                  <Minimize2 className="w-2.5 h-2.5 stroke-[2.75] opacity-70 group-hover/controls:opacity-100 transition-opacity" />
+                  <Minimize2 className="w-2 h-2 text-emerald-950 opacity-0 group-hover:opacity-100 transition-opacity stroke-[3]" />
                 ) : (
-                  <Maximize2 className="w-2.5 h-2.5 stroke-[2.75] opacity-70 group-hover/controls:opacity-100 transition-opacity" />
+                  <Maximize2 className="w-2 h-2 text-emerald-950 opacity-0 group-hover:opacity-100 transition-opacity stroke-[3]" />
                 )}
               </button>
 
-              {/* Close Button (macOS Coral Red) */}
               <button
                 type="button"
                 onPointerDown={(e) => e.stopPropagation()}
@@ -146,9 +133,9 @@ export function OSWindow({
                 }}
                 title="Close Window"
                 aria-label="Close Window"
-                className="w-4 h-4 sm:w-4 sm:h-4 rounded-full bg-[#FF5F57] hover:bg-[#F04D45] text-rose-950/90 flex items-center justify-center transition-transform cursor-pointer border border-[#E0443E]/80 shadow-xs active:scale-90"
+                className="group w-3.5 h-3.5 rounded-full bg-rose-500 hover:bg-rose-400 flex items-center justify-center transition-transform hover:scale-110 cursor-pointer ring-1 ring-black/15"
               >
-                <X className="w-2.5 h-2.5 stroke-[3] opacity-70 group-hover/controls:opacity-100 transition-opacity" />
+                <X className="w-2.5 h-2.5 text-rose-950 opacity-0 group-hover:opacity-100 transition-opacity stroke-[3]" />
               </button>
             </div>
           </div>

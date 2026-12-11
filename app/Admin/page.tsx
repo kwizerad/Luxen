@@ -15,7 +15,7 @@ import {
   Flag, AlertTriangle, PlayCircle, Cpu, Wifi, CheckCircle2,
   HardDrive, Info, Mail, ShieldAlert, Command, MessageSquare, Ban,
   RotateCcw, ExternalLink, FileSpreadsheet, HelpCircle, Sliders,
-  Megaphone, ClipboardCheck, FileCheck
+  Megaphone, ClipboardCheck, FileCheck, Phone
 } from "lucide-react";
 import {
   getAdminStats,
@@ -376,6 +376,21 @@ export default function AdminDashboard() {
   const atRiskCount = stats?.atRiskCount ?? 0;
   const totalActionItems = pendingRetakeRequests + pendingReports + atRiskCount;
   const latencyMs = statsData?.systemStatus?.latencyMs ?? 18;
+  const visitStats = statsData?.visitStats;
+  const todayVisits = visitStats?.todayVisits ?? 0;
+  const yesterdayVisits = visitStats?.yesterdayVisits ?? 0;
+  const todayUniqueVisitors = visitStats?.todayUniqueVisitors ?? 0;
+  const dailyVisitRatePercent = visitStats?.dailyVisitRatePercent ?? 0;
+  const dailyChangePercent = visitStats?.dailyChangePercent ?? 0;
+  const dailyAvg30d = visitStats?.dailyAvg30d ?? 0;
+  const monthlyVisits = visitStats?.monthlyVisits ?? 0;
+  const prevMonthlyVisits = visitStats?.prevMonthlyVisits ?? 0;
+  const monthlyUniqueVisitors = visitStats?.monthlyUniqueVisitors ?? 0;
+  const monthlyVisitRatePercent = visitStats?.monthlyVisitRatePercent ?? 0;
+  const monthlyChangePercent = visitStats?.monthlyChangePercent ?? 0;
+  const totalUniqueVisitors = visitStats?.totalUniqueVisitors ?? 0;
+  const totalRecordedVisits = visitStats?.totalRecordedVisits ?? 0;
+  const dailyVisitSeries = visitStats?.dailyVisitSeries ?? [];
 
   // Chart data filtering based on selected timeRange
   const trafficChartData = useMemo(() => {
@@ -678,6 +693,7 @@ export default function AdminDashboard() {
       generatedAt: new Date().toISOString(),
       systemStatus: statsData?.systemStatus,
       kpis: stats,
+      visitStats: statsData?.visitStats,
       categoryMetrics: statsData?.categoryMetrics,
       topPerformers: statsData?.topPerformers,
       scoreDistribution: statsData?.scoreDistribution,
@@ -1031,6 +1047,38 @@ export default function AdminDashboard() {
           </div>
         </motion.div>
 
+        {/* Card 7: Daily & Monthly Visit Rates */}
+        <motion.div
+          custom={6}
+          variants={fadeUp}
+          initial="hidden"
+          animate="visible"
+          className="admin-card p-4 sm:p-5 relative overflow-hidden group hover:border-cyan-500/40 transition-colors cursor-pointer"
+          onClick={() => handleTabChange("devices")}
+        >
+          <div className="flex items-center justify-between mb-2 sm:mb-3">
+            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center bg-cyan-500/10 text-cyan-400">
+              <Eye className="w-4 h-4 sm:w-5 sm:h-5" />
+            </div>
+            <span className="text-[11px] font-semibold font-mono tabular-nums text-cyan-400">
+              {todayVisits} today · {monthlyVisits} / 30d
+            </span>
+          </div>
+          <div className="flex items-baseline gap-3 tracking-tight font-mono tabular-nums">
+            <div className="text-2xl sm:text-3xl font-bold text-[var(--admin-text)]">
+              {dailyVisitRatePercent}%
+            </div>
+            <span className="text-xs text-[var(--admin-muted)]">/</span>
+            <div className="text-lg sm:text-xl font-bold text-cyan-400">
+              {monthlyVisitRatePercent}%
+            </div>
+          </div>
+          <div className="text-xs text-[var(--admin-muted)] mt-1 font-medium flex items-center justify-between">
+            <span>Visit Rate (Daily / Monthly)</span>
+            <ArrowUpRight className="w-3.5 h-3.5 opacity-0 group-hover:opacity-100 transition-opacity text-cyan-400" />
+          </div>
+        </motion.div>
+
         {/* Card 8: Total Accounts */}
         <motion.div
           custom={7}
@@ -1188,7 +1236,7 @@ export default function AdminDashboard() {
                   <ChevronRight className="w-3.5 h-3.5" />
                 </button>
               </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-9 gap-2.5">
                 {[
                   {
                     title: "Course Studio",
@@ -1219,6 +1267,13 @@ export default function AdminDashboard() {
                     accent: "text-sky-400 bg-sky-500/10",
                   },
                   {
+                    title: "All Performance",
+                    meta: "Scores & Activity",
+                    href: "/Admin/users?tab=all-performance",
+                    icon: Award,
+                    accent: "text-cyan-400 bg-cyan-500/10",
+                  },
+                  {
                     title: "Incident Reports",
                     meta: `${pendingReports} open`,
                     href: "/Admin/reports",
@@ -1231,6 +1286,27 @@ export default function AdminDashboard() {
                     href: "/Admin/notifications",
                     icon: BellRing,
                     accent: "text-amber-400 bg-amber-500/10",
+                  },
+                  {
+                    title: "Navo League",
+                    meta: "Rules & Winners",
+                    href: "/Admin/navo-league",
+                    icon: Trophy,
+                    accent: "text-amber-400 bg-amber-500/10",
+                  },
+                  {
+                    title: "Navo League",
+                    meta: "Qualifiers & Winners",
+                    href: "/Admin/navo-league",
+                    icon: Trophy,
+                    accent: "text-amber-400 bg-amber-500/10",
+                  },
+                  {
+                    title: "Contact",
+                    meta: "Directory & Phones",
+                    href: "/Admin/contact",
+                    icon: Phone,
+                    accent: "text-teal-400 bg-teal-500/10",
                   },
                   {
                     title: "System Settings",
@@ -1304,6 +1380,150 @@ export default function AdminDashboard() {
               initialAdminsCount={totalAdmins}
               realtimeEventCount={realtimeEventCount}
             />
+
+            {/* Daily & Monthly Visit Rate Analytics */}
+            <div className="admin-card p-5 space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-base font-bold text-[var(--admin-text)]">
+                    Daily & Monthly Visit Rate
+                  </h3>
+                  <p className="text-xs text-[var(--admin-muted)]">
+                    Share of platform audience visiting daily and over the last 30 days
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-3 text-xs font-mono tabular-nums text-[var(--admin-muted)]">
+                  <span>{totalUniqueVisitors} known visitors</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{totalRecordedVisits} cumulative visits</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{dailyAvg30d} avg visits/day</span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="p-4 rounded-xl bg-[var(--admin-input-bg)] border border-[var(--admin-border)] space-y-2">
+                  <div className="flex items-center justify-between text-xs text-[var(--admin-muted)]">
+                    <span className="font-semibold">Daily Visit Rate</span>
+                    <span
+                      className={`font-mono tabular-nums font-semibold ${
+                        dailyChangePercent >= 0 ? "text-emerald-400" : "text-rose-400"
+                      }`}
+                    >
+                      {dailyChangePercent >= 0 ? "+" : ""}
+                      {dailyChangePercent}% vs yesterday
+                    </span>
+                  </div>
+                  <div className="text-3xl font-bold font-mono tabular-nums text-cyan-400">
+                    {dailyVisitRatePercent}%
+                  </div>
+                  <div className="w-full h-1.5 rounded-full bg-black/20 overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-cyan-400 transition-all duration-500"
+                      style={{ width: `${Math.min(100, Math.max(dailyVisitRatePercent, 2))}%` }}
+                    />
+                  </div>
+                  <div className="text-[11px] text-[var(--admin-muted)] font-mono tabular-nums">
+                    {todayUniqueVisitors} unique visitors · {todayVisits} visits today
+                  </div>
+                </div>
+
+                <div className="p-4 rounded-xl bg-[var(--admin-input-bg)] border border-[var(--admin-border)] space-y-2">
+                  <div className="flex items-center justify-between text-xs text-[var(--admin-muted)]">
+                    <span className="font-semibold">Monthly Visit Rate (30d)</span>
+                    <span
+                      className={`font-mono tabular-nums font-semibold ${
+                        monthlyChangePercent >= 0 ? "text-emerald-400" : "text-rose-400"
+                      }`}
+                    >
+                      {monthlyChangePercent >= 0 ? "+" : ""}
+                      {monthlyChangePercent}% vs prior 30d
+                    </span>
+                  </div>
+                  <div className="text-3xl font-bold font-mono tabular-nums text-emerald-400">
+                    {monthlyVisitRatePercent}%
+                  </div>
+                  <div className="w-full h-1.5 rounded-full bg-black/20 overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-emerald-400 transition-all duration-500"
+                      style={{ width: `${Math.min(100, Math.max(monthlyVisitRatePercent, 2))}%` }}
+                    />
+                  </div>
+                  <div className="text-[11px] text-[var(--admin-muted)] font-mono tabular-nums">
+                    {monthlyUniqueVisitors} unique visitors · {monthlyVisits} visits in 30d
+                  </div>
+                </div>
+
+                <div className="p-4 rounded-xl bg-[var(--admin-input-bg)] border border-[var(--admin-border)] space-y-2">
+                  <div className="text-xs font-semibold text-[var(--admin-muted)]">
+                    Daily Visits Comparison
+                  </div>
+                  <div className="text-3xl font-bold font-mono tabular-nums text-[var(--admin-text)]">
+                    {todayVisits}
+                  </div>
+                  <div className="text-[11px] text-[var(--admin-muted)] font-mono tabular-nums">
+                    Yesterday: {yesterdayVisits} · 30d Daily Avg: {dailyAvg30d}
+                  </div>
+                </div>
+
+                <div className="p-4 rounded-xl bg-[var(--admin-input-bg)] border border-[var(--admin-border)] space-y-2">
+                  <div className="text-xs font-semibold text-[var(--admin-muted)]">
+                    Monthly Visits Comparison
+                  </div>
+                  <div className="text-3xl font-bold font-mono tabular-nums text-[var(--admin-text)]">
+                    {monthlyVisits}
+                  </div>
+                  <div className="text-[11px] text-[var(--admin-muted)] font-mono tabular-nums">
+                    Prior 30 Days: {prevMonthlyVisits} visits
+                  </div>
+                </div>
+              </div>
+
+              {dailyVisitSeries.length > 0 && (
+                <div className="h-52 w-full pt-1">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <AreaChart data={dailyVisitSeries} margin={{ top: 8, right: 12, left: -18, bottom: 0 }}>
+                      <defs>
+                        <linearGradient id="colorVisitRate" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="5%" stopColor="#06B6D4" stopOpacity={0.35} />
+                          <stop offset="95%" stopColor="#06B6D4" stopOpacity={0} />
+                        </linearGradient>
+                      </defs>
+                      <CartesianGrid strokeDasharray="3 3" stroke="var(--admin-border)" vertical={false} />
+                      <XAxis dataKey="date" stroke="var(--admin-muted)" fontSize={11} tickLine={false} />
+                      <YAxis
+                        stroke="var(--admin-muted)"
+                        fontSize={11}
+                        tickLine={false}
+                        unit="%"
+                        domain={[0, 100]}
+                      />
+                      <Tooltip
+                        contentStyle={{
+                          backgroundColor: "var(--admin-card-bg)",
+                          borderColor: "var(--admin-border)",
+                          borderRadius: "12px",
+                          fontSize: "12px",
+                        }}
+                        formatter={(value: any, name: any) => {
+                          if (name === "ratePercent") return [`${value}%`, "Daily Visit Rate"];
+                          return [value, name];
+                        }}
+                      />
+                      <Area
+                        type="monotone"
+                        dataKey="ratePercent"
+                        name="ratePercent"
+                        stroke="#06B6D4"
+                        strokeWidth={2}
+                        fillOpacity={1}
+                        fill="url(#colorVisitRate)"
+                      />
+                    </AreaChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
+            </div>
 
             {/* Visual Analytics Charts Grid */}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -2373,6 +2593,42 @@ export default function AdminDashboard() {
               </div>
             </div>
 
+            {/* Daily & Monthly Visit Rates Summary inside Devices Tab */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="admin-card p-4 space-y-1">
+                <div className="text-xs text-[var(--admin-muted)] font-medium">Daily Visit Rate</div>
+                <div className="text-2xl font-bold font-mono tabular-nums text-cyan-400">{dailyVisitRatePercent}%</div>
+                <div className="text-[11px] text-[var(--admin-muted)] font-mono tabular-nums">
+                  {todayUniqueVisitors} unique · {todayVisits} visits today
+                </div>
+              </div>
+              <div className="admin-card p-4 space-y-1">
+                <div className="text-xs text-[var(--admin-muted)] font-medium">Monthly Visit Rate</div>
+                <div className="text-2xl font-bold font-mono tabular-nums text-emerald-400">{monthlyVisitRatePercent}%</div>
+                <div className="text-[11px] text-[var(--admin-muted)] font-mono tabular-nums">
+                  {monthlyUniqueVisitors} unique · {monthlyVisits} visits (30d)
+                </div>
+              </div>
+              <div className="admin-card p-4 space-y-1">
+                <div className="text-xs text-[var(--admin-muted)] font-medium">Daily Change</div>
+                <div className={`text-2xl font-bold font-mono tabular-nums ${dailyChangePercent >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
+                  {dailyChangePercent >= 0 ? "+" : ""}{dailyChangePercent}%
+                </div>
+                <div className="text-[11px] text-[var(--admin-muted)] font-mono tabular-nums">
+                  Yesterday: {yesterdayVisits} visits
+                </div>
+              </div>
+              <div className="admin-card p-4 space-y-1">
+                <div className="text-xs text-[var(--admin-muted)] font-medium">Monthly Change</div>
+                <div className={`text-2xl font-bold font-mono tabular-nums ${monthlyChangePercent >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
+                  {monthlyChangePercent >= 0 ? "+" : ""}{monthlyChangePercent}%
+                </div>
+                <div className="text-[11px] text-[var(--admin-muted)] font-mono tabular-nums">
+                  Prior 30d: {prevMonthlyVisits} visits
+                </div>
+              </div>
+            </div>
+
             {/* Geographic Distribution Map */}
             <div className="admin-card p-5 space-y-4">
               <h3 className="text-base font-bold text-[var(--admin-text)]">Live Visitor Geographic Map</h3>
@@ -3095,6 +3351,9 @@ export default function AdminDashboard() {
                       { label: "Exam Categories", href: "/Admin/Categories", icon: Layers },
                       { label: "Question Bank", href: "/Admin/Questions", icon: HelpCircle },
                       { label: "Users & Roles", href: "/Admin/users", icon: Users },
+                      { label: "All User Performance", href: "/Admin/users?tab=all-performance", icon: Award },
+                      { label: "Navo League", href: "/Admin/navo-league", icon: Trophy },
+                      { label: "Contact Directory", href: "/Admin/contact", icon: Phone },
                       { label: "Retake Requests", href: "/Admin/retake-requests", icon: FileCheck },
                       { label: "Safety Reports", href: "/Admin/reports", icon: ShieldAlert },
                       { label: "Platform Settings", href: "/Admin/settings", icon: Settings },

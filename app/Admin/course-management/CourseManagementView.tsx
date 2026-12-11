@@ -159,10 +159,13 @@ export function CourseManagementView() {
         }),
       });
       if (!res.ok) throw new Error("Failed to update setting");
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("system-config-updated"));
+      }
       toast.success(
         nextVal
-          ? "Sequential Mode ON: Students must start from Course 1 and complete in order."
-          : "Free Choice Mode ON: Students can choose and study any course without completing previous courses."
+          ? "Sequential Lock ON: Students must pass each course exam (or finish lessons if no exam) to unlock the next course."
+          : "Sequential Lock Paused: Students can open any course freely."
       );
     } catch {
       setSequentialUnlock(!nextVal);

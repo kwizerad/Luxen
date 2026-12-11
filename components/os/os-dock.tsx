@@ -1,21 +1,24 @@
 "use client";
 
-import { useRef, useState, useEffect } from "react";
+import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Compass,
   BookOpen,
   FileText,
   Car,
-  Users,
   BarChart3,
   Settings,
   Sparkles,
+  Phone,
+  Trophy,
 } from "lucide-react";
+import { useAuth } from "@/lib/auth-context";
 import { useLanguage } from "@/lib/language-context";
 import { AgoraIcon } from "@/components/ui/agora-icon";
 import { useServiceVisibilityManager } from "@/hooks/useServiceVisibilityManager";
 import { usePendingFriendRequests } from "@/hooks/usePendingFriendRequests";
+import { useNavoLeagueStudentStatus } from "@/hooks/use-navo-league-enabled";
 
 export interface OSDockProps {
   activeView: string;
@@ -29,13 +32,21 @@ interface DockItem {
   title: string;
   icon: React.ComponentType<{ className?: string }>;
   color: string;
+  fullBleedIcon?: boolean;
   badge?: string | number;
 }
 
 export function OSDock({ activeView, navigate, onOpenSpotlight }: OSDockProps) {
-  const { t } = useLanguage();
+  const { user } = useAuth();
+  const { t, language } = useLanguage();
+  const isRw = language === "Kinyarwanda" || language === "rw";
+  const isFr = language === "French" || language === "fr";
+  const loc = (rw: string, fr: string, en: string) => (isRw ? rw : isFr ? fr : en);
+
   const { isServicesPageEnabled } = useServiceVisibilityManager();
   const pendingFriendRequests = usePendingFriendRequests();
+  const { status: leagueStatus } = useNavoLeagueStudentStatus(user?.id);
+
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [isExamActive, setIsExamActive] = useState<boolean>(false);
   const [isSmallScreen, setIsSmallScreen] = useState<boolean>(false);
@@ -68,9 +79,7 @@ export function OSDock({ activeView, navigate, onOpenSpotlight }: OSDockProps) {
     return () => mq.removeListener?.(update);
   }, []);
 
-  const isExamSessionActive = isExamActive;
-
-  if (isExamSessionActive) {
+  if (isExamActive) {
     return null;
   }
 
@@ -83,9 +92,9 @@ export function OSDock({ activeView, navigate, onOpenSpotlight }: OSDockProps) {
     {
       id: "home",
       view: "home",
-      title: isSmallScreen ? "nPhone" : getLabel("desktop", "Desktop Workspace"),
+      title: isSmallScreen ? "nPhone" : getLabel("desktop", "Desktop"),
       icon: Compass,
-      color: "from-blue-500 to-indigo-600",
+      color: "from-sky-500 to-indigo-600",
     },
     {
       id: "course",
@@ -97,16 +106,31 @@ export function OSDock({ activeView, navigate, onOpenSpotlight }: OSDockProps) {
     {
       id: "exams",
       view: "exams",
-      title: getLabel("examCenter", "Exam Center"),
+      title: getLabel("examCenter", "Exams"),
       icon: FileText,
       color: "from-amber-500 to-orange-600",
+    },
+    {
+      id: "navo-league",
+      view: "navo-league",
+      title: "Navo League",
+      icon: Trophy,
+      color: "from-amber-500 to-orange-600",
+    },
+    {
+      id: "phone",
+      view: "phone",
+      title: loc("Contact", "Contact", "Contact"),
+      icon: Phone,
+      color: "from-[#00B86B] to-teal-600",
     },
     {
       id: "agora",
       view: "classmates",
       title: "Agora",
       icon: AgoraIcon,
-      color: "from-indigo-600 via-purple-600 to-cyan-600",
+      color: "from-[#121D36] to-[#0D1528]",
+      fullBleedIcon: true,
       badge:
         pendingFriendRequests > 0
           ? pendingFriendRequests > 99
@@ -137,21 +161,42 @@ export function OSDock({ activeView, navigate, onOpenSpotlight }: OSDockProps) {
     },
   ];
 
+  // Strictly hide Services & Navo League when toggled OFF by Admin
   const items = allItems.filter((item) => {
     if (item.id === "services" && !isServicesPageEnabled) return false;
+    if (item.id === "navo-league" && !leagueStatus.enabled) return false;
     return true;
   });
+
+  const handleNavClick = (item: DockItem, e: React.MouseEvent) => {
+    if (
+      isExamActive ||
+      (typeof window !== "undefined" && sessionStorage.getItem("exam-active") === "true")
+    ) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    const isActive =
+      activeView === item.view ||
+      (item.view === "exams" && activeView === "exam") ||
+      (item.view === "course" &&
+        (activeView === "traffic-rules" || activeView === "terminal"));
+    if (isActive && item.view !== "home") {
+      navigate("home");
+    } else {
+      navigate(item.view);
+    }
+  };
 
   return (
     <div
       data-os-dock="true"
-      className="fixed bottom-2.5 sm:bottom-3 left-1/2 -translate-x-1/2 z-[75] max-w-[calc(100vw-0.75rem)] select-none pointer-events-auto"
+      className="fixed bottom-2.5 left-1/2 -translate-x-1/2 z-[75] max-w-[calc(100vw-1rem)] select-none"
     >
-      <motion.nav
-        initial={{ y: 20, opacity: 0 }}
-        animate={{ y: 0, opacity: 1 }}
-        transition={{ type: "spring", damping: 24, stiffness: 300 }}
-        className="flex items-center gap-1.5 sm:gap-2 px-2.5 py-1.5 sm:py-2 rounded-2xl bg-card/85 dark:bg-black/85 backdrop-blur-2xl border border-border/60 dark:border-white/10 shadow-none max-w-full overflow-x-auto scrollbar-none"
+      <nav
+        aria-label="Navo OS Dock"
+        className="flex items-center gap-1.5 sm:gap-2 px-2.5 py-2 rounded-2xl border border-border/80 dark:border-white/15 bg-card/85 dark:bg-zinc-900/80 backdrop-blur-2xl shadow-2xl overflow-x-auto scrollbar-none"
       >
         {items.map((item) => {
           const Icon = item.icon;
@@ -168,71 +213,52 @@ export function OSDock({ activeView, navigate, onOpenSpotlight }: OSDockProps) {
               onMouseEnter={() => setHoveredId(item.id)}
               onMouseLeave={() => setHoveredId(null)}
             >
-              {/* Tooltip Label (Desktop only) */}
               <AnimatePresence>
                 {hoveredId === item.id && (
                   <motion.div
-                    initial={{ opacity: 0, y: 6, scale: 0.9 }}
-                    animate={{ opacity: 1, y: -8, scale: 1 }}
-                    exit={{ opacity: 0, y: 4, scale: 0.9 }}
-                    transition={{ duration: 0.15 }}
-                    className="hidden sm:block absolute -top-7 px-2.5 py-1 rounded-md bg-popover dark:bg-zinc-950/95 text-popover-foreground dark:text-white font-sans text-[11px] font-medium shadow-none border border-border/60 dark:border-white/10 whitespace-nowrap pointer-events-none"
+                    initial={{ opacity: 0, y: 6, scale: 0.94 }}
+                    animate={{ opacity: 1, y: -4, scale: 1 }}
+                    exit={{ opacity: 0, y: 4, scale: 0.94 }}
+                    transition={{ duration: 0.12 }}
+                    className="hidden sm:block absolute -top-9 px-2.5 py-1 rounded-lg bg-popover dark:bg-zinc-900 text-popover-foreground dark:text-white text-[11px] font-medium border border-border/70 dark:border-white/15 whitespace-nowrap pointer-events-none shadow-lg"
                   >
                     {item.title}
                   </motion.div>
                 )}
               </AnimatePresence>
 
-              {/* App Icon Button */}
-              <motion.button
+              <button
                 type="button"
                 aria-label={item.title}
-                disabled={isExamSessionActive}
-                onClick={(e) => {
-                  if (isExamSessionActive || (typeof window !== "undefined" && sessionStorage.getItem("exam-active") === "true")) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    return;
-                  }
-                  if (isActive && item.view !== "home") {
-                    navigate("home");
-                  } else {
-                    navigate(item.view);
-                  }
-                }}
-                whileHover={isExamSessionActive ? undefined : { scale: 1.14, y: -3 }}
-                whileTap={isExamSessionActive ? undefined : { scale: 0.92 }}
-                transition={{ type: "spring", stiffness: 400, damping: 25 }}
-                className={`relative w-9 h-9 min-[380px]:w-10 min-[380px]:h-10 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center cursor-pointer bg-gradient-to-br ${item.color} text-white shadow-none ${
-                  isExamSessionActive ? "opacity-20 pointer-events-none cursor-not-allowed" : ""
-                }`}
+                onClick={(e) => handleNavClick(item, e)}
+                className={`relative w-10 h-10 sm:w-11 sm:h-11 rounded-xl flex items-center justify-center ${
+                  item.fullBleedIcon ? "bg-[#121D36] overflow-hidden" : `bg-gradient-to-br ${item.color}`
+                } text-white shadow-md transition-transform duration-150 hover:-translate-y-1 hover:scale-105 active:scale-95 cursor-pointer`}
               >
-                <div className="absolute inset-0 rounded-xl bg-white/10 opacity-0 hover:opacity-100 transition-opacity" />
-                <Icon className="w-[18px] h-[18px] sm:w-[19px] sm:h-[19px] drop-shadow-sm" />
+                {item.fullBleedIcon ? (
+                  <Icon className="w-full h-full" />
+                ) : (
+                  <Icon className="w-5 h-5" />
+                )}
 
                 {item.badge !== undefined && (
-                  <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 bg-rose-500 text-white rounded-full text-[9px] font-bold flex items-center justify-center border border-background shadow-sm tabular-nums">
+                  <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 bg-rose-500 text-white rounded-full text-[9px] font-bold flex items-center justify-center border-2 border-background dark:border-zinc-900 tabular-nums">
                     {item.badge}
                   </span>
                 )}
-              </motion.button>
+              </button>
 
-              {/* Active Indicator Dot */}
-              <div
-                className={`w-1.5 h-1.5 sm:w-1 sm:h-1 rounded-full mt-1 transition-all ${
-                  isActive
-                    ? "bg-primary dark:bg-white scale-110"
-                    : "bg-transparent scale-0"
+              <span
+                className={`w-1.5 h-1.5 rounded-full mt-1 transition-all ${
+                  isActive ? "bg-foreground dark:bg-white" : "bg-transparent"
                 }`}
               />
             </div>
           );
         })}
 
-        {/* Divider */}
-        <div className="w-px h-6 sm:h-7 bg-border/60 dark:bg-white/15 mx-0.5 shrink-0" />
+        <div className="w-px h-8 bg-border/70 dark:bg-white/15 mx-0.5 shrink-0" />
 
-        {/* Quick Spotlight Icon */}
         <div
           className="relative flex flex-col items-center shrink-0"
           onMouseEnter={() => setHoveredId("spotlight")}
@@ -241,39 +267,28 @@ export function OSDock({ activeView, navigate, onOpenSpotlight }: OSDockProps) {
           <AnimatePresence>
             {hoveredId === "spotlight" && (
               <motion.div
-                initial={{ opacity: 0, y: 6, scale: 0.9 }}
-                animate={{ opacity: 1, y: -8, scale: 1 }}
-                exit={{ opacity: 0, y: 4, scale: 0.9 }}
-                className="hidden sm:block absolute -top-7 px-2.5 py-1 rounded-md bg-popover dark:bg-zinc-950/95 text-popover-foreground dark:text-white font-sans text-[11px] font-medium shadow-none border border-border/60 dark:border-white/10 whitespace-nowrap pointer-events-none"
+                initial={{ opacity: 0, y: 6, scale: 0.94 }}
+                animate={{ opacity: 1, y: -4, scale: 1 }}
+                exit={{ opacity: 0, y: 4, scale: 0.94 }}
+                transition={{ duration: 0.12 }}
+                className="hidden sm:block absolute -top-9 px-2.5 py-1 rounded-lg bg-popover dark:bg-zinc-900 text-popover-foreground dark:text-white text-[11px] font-medium border border-border/70 dark:border-white/15 whitespace-nowrap pointer-events-none shadow-lg"
               >
                 {t("spotlightSearch") || "Spotlight Search"} (⌘K)
               </motion.div>
             )}
           </AnimatePresence>
 
-          <motion.button
+          <button
             type="button"
+            onClick={onOpenSpotlight}
             aria-label={t("spotlightSearch") || "Spotlight Search"}
-            disabled={isExamSessionActive}
-            onClick={(e) => {
-              if (isExamSessionActive || (typeof window !== "undefined" && sessionStorage.getItem("exam-active") === "true")) {
-                e.preventDefault();
-                e.stopPropagation();
-                return;
-              }
-              onOpenSpotlight();
-            }}
-            whileHover={isExamSessionActive ? undefined : { scale: 1.14, y: -3 }}
-            whileTap={isExamSessionActive ? undefined : { scale: 0.92 }}
-            className={`w-9 h-9 min-[380px]:w-10 min-[380px]:h-10 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center cursor-pointer bg-muted/70 hover:bg-muted dark:bg-white/10 dark:hover:bg-white/15 text-foreground dark:text-zinc-200 border border-border/60 dark:border-white/10 shadow-none ${
-              isExamSessionActive ? "opacity-20 pointer-events-none cursor-not-allowed" : ""
-            }`}
+            className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-muted/80 hover:bg-muted dark:bg-white/10 dark:hover:bg-white/18 border border-border/60 dark:border-white/10 flex items-center justify-center text-amber-500 shadow-md transition-transform duration-150 hover:-translate-y-1 hover:scale-105 active:scale-95 cursor-pointer"
           >
-            <Sparkles className="w-[18px] h-[18px] text-amber-500 dark:text-amber-400" />
-          </motion.button>
-          <div className="w-1.5 h-1.5 sm:w-1 sm:h-1 mt-1 opacity-0" />
+            <Sparkles className="w-5 h-5" />
+          </button>
+          <span className="w-1.5 h-1.5 mt-1" />
         </div>
-      </motion.nav>
+      </nav>
     </div>
   );
 }

@@ -3,14 +3,10 @@
 import { useEffect, useState } from "react";
 import {
   Car,
-  ArrowLeft,
-  Trophy,
   ShieldAlert,
   LayoutGrid,
   Clock,
   ArrowRight,
-  UserCheck,
-  ShieldCheck,
   Scale,
 } from "lucide-react";
 import { useLanguage } from "@/lib/language-context";
@@ -19,7 +15,6 @@ import { Button } from "@/components/ui/button";
 import {
   getCachedServicesConfig,
   isGroupExamEnabled,
-  getCachedGroupExamEnabled,
 } from "@/lib/feature-flags";
 import { spaCache } from "@/lib/spa-cache";
 import { getExamResultLanguageName } from "@/lib/exam-settings";
@@ -30,9 +25,12 @@ export interface ServicesViewProps {
 }
 
 export function ServicesView({ navigate }: ServicesViewProps) {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const { user } = useAuth();
-  
+  const isRw = language === "Kinyarwanda" || language === "rw";
+  const isFr = language === "French" || language === "fr";
+  const loc = (rw: string, fr: string, en: string) => (isRw ? rw : isFr ? fr : en);
+
   // Instant in-memory cache read
   const cachedData = spaCache.get<{
     serviceToggles: Record<string, boolean>;
@@ -42,9 +40,13 @@ export function ServicesView({ navigate }: ServicesViewProps) {
     ongoingExam: any;
   }>("spa_services_view");
 
-  const [serviceToggles, setServiceToggles] = useState<Record<string, boolean> | null>(cachedData?.serviceToggles || null);
-  const [groupExamOn, setGroupExamOn] = useState<boolean>(cachedData ? cachedData.groupExamOn : true);
-  const [pageEnabled, setPageEnabled] = useState<boolean>(cachedData ? cachedData.pageEnabled : true);
+  const [serviceToggles, setServiceToggles] = useState<Record<string, boolean> | null>(
+    cachedData?.serviceToggles || null
+  );
+  const [, setGroupExamOn] = useState<boolean>(cachedData ? cachedData.groupExamOn : true);
+  const [pageEnabled, setPageEnabled] = useState<boolean>(
+    cachedData ? cachedData.pageEnabled : true
+  );
   const [isLoading, setIsLoading] = useState<boolean>(!cachedData);
   const [ongoingCount, setOngoingCount] = useState<number>(cachedData?.ongoingCount || 0);
   const [ongoingExam, setOngoingExam] = useState<any | null>(cachedData?.ongoingExam || null);
@@ -56,7 +58,8 @@ export function ServicesView({ navigate }: ServicesViewProps) {
       const now = Date.now();
       const activeList = rawChallenges.filter((c: any) => {
         if (!c?.created_at) return false;
-        if (c.status === "completed" || c.status === "cancelled" || c.status === "expired") return false;
+        if (c.status === "completed" || c.status === "cancelled" || c.status === "expired")
+          return false;
 
         const p = c.participants?.find((x: any) => x.user_id === user.id);
         const hasCompleted =
@@ -79,7 +82,11 @@ export function ServicesView({ navigate }: ServicesViewProps) {
         }
 
         if (c.status === "active") {
-          const isParticipantOrCreator = isCreator || p?.status === "joined" || p?.status === "ready" || p?.status === "in_progress";
+          const isParticipantOrCreator =
+            isCreator ||
+            p?.status === "joined" ||
+            p?.status === "ready" ||
+            p?.status === "in_progress";
           return isParticipantOrCreator && ageMs <= 30 * 60 * 1000;
         }
 
@@ -97,7 +104,11 @@ export function ServicesView({ navigate }: ServicesViewProps) {
     Promise.all([
       getCachedServicesConfig(),
       isGroupExamEnabled(),
-      user ? fetch("/api/exam-challenges").then((r) => r.json()).catch(() => ({ challenges: [] })) : Promise.resolve({ challenges: [] }),
+      user
+        ? fetch("/api/exam-challenges")
+            .then((r) => r.json())
+            .catch(() => ({ challenges: [] }))
+        : Promise.resolve({ challenges: [] }),
     ])
       .then(([config, isGroupEnabled, challengesData]) => {
         const pEnabled = config.pageEnabled ?? true;
@@ -111,16 +122,22 @@ export function ServicesView({ navigate }: ServicesViewProps) {
         const now = Date.now();
         const activeList = list.filter((c: any) => {
           if (!user || !c?.created_at) return false;
-          if (c.status === "completed" || c.status === "cancelled" || c.status === "expired") return false;
+          if (c.status === "completed" || c.status === "cancelled" || c.status === "expired")
+            return false;
 
           const p = c.participants?.find((x: any) => x.user_id === user.id);
-          const hasCompleted = p?.status === "completed" || p?.status === "abandoned" || p?.status === "rejected" || p?.status === "declined" || p?.status === "expired" || Boolean(p?.exam_attempt_id);
+          const hasCompleted =
+            p?.status === "completed" ||
+            p?.status === "abandoned" ||
+            p?.status === "rejected" ||
+            p?.status === "declined" ||
+            p?.status === "expired" ||
+            Boolean(p?.exam_attempt_id);
           if (hasCompleted) return false;
 
           const isCreator = c.creator_id === user.id;
           const ageMs = now - new Date(c.created_at).getTime();
 
-          // Pending challenge: creator/lobby has 60s, pending invitee has 30s
           if (c.status === "pending") {
             if (isCreator) return ageMs <= 60 * 1000;
             if (p?.status === "pending") return ageMs <= 30 * 1000;
@@ -128,9 +145,12 @@ export function ServicesView({ navigate }: ServicesViewProps) {
             return false;
           }
 
-          // Active exam: standard duration is 20m, max active lifetime is 30m
           if (c.status === "active") {
-            const isParticipantOrCreator = isCreator || p?.status === "joined" || p?.status === "ready" || p?.status === "in_progress";
+            const isParticipantOrCreator =
+              isCreator ||
+              p?.status === "joined" ||
+              p?.status === "ready" ||
+              p?.status === "in_progress";
             return isParticipantOrCreator && ageMs <= 30 * 60 * 1000;
           }
 
@@ -142,7 +162,6 @@ export function ServicesView({ navigate }: ServicesViewProps) {
         setOngoingCount(count);
         setOngoingExam(firstExam);
 
-        // Store into SPA in-memory cache for instant subsequent tab switching
         spaCache.set("spa_services_view", {
           serviceToggles: sToggles,
           groupExamOn: isGroupEnabled,
@@ -189,33 +208,31 @@ export function ServicesView({ navigate }: ServicesViewProps) {
     return val && val !== key ? val : fallback;
   };
 
-  // During initial cold load without cache, display skeleton
   if (isLoading && !cachedData) {
     return <ServicesViewSkeleton />;
   }
 
-  // If the entire services page is disabled by admin
   if (!pageEnabled) {
     return (
-      <div className="min-h-[calc(100vh-80px)] pb-24 animate-in fade-in duration-200">
-        <div className="w-full max-w-6xl mx-auto px-4 py-12 text-center">
-          <button
-            onClick={() => navigate("back", { fallback: "home" })}
-            className="mb-4 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-foreground hover:text-foreground/80 bg-card hover:bg-muted/80 dark:bg-zinc-900/60 dark:hover:bg-zinc-800/80 border border-border dark:border-zinc-800 transition-colors shadow-xs"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            <span>{tr("back", tr("backToHome", "Subira inyuma"))}</span>
-          </button>
-          <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-500">
-            <ShieldAlert className="h-6 w-6" />
-          </div>
-          <h2 className="text-xl font-bold tracking-tight text-foreground dark:text-zinc-100">
-            {tr("services", "Serivisi")}
-          </h2>
-          <p className="mt-2 text-xs sm:text-sm text-muted-foreground dark:text-zinc-400 max-w-md mx-auto">
-            {tr("servicesDisabledMessage", "Serivisi zahagaritswe by'agateganyo n'ubuyobozi.")}
-          </p>
+      <div className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-3">
+        <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-500">
+          <ShieldAlert className="h-6 w-6" />
         </div>
+        <h2 className="text-lg font-bold tracking-tight text-foreground">
+          {tr("services", "Services")}
+        </h2>
+        <p className="text-xs sm:text-sm text-muted-foreground max-w-md">
+          {tr("servicesDisabledMessage", "Serivisi zahagaritswe by'agateganyo n'ubuyobozi.")}
+        </p>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => navigate("home")}
+          className="mt-2"
+        >
+          {tr("backToHome", loc("Subira Ahabanza", "Retour au bureau", "Return Home"))}
+        </Button>
       </div>
     );
   }
@@ -227,12 +244,15 @@ export function ServicesView({ navigate }: ServicesViewProps) {
       icon: Car,
       titleKey: "liveExamResults",
       descKey: "liveExamResultsDesc",
-      titleFallback: "Serivisi yo Gusuzuma Amanota y'Ikizamini Cyemewe",
-      descFallback: "Gusuzuma amanota n'ibyavuye mu kizamini cyemewe cy'uruhushya rw'agateganyo na burundu.",
-      iconBox: "bg-primary/10 border border-primary/20 text-primary",
-      btnClass: "bg-primary hover:bg-primary/90 text-primary-foreground",
+      titleFallback: "Kureba amanota yikizamini watsindiye",
+      descFallback: loc(
+        "Reba ibyavuye mu bizamini byemewe kandi ugenzure uko watsinze.",
+        "Consultez vos notes officielles et votre historique de réussite.",
+        "Review official driving exam scores and verified performance records."
+      ),
+      iconTone: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400",
       openLabelKey: "liveExamOpen",
-      openFallback: "Reba Amanota",
+      openFallback: "Kanda hano",
     },
     {
       key: "traffic-assistant",
@@ -243,188 +263,152 @@ export function ServicesView({ navigate }: ServicesViewProps) {
       titleFallback: "Ishakiro ry'Amategeko y'Umuhanda",
       descFallback:
         "Shakisha ibisubizo by'amategeko y'umuhanda mu Rwanda mu rurimi ushaka wifashishije amasomo ya Navo.",
-      iconBox: "bg-primary/10 border border-primary/20 text-primary",
-      btnClass: "bg-primary hover:bg-primary/90 text-primary-foreground",
+      iconTone: "bg-sky-500/15 text-sky-600 dark:text-sky-400",
       openLabelKey: "openTrafficAssistant",
       openFallback: "Baza Ikibazo",
     },
   ];
 
-  // Display only services toggled on by admin. Hide services toggled off by admin.
   const services = allServices.filter((svc) => {
     if (serviceToggles && serviceToggles[svc.key] !== undefined) {
       return serviceToggles[svc.key] === true;
     }
-
-    // Default fallback if not yet configured in system_config:
     if (svc.key === "live-exam") return true;
     if (svc.key === "traffic-assistant") return true;
     return false;
   });
 
   return (
-    <div className="min-h-[calc(100vh-80px)] pb-28 px-3 sm:px-6 lg:px-8 py-4 sm:py-6">
-      <div className="w-full max-w-5xl mx-auto space-y-5 animate-in fade-in duration-200">
-        {/* Navigation & Header */}
-        <div className="space-y-2.5">
-          <div className="flex items-center justify-between">
-            <button
-              onClick={() => navigate("back", { fallback: "home" })}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-foreground hover:text-foreground/80 bg-card hover:bg-muted/80 dark:bg-zinc-900/60 dark:hover:bg-zinc-800/80 border border-border dark:border-zinc-800 transition-colors"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              <span>{tr("back", tr("backToHome", "Subira inyuma"))}</span>
-            </button>
-          </div>
-
-          <div className="space-y-1">
-            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground dark:text-zinc-100">
+    <div className="flex-1 min-h-0 flex flex-col divide-y divide-border/70 dark:divide-white/10">
+      {/* OS Window Toolbar Header */}
+      <div className="px-4 sm:px-6 py-4 bg-muted/20 dark:bg-white/[0.02] flex flex-col sm:flex-row sm:items-center justify-between gap-2 shrink-0">
+        <div className="space-y-0.5">
+          <div className="flex items-center gap-2">
+            <h1 className="text-base sm:text-lg font-bold tracking-tight text-foreground">
               {tr("services", "Serivisi")}
             </h1>
-            <p className="text-xs sm:text-sm text-muted-foreground dark:text-zinc-400 max-w-2xl leading-snug">
-              {tr(
-                "servicesDesc",
-                "Hitamo serivisi ushaka: ishakiro ry'amategeko y'umuhanda cyangwa gusuzuma amanota y'ikizamini."
-              )}
-            </p>
+            <span className="text-xs text-muted-foreground tabular-nums">
+              · {services.length} {loc("bihari", "disponibles", "available")}
+            </span>
           </div>
+          <p className="text-xs text-muted-foreground">
+            {loc(
+              "Serivisi z'ubuyobozi n'ibikoresho byo gusuzuma amategeko y'umuhanda.",
+              "Outils officiels et services d'assistance au code de la route.",
+              "Official driving tools, result checks, and traffic law reference utilities."
+            )}
+          </p>
         </div>
+      </div>
 
-        {/* Ongoing Active Exam Telemetry Banner */}
-        {ongoingCount > 0 && (
-          <div
-            onClick={() => navigate("classmates", { tab: "invitations" })}
-            className="rounded-xl border border-amber-500/30 bg-amber-950/20 hover:bg-amber-950/30 p-3.5 sm:p-4 transition-colors cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-          >
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="h-9 w-9 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-400 flex items-center justify-center shrink-0">
-                <Clock className="h-4.5 w-4.5 animate-pulse" />
-              </div>
-              <div className="min-w-0 space-y-0.5">
-                <div className="flex items-center gap-2">
-                  <span className="text-sm font-bold text-foreground dark:text-zinc-100 truncate">
-                    {tr("ongoingExams", "Ibizamini biri kuba")}
-                  </span>
-                  <span className="text-[11px] font-mono font-semibold text-amber-600 dark:text-amber-300">
-                    {ongoingCount} {tr("active", "Biri gukora")}
-                  </span>
-                </div>
-                <p className="text-xs text-muted-foreground dark:text-zinc-400 truncate">
-                  {ongoingExam
-                    ? `${getExamResultLanguageName({
-                        language: (ongoingExam as any).language,
-                        category_name: ongoingExam.category_name,
-                      })} · `
-                    : ""}
-                  {tr("viewOngoingOrJoin", "Kanda winjire mu kizamini cy'itsinda.")}
-                </p>
-              </div>
+      {/* Ongoing Group Exam Notice Strip */}
+      {ongoingCount > 0 && (
+        <button
+          type="button"
+          onClick={() => navigate("classmates", { tab: "invitations" })}
+          className="w-full px-4 sm:px-6 py-3 bg-amber-500/[0.08] hover:bg-amber-500/[0.12] transition-colors cursor-pointer flex items-center justify-between gap-3 text-left shrink-0"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="h-8 w-8 rounded-lg bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+              <Clock className="h-4 w-4" />
             </div>
-            <div className="flex items-center gap-1 text-xs font-semibold text-amber-600 dark:text-amber-400 shrink-0">
-              <span>{tr("join", "Injira")}</span>
-              <ArrowRight className="h-3.5 w-3.5" />
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 text-xs">
+                <span className="font-bold text-foreground truncate">
+                  {tr("ongoingExams", "Ibizamini biri kuba")}
+                </span>
+                <span className="text-muted-foreground/50">·</span>
+                <span className="font-mono font-semibold text-amber-600 dark:text-amber-400 tabular-nums">
+                  {ongoingCount} {tr("active", "Biri gukora")}
+                </span>
+              </div>
+              <p className="text-[11px] text-muted-foreground truncate">
+                {ongoingExam
+                  ? `${getExamResultLanguageName({
+                      language: (ongoingExam as any).language,
+                      category_name: ongoingExam.category_name,
+                    })} · `
+                  : ""}
+                {tr("viewOngoingOrJoin", "Kanda winjire mu kizamini cy'itsinda.")}
+              </p>
             </div>
           </div>
-        )}
+          <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-600 dark:text-amber-400 shrink-0">
+            <span>{tr("join", "Injira")}</span>
+            <ArrowRight className="h-3.5 w-3.5" />
+          </span>
+        </button>
+      )}
 
-        {/* Services List */}
+      {/* Hairline OS Utility Rows */}
+      <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-border/60 dark:divide-white/8">
         {services.length === 0 ? (
-          <div className="rounded-2xl border border-border dark:border-zinc-800 bg-card/60 dark:bg-zinc-900/30 p-10 text-center">
-            <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-muted dark:bg-zinc-800 text-muted-foreground dark:text-zinc-400">
+          <div className="py-16 px-4 text-center space-y-2">
+            <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl bg-muted text-muted-foreground">
               <LayoutGrid className="h-5 w-5" />
             </div>
-            <h3 className="font-semibold text-sm text-foreground dark:text-zinc-200">
+            <h3 className="font-semibold text-sm text-foreground">
               {tr("noServicesAvailable", "Nta serivisi ziriho ubu")}
             </h3>
-            <p className="mt-1 text-xs text-muted-foreground dark:text-zinc-400">
+            <p className="text-xs text-muted-foreground">
               {tr("noServicesDesc", "Ongera ugerageze nyuma cyangwa ukomeze kwiga.")}
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 sm:gap-4">
-            {services.map((service) => {
-              const Icon = service.icon;
-              const isLiveExam = service.view === "services/live-exam";
-              const isVerified = Boolean(user?.user_metadata?.national_id);
+          services.map((service, idx) => {
+            const Icon = service.icon;
+            const handleServiceClick = (e: React.MouseEvent) => {
+              e.stopPropagation();
+              if (service.view.startsWith("external:")) {
+                window.location.href = service.view.replace("external:", "");
+              } else {
+                navigate(service.view);
+              }
+            };
 
-              const handleServiceClick = (e: React.MouseEvent) => {
-                e.stopPropagation();
-                if (service.view.startsWith("external:")) {
-                  window.location.href = service.view.replace("external:", "");
-                } else {
-                  navigate(service.view);
-                }
-              };
-
-              return (
-                <div
-                  key={service.view}
-                  onClick={handleServiceClick}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") handleServiceClick(e as any);
-                  }}
-                  className="rounded-2xl border border-border/90 dark:border-zinc-800/90 bg-card hover:bg-muted/40 dark:bg-zinc-900/50 dark:hover:bg-zinc-800/60 hover:border-border dark:hover:border-zinc-700 p-4 sm:p-5 transition-colors cursor-pointer group flex flex-col justify-between gap-4 select-none"
-                >
-                  <div className="flex items-start gap-3.5">
-                    <div className={`h-10 w-10 rounded-xl flex items-center justify-center shrink-0 ${service.iconBox}`}>
-                      <Icon className="h-5 w-5" />
-                    </div>
-
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <h2 className="text-sm sm:text-base font-bold text-foreground dark:text-zinc-100 group-hover:text-primary transition-colors leading-snug">
-                          {tr(service.titleKey, service.titleFallback)}
-                        </h2>
-                        {isLiveExam && (
-                          <span
-                            className={`text-[11px] font-medium shrink-0 inline-flex items-center gap-1 ${
-                              isVerified
-                                ? "text-emerald-600 dark:text-emerald-400"
-                                : "text-amber-600 dark:text-amber-400"
-                            }`}
-                          >
-                            {isVerified ? (
-                              <>
-                                <UserCheck className="h-3.5 w-3.5" />
-                                <span className="hidden sm:inline">{tr("verified", "Byemejwe")}</span>
-                              </>
-                            ) : (
-                              <>
-                                <ShieldCheck className="h-3.5 w-3.5" />
-                                <span className="hidden sm:inline">{tr("idRequired", "Indangamuntu")}</span>
-                              </>
-                            )}
-                          </span>
-                        )}
-                      </div>
-
-                      <p className="text-xs sm:text-sm text-muted-foreground dark:text-zinc-400 leading-relaxed line-clamp-2">
-                        {tr(service.descKey, service.descFallback)}
-                      </p>
-                    </div>
+            return (
+              <div
+                key={service.view}
+                onClick={handleServiceClick}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") handleServiceClick(e as any);
+                }}
+                className="px-4 sm:px-6 py-5 hover:bg-muted/35 dark:hover:bg-white/[0.03] transition-colors cursor-pointer group flex flex-col sm:flex-row sm:items-center justify-between gap-4 select-none"
+              >
+                <div className="flex items-start gap-4 min-w-0">
+                  <div className={`h-11 w-11 rounded-xl flex items-center justify-center shrink-0 ${service.iconTone}`}>
+                    <Icon className="h-5 w-5" />
                   </div>
-
-                  <div className="flex items-center justify-end">
-                    <Button
-                      size="sm"
-                      onClick={handleServiceClick}
-                      className={`w-full sm:w-auto h-9 px-4 rounded-xl text-xs font-semibold gap-1.5 justify-center whitespace-nowrap transition-colors ${service.btnClass || "bg-primary hover:bg-primary/90 text-primary-foreground"}`}
-                    >
-                      <span>{tr(service.openLabelKey, service.openFallback)}</span>
-                      <ArrowRight className="h-3.5 w-3.5 group-hover:translate-x-0.5 transition-transform shrink-0" />
-                    </Button>
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex items-baseline gap-2">
+                      <span className="text-xs font-mono text-muted-foreground tabular-nums">
+                        {String(idx + 1).padStart(2, "0")}.
+                      </span>
+                      <h2 className="text-sm sm:text-base font-bold text-foreground group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors leading-snug">
+                        {tr(service.titleKey, service.titleFallback)}
+                      </h2>
+                    </div>
+                    <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed max-w-2xl">
+                      {tr(service.descKey, service.descFallback)}
+                    </p>
                   </div>
                 </div>
-              );
-            })}
-          </div>
-        )}
 
+                <Button
+                  size="sm"
+                  onClick={handleServiceClick}
+                  className="h-9 px-4 rounded-lg text-xs font-semibold gap-1.5 shrink-0 self-start sm:self-center whitespace-nowrap bg-emerald-600 hover:bg-emerald-700 text-white"
+                >
+                  <span>{tr(service.openLabelKey, service.openFallback)}</span>
+                  <ArrowRight className="h-3.5 w-3.5 group-hover:translate-x-0.5 transition-transform shrink-0" />
+                </Button>
+              </div>
+            );
+          })
+        )}
       </div>
     </div>
   );
 }
-
-

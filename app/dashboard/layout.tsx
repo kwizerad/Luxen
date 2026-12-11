@@ -1,12 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { DashboardLayoutSkeleton } from "@/components/skeletons";
-import { useRouter, usePathname } from "next/navigation";
-import { isPrimaryAdmin } from "@/lib/permissions";
-import { useAuth } from "@/lib/auth-context";
-import { useBrandingConfig } from "@/lib/branding-config";
-import { FloatingHeader } from "@/components/floating-header";
+import { usePathname } from "next/navigation";
 import { useLanguage } from "@/lib/language-context";
 import { useActivityTracker } from "@/hooks/use-activity-tracker";
 import { useLoginRecorder } from "@/hooks/use-login-recorder";
@@ -19,11 +14,8 @@ import { OSWallpaper } from "@/components/os/os-wallpaper";
 import { useHashRouter } from "@/hooks/use-hash-router";
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
-  const router = useRouter();
   const pathname = usePathname();
-  const { user, loading: authLoading } = useAuth();
   const { isRTL } = useLanguage();
-  const { config } = useBrandingConfig();
   const { view: activeView, navigate } = useHashRouter();
 
   const [isExamActive, setIsExamActive] = useState(false);
@@ -120,7 +112,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
   return (
     <div
-      className="relative min-h-screen w-full flex flex-col bg-cover bg-center bg-no-repeat text-foreground overflow-x-hidden selection:bg-emerald-500/30"
+      className="relative h-screen h-[100dvh] w-full flex flex-col bg-cover bg-center bg-no-repeat text-foreground overflow-hidden selection:bg-emerald-500/30"
       dir={isRTL ? "rtl" : "ltr"}
     >
       {/* High-aesthetic OS Desktop Wallpaper */}
@@ -137,20 +129,20 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         }}
       />
 
-      {/* Main OS Stage / Desktop */}
+      {/* Main OS Stage / Desktop (Strictly bounded between top bar & floating dock) */}
       <main
-        className={`flex-1 min-h-0 w-full min-w-0 flex flex-col overflow-y-auto ${
+        className={`flex-1 min-h-0 w-full min-w-0 flex flex-col overflow-hidden ${
           isExamInProgress
             ? "p-0"
             : isFullBleedView
-            ? "pt-10 pb-0 px-1 sm:px-2"
-            : "pt-10 pb-[4.75rem] sm:pb-20 px-1.5 sm:px-4"
+            ? "pt-9 pb-[88px] px-1 sm:px-2"
+            : "pt-10 pb-[88px] px-2 sm:px-4"
         }`}
       >
         {children}
       </main>
 
-      {/* Bottom Floating OS Dock */}
+      {/* Classic Centered Floating Dock */}
       {!isExamInProgress && !isGroupCreationActive && !isChatActive && (
         <OSDock
           activeView={activeView}

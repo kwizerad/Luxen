@@ -55,6 +55,7 @@ interface ModuleExamRunnerProps {
   moduleTitle?: string;
   nextCourseTitle?: string;
   onNextCourse?: () => void;
+  requirePassForNextCourse?: boolean;
   midtermModuleIds?: string[];
   midtermQuestionCount?: number;
   midtermDurationMinutes?: number;
@@ -83,6 +84,7 @@ export function ModuleExamRunner({
   moduleTitle,
   nextCourseTitle,
   onNextCourse,
+  requirePassForNextCourse = true,
   midtermModuleIds,
   midtermQuestionCount = 30,
   midtermDurationMinutes = 30,
@@ -701,7 +703,7 @@ export function ModuleExamRunner({
                 </span>
               </div>
 
-              {onNextCourse && (
+              {onNextCourse && (!requirePassForNextCourse || examResult.passed) && (
                 <Button
                   size="sm"
                   onClick={onNextCourse}
@@ -717,7 +719,7 @@ export function ModuleExamRunner({
               )}
             </div>
 
-            {onNextCourse && (
+            {onNextCourse && (!requirePassForNextCourse || examResult.passed) ? (
               <div className="rounded-xl border border-primary/30 bg-primary/10 p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="space-y-0.5 min-w-0">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-primary block">
@@ -736,7 +738,23 @@ export function ModuleExamRunner({
                   <ArrowRight className="h-3.5 w-3.5" />
                 </Button>
               </div>
-            )}
+            ) : onNextCourse && requirePassForNextCourse && !examResult.passed ? (
+              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3.5 sm:p-4 flex items-start gap-3">
+                <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                <div className="space-y-0.5 text-xs sm:text-sm">
+                  <p className="font-semibold text-foreground">
+                    {t("nextCourseLockedNotice") || "Next course is locked until you pass this exam"}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {(t("scoreRequiredToUnlock") || "Score at least {score}% to unlock the next course.").replace(
+                      "{score}",
+                      String(settings?.passing_percentage ?? 70)
+                    )}
+                    {nextCourseTitle ? ` (${nextCourseTitle})` : ""}
+                  </p>
+                </div>
+              </div>
+            ) : null}
 
             {/* Answer breakdown */}
             {settings?.show_results_immediately !== false && (

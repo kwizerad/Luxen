@@ -61,6 +61,29 @@ function ensureAuthCacheListener() {
   }
 }
 
+function isTransientFetchError(err: any): boolean {
+  if (!err) return false;
+  const name = String(err?.name || "");
+  const msg = String(err?.message || "").toLowerCase();
+  return (
+    name === "AuthRetryableFetchError" ||
+    err?.status === 0 ||
+    msg.includes("failed to fetch") ||
+    msg.includes("networkerror") ||
+    msg.includes("load failed") ||
+    msg.includes("fetch failed") ||
+    msg.includes("err_network")
+  );
+}
+
+function isAuthMissingError(err: any): boolean {
+  if (!err) return false;
+  return (
+    String(err?.name || "") === "AuthSessionMissingError" ||
+    String(err?.message || "").includes("Auth session missing")
+  );
+}
+
 export async function getCurrentUser(retryCount = 0, forceRefresh = false): Promise<any> {
   ensureAuthCacheListener();
 
@@ -85,15 +108,21 @@ export async function getCurrentUser(retryCount = 0, forceRefresh = false): Prom
 
   try {
     const supabase = createClient();
-    let { data: { user }, error } = await supabase.auth.getUser();
+    let user: any = null;
+    let error: any = null;
+    try {
+      const res = await supabase.auth.getUser();
+      user = res?.data?.user ?? null;
+      error = res?.error ?? null;
+    } catch (getUserErr: any) {
+      error = getUserErr;
+    }
 
-    // Normal unauthenticated state: try recovering from getSession(), mirrored session, or server cookie session
-    const isMissingSession = error && (
-      (error as any).message?.includes("Auth session missing") ||
-      (error as any).name === "AuthSessionMissingError"
-    );
+    const isMissingSession = isAuthMissingError(error);
+    const isTransientFetch = isTransientFetchError(error);
 
-    if ((!user && !error) || isMissingSession) {
+    // Recover from local getSession(), mirrored session, or server cookie session
+    if ((!user && !error) || isMissingSession || isTransientFetch) {
       try {
         const { data: sessData } = await supabase.auth.getSession();
         if (sessData?.session?.user) {
@@ -103,14 +132,27 @@ export async function getCurrentUser(retryCount = 0, forceRefresh = false): Prom
         } else {
           const mirrored = getMirroredSession();
           if (mirrored?.access_token && mirrored?.refresh_token) {
-            const { data: restored } = await supabase.auth.setSession({
-              access_token: mirrored.access_token,
-              refresh_token: mirrored.refresh_token,
-            });
-            if (restored?.user) {
-              user = restored.user;
-              error = null;
-              if (restored.session) syncClientSessionMirror(restored.session);
+            try {
+              const { data: restored } = await supabase.auth.setSession({
+                access_token: mirrored.access_token,
+                refresh_token: mirrored.refresh_token,
+              });
+              if (restored?.user) {
+                user = restored.user;
+                error = null;
+                if (restored.session) syncClientSessionMirror(restored.session);
+              }
+            } catch {
+              if (typeof window !== "undefined") {
+                const { ok, data: secData } = await secureApiPost("/api/e2e", {
+                  action: "get_secure_user",
+                  accessToken: mirrored.access_token,
+                });
+                if (ok && secData?.user?.id) {
+                  user = secData.user;
+                  error = null;
+                }
+              }
             }
           }
         }
@@ -128,11 +170,15 @@ export async function getCurrentUser(retryCount = 0, forceRefresh = false): Prom
         } catch {}
       }
 
-      if (!user && isMissingSession) {
+      if (!user && (isMissingSession || isTransientFetch)) {
+        if (isTransientFetch) {
+          console.warn("Supabase getUser transient fetch fallback:", error?.message || error?.name);
+        }
+        const fallback = isTransientFetch && cachedUser ? cachedUser : null;
         const pending = [...pendingAuthRequests];
         pendingAuthRequests = [];
-        pending.forEach(({ resolve }) => resolve(null));
-        return null;
+        pending.forEach(({ resolve }) => resolve(fallback));
+        return fallback;
       }
     }
 
@@ -260,19 +306,21 @@ export async function getCurrentUser(retryCount = 0, forceRefresh = false): Prom
     
     return user;
   } catch (error: any) {
-    const isMissingSession = error && (
-      error.message?.includes("Auth session missing") ||
-      error.name === "AuthSessionMissingError"
-    );
+    const isMissingSession = isAuthMissingError(error);
+    const isTransientFetch = isTransientFetchError(error);
 
-    if (isMissingSession) {
+    if (isMissingSession || isTransientFetch) {
+      if (isTransientFetch) {
+        console.warn("Get current user transient fetch warning:", error?.message || error?.name);
+      }
+      const fallback = isTransientFetch && cachedUser ? cachedUser : null;
       const pending = [...pendingAuthRequests];
       pendingAuthRequests = [];
-      pending.forEach(({ resolve }) => resolve(null));
-      return null;
+      pending.forEach(({ resolve }) => resolve(fallback));
+      return fallback;
     }
 
-    console.error("Get current user error:", error);
+    console.warn("Get current user error:", error?.message || error);
     
     const isLockError = error && typeof error === 'object' && 'message' in error && (
       error.message?.includes("lock") ||

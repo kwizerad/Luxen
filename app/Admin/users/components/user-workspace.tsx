@@ -27,6 +27,7 @@ import {
   Trash2,
   IdCard,
   Mail,
+  Award,
 } from "lucide-react";
 import { useLanguage } from "@/lib/language-context";
 import { createClient } from "@/lib/supabase/client";
@@ -45,7 +46,9 @@ import { isPrimaryAdmin, canAccess } from "@/lib/permissions";
 import { getCurrentUser } from "@/lib/auth-utils";
 import { UserExamLimitDialog } from "@/components/user-exam-limit-dialog";
 import { UserPerformanceModal } from "@/components/user-performance-modal";
+import { AllUserPerformanceView } from "@/components/admin/all-user-performance-view";
 import { AdminSendEmailModal, type EmailRecipient } from "@/components/admin/admin-send-email-modal";
+import { useAdminSpa } from "@/lib/admin-spa-router";
 import { getUserStats, getUsersWorkspaceData } from "../../actions/users";
 
 let cachedWorkspaceUsers: UserWithStatus[] | null = null;
@@ -65,6 +68,7 @@ type TabId =
   | "suspended"
   | "verification"
   | "users-with-id"
+  | "all-performance"
   | "activity"
   | "analytics";
 
@@ -92,6 +96,7 @@ const TABS: { id: TabId; label: string; icon: React.ReactNode }[] = [
   { id: "suspended", label: "Suspended", icon: <Ban className="h-4 w-4" /> },
   { id: "verification", label: "Verification", icon: <AlertCircle className="h-4 w-4" /> },
   { id: "users-with-id", label: "Users with ID", icon: <IdCard className="h-4 w-4" /> },
+  { id: "all-performance", label: "All Performance", icon: <Award className="h-4 w-4" /> },
   { id: "activity", label: "Activity", icon: <Activity className="h-4 w-4" /> },
   { id: "analytics", label: "Analytics", icon: <BarChart3 className="h-4 w-4" /> },
 ];
@@ -142,6 +147,16 @@ export function UserWorkspace({
   }>({ open: false, recipient: null });
   const [currentUser, setCurrentUser] = useState<any>(null);
   const router = useRouter();
+  const { searchParams: adminSearchParams } = useAdminSpa();
+
+  useEffect(() => {
+    const requestedTab =
+      adminSearchParams?.get("tab") ||
+      (typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("tab") : null);
+    if (requestedTab && TABS.some((tab) => tab.id === requestedTab)) {
+      setActiveTab(requestedTab as TabId);
+    }
+  }, [adminSearchParams]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -486,7 +501,7 @@ export function UserWorkspace({
 
       {/* Search & Filters */}
       <AnimatePresence mode="wait">
-        {activeTab !== "overview" && activeTab !== "analytics" && activeTab !== "activity" && activeTab !== "users-with-id" && (
+        {activeTab !== "overview" && activeTab !== "analytics" && activeTab !== "activity" && activeTab !== "users-with-id" && activeTab !== "all-performance" && (
           <motion.div
             initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
@@ -593,6 +608,7 @@ export function UserWorkspace({
           {activeTab === "overview" && <OverviewTab stats={stats} growth={growth} />}
           {activeTab === "analytics" && <AnalyticsTab users={users} growth={growth} />}
           {activeTab === "activity" && <ActivityTab users={users} />}
+          {activeTab === "all-performance" && <AllUserPerformanceView />}
           {activeTab === "users-with-id" && userIsPrimaryAdmin && <UsersWithIdTab users={users} />}
           {activeTab === "administrators" && userIsPrimaryAdmin ? (
             <AdminRegistrationPanel />

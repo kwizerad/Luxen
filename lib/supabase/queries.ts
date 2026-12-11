@@ -2802,6 +2802,22 @@ export async function createModuleExamAttempt(
       },
     });
     if (ok && json?.attempt) {
+      if (typeof window !== "undefined" && attemptData.module_id) {
+        try {
+          const raw = localStorage.getItem("luxen_external_module_exams") || "{}";
+          const parsed = JSON.parse(raw);
+          const prev = parsed[attemptData.module_id] || { exam_attempts: 0, best_score: 0, exam_passed: false };
+          parsed[attemptData.module_id] = {
+            module_id: attemptData.module_id,
+            exam_attempts: prev.exam_attempts || 1,
+            best_score: Math.max(prev.best_score || 0, Number(json.attempt.score_percentage || 0)),
+            exam_passed: Boolean(json.attempt.passed || prev.exam_passed),
+            updated_at: new Date().toISOString(),
+          };
+          localStorage.setItem("luxen_external_module_exams", JSON.stringify(parsed));
+          window.dispatchEvent(new CustomEvent("navo-study-updated"));
+        } catch {}
+      }
       return json.attempt as ModuleExamAttempt;
     }
   }
@@ -2883,6 +2899,10 @@ async function updateModuleProgressAfterExam(
       completed_at: new Date().toISOString(),
     });
   }
+
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("navo-study-updated"));
+  }
 }
 
 export async function getModuleExamAttempts(
@@ -2913,16 +2933,34 @@ export async function getModuleExamAttempts(
 
 export async function getStudentModuleProgress(moduleIds: string[]) {
   if (moduleIds.some((id) => isExternalModuleId(id))) {
+    const merged = new Map<string, any>();
     if (typeof window !== "undefined") {
       try {
         const raw = localStorage.getItem("luxen_external_module_exams") || "{}";
         const parsed = JSON.parse(raw);
-        return moduleIds
-          .map((id) => parsed[id])
-          .filter(Boolean);
+        for (const id of moduleIds) {
+          if (parsed[id]) merged.set(id, parsed[id]);
+        }
+      } catch {}
+      try {
+        const res = await authFetch("/api/course/progress", { cache: "no-store" });
+        if (res.ok) {
+          const json = await res.json();
+          const modSet = new Set(moduleIds);
+          for (const row of json?.modules || []) {
+            if (!row?.module_id || !modSet.has(row.module_id)) continue;
+            const prev = merged.get(row.module_id) || {};
+            merged.set(row.module_id, {
+              ...prev,
+              ...row,
+              exam_passed: Boolean(prev.exam_passed || row.exam_passed),
+              best_score: Math.max(Number(prev.best_score || 0), Number(row.best_score || 0)) || null,
+            });
+          }
+        }
       } catch {}
     }
-    return [];
+    return Array.from(merged.values());
   }
 
   const supabase = createClient();
@@ -2943,15 +2981,35 @@ export async function getStudentModuleProgress(moduleIds: string[]) {
 
 export async function getStudentLessonProgress(moduleIds: string[]) {
   if (moduleIds.some((id) => isExternalModuleId(id))) {
+    const merged = new Map<string, any>();
+    const modSet = new Set(moduleIds);
     if (typeof window !== "undefined") {
       try {
         const raw = localStorage.getItem("luxen_external_lesson_progress") || "{}";
         const parsed = JSON.parse(raw);
-        const modSet = new Set(moduleIds);
-        return Object.values(parsed).filter((row: any) => row && modSet.has(row.module_id));
+        for (const row of Object.values(parsed) as any[]) {
+          if (row && modSet.has(row.module_id) && row.lesson_id) {
+            merged.set(row.lesson_id, row);
+          }
+        }
+      } catch {}
+      try {
+        const res = await authFetch("/api/course/progress", { cache: "no-store" });
+        if (res.ok) {
+          const json = await res.json();
+          for (const row of json?.lessons || []) {
+            if (!row?.lesson_id || !modSet.has(row.module_id)) continue;
+            const prev = merged.get(row.lesson_id) || {};
+            merged.set(row.lesson_id, {
+              ...prev,
+              ...row,
+              completed: Boolean(prev.completed || row.completed),
+            });
+          }
+        }
       } catch {}
     }
-    return [];
+    return Array.from(merged.values());
   }
 
   const supabase = createClient();
@@ -2993,6 +3051,17 @@ export async function upsertLessonProgress(
         };
         localStorage.setItem("luxen_external_lesson_progress", JSON.stringify(parsed));
       } catch {}
+      authFetch("/api/course/progress", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          lessonId,
+          moduleId,
+          completed,
+          timeSpentSeconds,
+          exceededTimeSeconds,
+        }),
+      }).catch(() => {});
     }
     return;
   }

@@ -106,11 +106,13 @@ export function pickDefaultExamCategory<
 }
 
 export type CanonicalExamLanguage = "Kinyarwanda" | "English" | "French";
+export type ExamLangOption = CanonicalExamLanguage;
 
-export function normalizeCanonicalExamLanguage(
+export function parseKnownCanonicalLanguage(
   lang?: string | null
-): CanonicalExamLanguage {
+): CanonicalExamLanguage | null {
   const lower = String(lang || "").trim().toLowerCase();
+  if (!lower) return null;
   if (lower === "en" || lower === "english" || lower.includes("english")) {
     return "English";
   }
@@ -120,12 +122,29 @@ export function normalizeCanonicalExamLanguage(
     lower === "français" ||
     lower === "francais" ||
     lower.includes("french") ||
-    lower.includes("français")
+    lower.includes("français") ||
+    lower.includes("francais")
   ) {
     return "French";
   }
-  return "Kinyarwanda";
+  if (
+    lower === "rw" ||
+    lower === "kinyarwanda" ||
+    lower === "ikinyarwanda" ||
+    lower.includes("kinyarwanda")
+  ) {
+    return "Kinyarwanda";
+  }
+  return null;
 }
+
+export function normalizeCanonicalExamLanguage(
+  lang?: string | null
+): CanonicalExamLanguage {
+  return parseKnownCanonicalLanguage(lang) ?? "Kinyarwanda";
+}
+
+export const normalizeExamLanguage = normalizeCanonicalExamLanguage;
 
 export function resolveExplicitExamLanguage(
   source:
@@ -140,9 +159,11 @@ export function resolveExplicitExamLanguage(
 ): CanonicalExamLanguage | null {
   if (!source || source.is_module) return null;
 
-  const explicitLang = source.exam_language || source.language;
-  if (explicitLang && String(explicitLang).trim()) {
-    return normalizeCanonicalExamLanguage(explicitLang);
+  const explicitLang =
+    parseKnownCanonicalLanguage(source.exam_language) ||
+    parseKnownCanonicalLanguage(source.language);
+  if (explicitLang) {
+    return explicitLang;
   }
 
   const rawName = String(source.category_name || "").trim();
@@ -165,6 +186,7 @@ export function resolveExplicitExamLanguage(
   }
   if (
     lower === "kinyarwanda" ||
+    lower === "ikinyarwanda" ||
     lower === "rw" ||
     lower.includes("ikizamini cy'imyitozo")
   ) {
@@ -184,9 +206,13 @@ export function getExamResultLanguageName(
       }
     | null
     | undefined,
-  fallbackLanguage: string = "Kinyarwanda"
+  fallbackLanguage?: string
 ): string {
-  if (!source) return normalizeCanonicalExamLanguage(fallbackLanguage);
+  if (!source) {
+    return fallbackLanguage
+      ? normalizeCanonicalExamLanguage(fallbackLanguage)
+      : "Exam";
+  }
   if (source.is_module && source.category_name) {
     return source.category_name;
   }
@@ -194,7 +220,10 @@ export function getExamResultLanguageName(
   if (explicit) {
     return explicit;
   }
-  return normalizeCanonicalExamLanguage(fallbackLanguage);
+  if (fallbackLanguage && fallbackLanguage.trim()) {
+    return normalizeCanonicalExamLanguage(fallbackLanguage);
+  }
+  return source.category_name?.trim() || "Exam";
 }
 
 export function inferCanonicalLanguageFromQuestions(

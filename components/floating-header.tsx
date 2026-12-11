@@ -17,6 +17,7 @@ import {
   FileText,
   BarChart3,
   Scale,
+  Phone,
   LogOut,
 } from "lucide-react";
 import { NotificationsDropdown } from "./notifications-dropdown";
@@ -288,6 +289,23 @@ export function FloatingHeader({ adminMode = false }: { adminMode?: boolean } = 
       href: "/Admin/gazette",
       isActive:
         adminSpaView === "gazette" || Boolean(activeAdminPath?.startsWith("/Admin/gazette")),
+    },
+    {
+      id: "admin-navo-league",
+      label: "Navo League",
+      icon: Trophy,
+      href: "/Admin/navo-league",
+      isActive:
+        adminSpaView === "navo-league" ||
+        Boolean(activeAdminPath?.startsWith("/Admin/navo-league")),
+    },
+    {
+      id: "admin-contact",
+      label: "Contact",
+      icon: Phone,
+      href: "/Admin/contact",
+      isActive:
+        adminSpaView === "contact" || Boolean(activeAdminPath?.startsWith("/Admin/contact")),
     },
   ];
 

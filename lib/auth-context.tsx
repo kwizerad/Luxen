@@ -55,16 +55,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         syncClientSessionMirror(nextSession);
       }
     } catch (error: any) {
-      if (error?.message?.includes("Auth session missing") || error?.name === "AuthSessionMissingError") {
+      const msg = String(error?.message || "");
+      const name = String(error?.name || "");
+      if (msg.includes("Auth session missing") || name === "AuthSessionMissingError") {
         setUser(null);
         setSession(null);
         syncClientSessionMirror(null);
         return;
       }
-      // Suppress lock errors - they're internal Supabase timing issues
-      if (error?.message?.includes("lock") || error?.message?.includes("Lock")) {
-        console.warn("Supabase auth lock error (non-critical):", error.message);
-        // Don't set user to null on lock errors - keep existing state
+      // Suppress lock errors and transient network fetch errors - keep existing state
+      if (
+        msg.includes("lock") ||
+        msg.includes("Lock") ||
+        name === "AuthRetryableFetchError" ||
+        msg.includes("Failed to fetch") ||
+        msg.includes("NetworkError")
+      ) {
+        console.warn("Supabase auth transient warning (non-critical):", msg || name);
         return;
       }
       console.error("Auth context error:", error);

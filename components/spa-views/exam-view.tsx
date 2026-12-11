@@ -19,11 +19,6 @@ import { GroupExamLobby } from "@/components/group-exam-lobby";
 import { GroupExamResults } from "@/components/group-exam-results";
 import { ExamCategorySkeleton, ExamChoiceSkeleton } from "@/components/skeletons";
 import { ExamStartVerificationCard } from "@/components/exam-start-verification-card";
-import {
-  PostExamLanguageGate,
-  normalizeExamLanguage,
-  type ExamLangOption,
-} from "@/components/exam/post-exam-language-gate";
 import { OSExamLauncher } from "@/components/os-exam/os-exam-launcher";
 import {
   OSExamWorkspace,
@@ -60,6 +55,7 @@ import {
   pickDefaultExamCategory,
   prioritizeRwandaPvsCategories,
   normalizeCanonicalExamLanguage,
+  normalizeExamLanguage,
   inferCanonicalLanguageFromQuestions,
 } from "@/lib/exam-settings";
 import { hasBrowserExamHistory, saveBrowserExamAttempt } from "@/lib/browser-exam-history";
@@ -181,8 +177,6 @@ export function ExamView({ navigate, params }: ExamViewProps) {
     {}
   );
   const [showResults, setShowResults] = useState(false);
-  const [postExamLangConfirmed, setPostExamLangConfirmed] = useState(false);
-  const [translatingPostExamLang, setTranslatingPostExamLang] = useState<string | null>(null);
   const [examResult, setExamResult] = useState<ExamAttempt | null>(null);
   const [isSoloGroupAttempt, setIsSoloGroupAttempt] = useState(false);
   const [shareGroupResults, setShareGroupResults] = useState(true);
@@ -819,6 +813,65 @@ export function ExamView({ navigate, params }: ExamViewProps) {
     []
   );
 
+  const ensureAllQuestionsTranslated = useCallback(
+    async (
+      questions: TakeExamQuestion[],
+      targetLanguage: string,
+      pendingIds: string[]
+    ): Promise<TakeExamQuestion[]> => {
+      if (!questions.length) return questions;
+      const pendingSet = new Set(pendingIds.map(String));
+      const toTranslate = questions.filter((q) => {
+        if (pendingSet.has(String(q.id))) return true;
+        if (targetLanguage !== "Kinyarwanda") {
+          const detected = inferCanonicalLanguageFromQuestions([q]);
+          if (detected !== targetLanguage) return true;
+        }
+        return false;
+      });
+
+      if (toTranslate.length === 0) return questions;
+
+      const translatedMap = new Map<string, any>();
+      const CHUNK_SIZE = 10;
+      for (let i = 0; i < toTranslate.length; i += CHUNK_SIZE) {
+        const chunk = toTranslate.slice(i, i + CHUNK_SIZE);
+        try {
+          const { ok, data } = await secureApiPost("/api/external-courses/exam", {
+            action: "translate_questions",
+            questions: chunk,
+            language: targetLanguage,
+            sourceLanguage: "auto",
+          });
+          if (ok && Array.isArray(data?.questions)) {
+            for (const tq of data.questions) {
+              if (tq?.id) translatedMap.set(String(tq.id), tq);
+            }
+          }
+        } catch (err) {
+          console.warn("[ExamView] Pre-submit translation flush warning:", err);
+        }
+      }
+
+      if (translatedMap.size === 0) return questions;
+      setPendingTranslationIds([]);
+      return questions.map((q) => {
+        const matched = translatedMap.get(String(q.id));
+        if (!matched) return q;
+        return {
+          ...q,
+          question: matched.question || q.question,
+          option_a: matched.option_a || q.option_a,
+          option_b: matched.option_b || q.option_b,
+          option_c: matched.option_c || q.option_c,
+          option_d: matched.option_d || q.option_d,
+          explanation: matched.explanation ?? q.explanation,
+        };
+      });
+    },
+    []
+  );
+
   // Direct exam start — opens Question 1 immediately in chosen exam language
   const startExam = async (
     catId?: string,
@@ -911,8 +964,6 @@ export function ExamView({ navigate, params }: ExamViewProps) {
       setExamStartTime(Date.now());
       setUserAnswers({});
       setShowResults(false);
-      setPostExamLangConfirmed(false);
-      setTranslatingPostExamLang(null);
       showResultsRef.current = false;
       setExamResult(null);
       setIsSoloGroupAttempt(false);
@@ -1018,8 +1069,6 @@ export function ExamView({ navigate, params }: ExamViewProps) {
       setExamStartTime(Date.now());
       setUserAnswers({});
       setShowResults(false);
-      setPostExamLangConfirmed(true);
-      setTranslatingPostExamLang(null);
       showResultsRef.current = false;
       setExamResult(null);
       setIsSoloGroupAttempt(false);
@@ -1125,7 +1174,6 @@ export function ExamView({ navigate, params }: ExamViewProps) {
           created_at: nowIso,
         };
         setExamResult(localAttempt);
-        setPostExamLangConfirmed(true);
         setShowResults(true);
         showResultsRef.current = true;
         submitSuccess = true;
@@ -1158,19 +1206,26 @@ export function ExamView({ navigate, params }: ExamViewProps) {
           : undefined;
 
       const examLangName = normalizeCanonicalExamLanguage(selectedExamLanguage || language);
-      const data = await createExamAttempt({
-        category_id: exam.categoryId,
-        category_name: categoryName,
-        total_questions: exam.questions.length,
-        answers,
-        duration_seconds: durationSeconds,
-        status,
-        submission_reason: anticheat.submissionReasonRef.current,
-        violation_summary: violationSummary,
-        is_group_challenge: !!challengeId,
-        challenge_id: challengeId || undefined,
-        exam_language: examLangName,
-      });
+      const [finalizedQuestions, data] = await Promise.all([
+        ensureAllQuestionsTranslated(
+          exam.questions,
+          examLangName,
+          pendingTranslationIds
+        ),
+        createExamAttempt({
+          category_id: exam.categoryId,
+          category_name: categoryName,
+          total_questions: exam.questions.length,
+          answers,
+          duration_seconds: durationSeconds,
+          status,
+          submission_reason: anticheat.submissionReasonRef.current,
+          violation_summary: violationSummary,
+          is_group_challenge: !!challengeId,
+          challenge_id: challengeId || undefined,
+          exam_language: examLangName,
+        }),
+      ]);
 
       const rawAttempt = data.attempt as ExamAttempt;
       const attempt: ExamAttempt = {
@@ -1183,7 +1238,7 @@ export function ExamView({ navigate, params }: ExamViewProps) {
         { correct_answer: string; explanation?: string }
       > = data.questionDetails || {};
 
-      const hydratedQuestions = exam.questions.map((q) => ({
+      const hydratedQuestions = finalizedQuestions.map((q) => ({
         ...q,
         correct_answer: (questionDetails[q.id]?.correct_answer ??
           q.correct_answer) as ExamQuestion["correct_answer"],
@@ -1221,8 +1276,6 @@ export function ExamView({ navigate, params }: ExamViewProps) {
       }
 
       setExamResult(attempt);
-      setPostExamLangConfirmed(false);
-      setTranslatingPostExamLang(null);
       setShowResults(true);
       showResultsRef.current = true;
       submitSuccess = true;
@@ -1345,8 +1398,6 @@ export function ExamView({ navigate, params }: ExamViewProps) {
     setExamStartTime(null);
     setUserAnswers({});
     setShowResults(false);
-    setPostExamLangConfirmed(false);
-    setTranslatingPostExamLang(null);
     showResultsRef.current = false;
     setExamResult(null);
     setIsSoloGroupAttempt(false);
@@ -1626,133 +1677,8 @@ export function ExamView({ navigate, params }: ExamViewProps) {
     );
   }
 
-  const handlePostExamLanguageSwitch = async (targetLang: ExamLangOption) => {
-    const normalizedCurrent = normalizeExamLanguage(
-      selectedExamLanguage || language
-    );
-    const detectedQuestionsLang = inferCanonicalLanguageFromQuestions(
-      (exam?.questions || []) as any[]
-    );
-    const hasPendingOrUntranslated =
-      pendingTranslationIds.length > 0 ||
-      (Boolean(exam?.questions?.length) && detectedQuestionsLang !== targetLang);
-
-    if (targetLang === normalizedCurrent && !hasPendingOrUntranslated) {
-      setPostExamLangConfirmed(true);
-      return;
-    }
-
-    setTranslatingPostExamLang(targetLang);
-    let updatedQuestions = exam?.questions || [];
-    try {
-      if (exam?.questions?.length) {
-        const { ok, data } = await secureApiPost("/api/external-courses/exam", {
-          action: "translate_questions",
-          questions: exam.questions,
-          language: targetLang,
-          sourceLanguage: "auto",
-        });
-        if (ok && Array.isArray(data?.questions)) {
-          const translatedById = new Map<string, any>();
-          for (const tq of data.questions) {
-            if (tq?.id) translatedById.set(String(tq.id), tq);
-          }
-          updatedQuestions = exam.questions.map((q, idx) => {
-            const matched =
-              translatedById.get(String(q.id)) || data.questions[idx];
-            if (!matched) return q;
-            return {
-              ...q,
-              question: matched.question || q.question,
-              option_a: matched.option_a || q.option_a,
-              option_b: matched.option_b || q.option_b,
-              option_c: matched.option_c || q.option_c,
-              option_d: matched.option_d || q.option_d,
-              explanation: matched.explanation ?? q.explanation,
-            };
-          });
-          setPendingTranslationIds([]);
-          setExam((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  questions: updatedQuestions,
-                }
-              : prev
-          );
-        }
-      }
-      setSelectedExamLanguage(targetLang);
-      if (examResult) {
-        const updatedResult: ExamAttempt = {
-          ...examResult,
-          category_name: targetLang,
-          exam_language: targetLang,
-        };
-        setExamResult(updatedResult);
-        if (user?.id) {
-          const detailsMap: Record<string, { correct_answer: string; explanation?: string }> = {};
-          for (const uq of updatedQuestions as any[]) {
-            if (uq?.id && uq?.correct_answer) {
-              detailsMap[String(uq.id)] = {
-                correct_answer: uq.correct_answer,
-                explanation: uq.explanation ?? undefined,
-              };
-            }
-          }
-          await saveBrowserExamAttempt(
-            user.id,
-            {
-              ...updatedResult,
-              challenge_id: challengeId || updatedResult.challenge_id || null,
-              exam_language: targetLang,
-            },
-            updatedQuestions as unknown as ExamQuestion[],
-            detailsMap
-          );
-          if (isUUID(updatedResult.id)) {
-            void authFetch("/api/exam-attempts", {
-              method: "PATCH",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                attemptId: updatedResult.id,
-                language: targetLang,
-              }),
-            }).catch(() => {});
-          }
-          void invalidateStudentExamHistoryCache(user.id);
-        }
-      }
-      setPostExamLangConfirmed(true);
-    } catch (err) {
-      console.error("[ExamView] Post-exam translation error:", err);
-      setSelectedExamLanguage(targetLang);
-      setPostExamLangConfirmed(true);
-    } finally {
-      setTranslatingPostExamLang(null);
-    }
-  };
-
-  // Post-Submission Results & Group Challenge Leaderboard (gated by language confirmation)
+  // Post-Submission Results & Group Challenge Leaderboard
   if (showResults && examResult) {
-    if (!postExamLangConfirmed) {
-      const gateCurrentLang = normalizeExamLanguage(
-        examResult.exam_language || selectedExamLanguage || language
-      );
-      return (
-        <PostExamLanguageGate
-          currentLanguage={gateCurrentLang}
-          translatingLanguage={translatingPostExamLang}
-          onContinueCurrent={() => {
-            void handlePostExamLanguageSwitch(gateCurrentLang);
-          }}
-          onSelectLanguage={(targetLang) => {
-            void handlePostExamLanguageSwitch(targetLang);
-          }}
-        />
-      );
-    }
-
     const effectiveChallengeId =
       challengeId ||
       examResult.challenge_id ||
@@ -2005,11 +1931,19 @@ export function ExamView({ navigate, params }: ExamViewProps) {
                   setPendingResumeSession(null);
                   return;
                 }
+                const resumeLang = normalizeCanonicalExamLanguage(saved.selectedExamLanguage);
+                const needResumeTranslationIds =
+                  resumeLang !== "Kinyarwanda"
+                    ? saved.exam.questions
+                        .filter((q) => inferCanonicalLanguageFromQuestions([q]) !== resumeLang)
+                        .map((q) => String(q.id))
+                    : [];
+                const sessionToken = ++examSessionTokenRef.current;
                 setPendingResumeSession(null);
                 setIsMissedPractice(false);
-                setPendingTranslationIds([]);
+                setPendingTranslationIds(needResumeTranslationIds);
                 setCategoryId(saved.categoryId);
-                setSelectedExamLanguage(saved.selectedExamLanguage);
+                setSelectedExamLanguage(resumeLang);
                 setExam(saved.exam);
                 setCurrentIndex(saved.currentIndex || 0);
                 setExamStartTime(saved.examStartTime);
@@ -2018,6 +1952,14 @@ export function ExamView({ navigate, params }: ExamViewProps) {
                 setShowResults(false);
                 showResultsRef.current = false;
                 setExamResult(null);
+                if (needResumeTranslationIds.length > 0) {
+                  void runProgressiveTranslationInBackground(
+                    sessionToken,
+                    saved.exam.questions,
+                    needResumeTranslationIds,
+                    resumeLang
+                  );
+                }
                 const urls = saved.exam.questions
                   .flatMap((q) => [
                     q.question_image,

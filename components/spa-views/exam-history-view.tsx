@@ -222,10 +222,10 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
 
   const cached = user
     ? studentCache.getHot<{ attempts: ExamAttemptWithAnswers[]; ongoingChallenges: any[] }>(
-        "exam_history_v2",
+        "exam_history_v3",
         { tier: "private", userId: user.id }
       ) ||
-      spaCache.get<{ attempts: ExamAttemptWithAnswers[]; ongoingChallenges: any[] }>(`spa_exam_history_v2_${user.id}`)
+      spaCache.get<{ attempts: ExamAttemptWithAnswers[]; ongoingChallenges: any[] }>(`spa_exam_history_v3_${user.id}`)
     : null;
 
   const normalizeAttemptsForDisplay = (
@@ -347,7 +347,7 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
       const persisted = await studentCache.read<{
         attempts: ExamAttemptWithAnswers[];
         ongoingChallenges: any[];
-      }>("exam_history_v2", {
+      }>("exam_history_v3", {
         tier: "private",
         userId: user.id,
         maxAgeMs: 5 * 60 * 1000,
@@ -552,7 +552,7 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
         }
 
         if (attemptsToInspectQuestions.length > 0) {
-          // Step 1: Check private encrypted review question caches
+          // Inspect only user's own private encrypted review question caches (never master Kinyarwanda DB)
           await Promise.all(
             attemptsToInspectQuestions.map(async (att) => {
               try {
@@ -567,48 +567,6 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
               } catch {}
             })
           );
-
-          // Step 2: For attempts still without a confirmed non-Kinyarwanda match, batch-query UUID exam_questions
-          const stillUnresolved = attemptsToInspectQuestions.filter((att) => {
-            const cur = resolvedAttemptLangMap.get(att.id);
-            return !cur || cur === "Kinyarwanda";
-          });
-          const sampleIdsByAttempt = new Map<string, string[]>();
-          const allSampleUuids = new Set<string>();
-
-          for (const att of stillUnresolved) {
-            const rawAnswers = Array.isArray(att.answers) ? att.answers : [];
-            const uuids = rawAnswers
-              .map((a: any) => String(a?.question_id || ""))
-              .filter((id: string) => isUUID(id))
-              .slice(0, 3);
-            if (uuids.length > 0) {
-              sampleIdsByAttempt.set(att.id, uuids);
-              uuids.forEach((id: string) => allSampleUuids.add(id));
-            }
-          }
-
-          if (allSampleUuids.size > 0) {
-            try {
-              const { data: qSamples } = await supabase
-                .from("exam_questions")
-                .select("id, question, option_a, option_b, option_c, option_d")
-                .in("id", Array.from(allSampleUuids).slice(0, 120));
-
-              const qById = new Map<string, any>();
-              for (const q of qSamples || []) {
-                if (q?.id) qById.set(String(q.id), q);
-              }
-
-              for (const [attId, ids] of sampleIdsByAttempt.entries()) {
-                const qs = ids.map((id) => qById.get(id)).filter(Boolean);
-                const inferred = inferCanonicalLanguageFromQuestions(qs);
-                if (inferred && (inferred !== "Kinyarwanda" || !resolvedAttemptLangMap.has(attId))) {
-                  resolvedAttemptLangMap.set(attId, inferred);
-                }
-              }
-            } catch {}
-          }
         }
 
         const standardAttempts: ExamAttemptWithAnswers[] = rawStandardRows.map((att: any) => {
@@ -640,6 +598,12 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
           const anyChId = allChallengeAttemptMap.get(att.id) || chId;
           const chLang = anyChId ? challengeLangMap.get(anyChId) : undefined;
           const resolvedLang = resolvedAttemptLangMap.get(att.id);
+          const canonicalExplicitLang = resolveExplicitExamLanguage({
+            exam_language: resolvedLang || att.exam_language,
+            language: chLang,
+            category_name: att.category_name,
+            is_module: false,
+          });
           const displayLangName = getExamResultLanguageName({
             exam_language: resolvedLang || att.exam_language,
             language: chLang,
@@ -650,7 +614,7 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
           return {
             ...(att as ExamAttemptWithAnswers),
             category_name: displayLangName,
-            exam_language: resolvedLang || att.exam_language || chLang || displayLangName,
+            exam_language: canonicalExplicitLang || null,
             answers: hasAnsweredAny ? rawAnswers : [],
             correct_answers: correct ?? 0,
             score_percentage: scorePct ?? 0,
@@ -748,7 +712,7 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
           return {
             ...(att as ExamAttemptWithAnswers),
             category_name: displayName,
-            exam_language: isMod ? null : effectiveLang || displayName,
+            exam_language: isMod ? null : effectiveLang || null,
             answers: Array.isArray(att.answers) ? att.answers : [],
             correct_answers: att.correct_answers ?? 0,
             score_percentage: att.score_percentage ?? 0,
@@ -800,8 +764,8 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
           attempts: combined,
           ongoingChallenges: activeList,
         };
-        spaCache.set(`spa_exam_history_v2_${user.id}`, historyPayload);
-        void studentCache.write("exam_history_v2", historyPayload, {
+        spaCache.set(`spa_exam_history_v3_${user.id}`, historyPayload);
+        void studentCache.write("exam_history_v3", historyPayload, {
           tier: "private",
           userId: user.id,
           category: "exam_history",
@@ -872,9 +836,27 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
         }
       }
 
+      const targetReviewLang = resolveExplicitExamLanguage(attempt);
       const missingAfterCache = questionIds.filter((id) => !resolvedMap.has(id));
-      if (missingAfterCache.length > 0) {
-        const uuidIds = missingAfterCache.filter((id) => isUUID(id));
+      if (
+        missingAfterCache.length > 0 &&
+        (targetReviewLang === "English" || targetReviewLang === "French")
+      ) {
+        const { ok, data } = await secureApiPost("/api/external-courses/exam", {
+          action: "get_questions_by_ids",
+          questionIds: missingAfterCache,
+          language: targetReviewLang,
+        });
+        if (ok && Array.isArray(data?.questions)) {
+          for (const eq of data.questions) {
+            if (eq?.id) resolvedMap.set(String(eq.id), eq as ExamQuestion);
+          }
+        }
+      }
+
+      const missingAfterServerTranslate = questionIds.filter((id) => !resolvedMap.has(id));
+      if (missingAfterServerTranslate.length > 0) {
+        const uuidIds = missingAfterServerTranslate.filter((id) => isUUID(id));
         if (uuidIds.length > 0) {
           const supabase = createClient();
           const { data: questionData } = await supabase
@@ -892,7 +874,7 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
         const { ok, data } = await secureApiPost("/api/external-courses/exam", {
           action: "get_questions_by_ids",
           questionIds: missingForServer,
-          language: getExamResultLanguageName(attempt),
+          language: targetReviewLang || "Kinyarwanda",
         });
         if (ok && Array.isArray(data?.questions)) {
           for (const eq of data.questions) {
@@ -915,10 +897,13 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
         setQuestions(ordered);
         if (!attempt.is_module) {
           const inferredReviewLang = inferCanonicalLanguageFromQuestions(ordered);
+          const currentExplicit = resolveExplicitExamLanguage(attempt);
           if (
             inferredReviewLang &&
             inferredReviewLang !== attempt.exam_language &&
-            (inferredReviewLang === "English" || inferredReviewLang === "French")
+            (inferredReviewLang === "English" ||
+              inferredReviewLang === "French" ||
+              !currentExplicit)
           ) {
             const updatedAtt = {
               ...attempt,

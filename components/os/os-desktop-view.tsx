@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { motion } from "framer-motion";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
   Compass,
   BookOpen,
@@ -9,33 +9,236 @@ import {
   Car,
   BarChart3,
   Settings,
+  Phone,
+  Trophy,
+  X,
+  Play,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { useLanguage } from "@/lib/language-context";
+import { createClient } from "@/lib/supabase/client";
 import { getDashboardData, type ContinueLearningData } from "@/app/dashboard/actions/course";
 import { OSWallpaper } from "./os-wallpaper";
 import { AgoraIcon } from "@/components/ui/agora-icon";
 import { OSContextMenu } from "./os-context-menu";
 import { DidYouKnowWidget } from "./did-you-know-widget";
+import { StudentPhoneModal } from "@/components/student-phone-modal";
 import { useServiceVisibilityManager } from "@/hooks/useServiceVisibilityManager";
 import { usePendingFriendRequests } from "@/hooks/usePendingFriendRequests";
+import { useNavoLeagueStudentStatus } from "@/hooks/use-navo-league-enabled";
+import { useDesktopIconAlignment } from "@/hooks/use-desktop-alignment";
 
 interface OSDesktopViewProps {
   navigate: (view: string, params?: Record<string, string>) => void;
   onOpenSpotlight: () => void;
 }
 
+const WELCOME_DELAY_MS = 180;
+const WELCOME_MIN_VISIBLE_MS = 950;
+const WELCOME_MAX_WAIT_MS = 9000;
+
+// In-memory per-runtime boot tracking:
+// Page reloads always verify readiness & preload app modules; intra-session returns to #home are instant.
+const bootedDesktopInMemory = new Set<string>();
+let appModulesPreloaded = false;
+let appModulesPromise: Promise<void> | null = null;
+
+function preloadOSAppModules(): Promise<void> {
+  if (appModulesPreloaded) return Promise.resolve();
+  if (!appModulesPromise) {
+    appModulesPromise = Promise.allSettled([
+      import("@/components/spa-views/course-view"),
+      import("@/components/spa-views/services-view"),
+      import("@/components/spa-views/exam-history-view"),
+      import("@/components/spa-views/phone-view"),
+      import("@/components/spa-views/navo-league-view"),
+      import("@/components/spa-views/classmates-view"),
+      import("@/components/spa-views/settings-view"),
+    ]).then(() => {
+      appModulesPreloaded = true;
+    });
+  }
+  return appModulesPromise;
+}
+
 export function OSDesktopView({ navigate, onOpenSpotlight }: OSDesktopViewProps) {
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
   const { t, language } = useLanguage();
+  const prefersReducedMotion = useReducedMotion();
   const isRw = language === "Kinyarwanda" || language === "rw";
   const isFr = language === "French" || language === "fr";
-  const { isServicesPageEnabled } = useServiceVisibilityManager();
+  const loc = (rw: string, fr: string, en: string) => (isRw ? rw : isFr ? fr : en);
+
+  const { isServicesPageEnabled, loading: servicesLoading } = useServiceVisibilityManager();
   const pendingFriendRequests = usePendingFriendRequests();
+  const { status: leagueStatus } = useNavoLeagueStudentStatus(user?.id);
+  const { alignment } = useDesktopIconAlignment();
+  const isCenteredLayout = alignment === "center";
+
   const [continueData, setContinueData] = useState<ContinueLearningData | null>(null);
+  const [dashboardLoaded, setDashboardLoaded] = useState(false);
+  const [appModulesLoaded, setAppModulesLoaded] = useState<boolean>(appModulesPreloaded);
+  const [phoneNumber, setPhoneNumber] = useState<string | null>(null);
+  const [phoneChecked, setPhoneChecked] = useState(false);
+  const [phoneModalOpen, setPhoneModalOpen] = useState(false);
+  const [phonePromptDismissed, setPhonePromptDismissed] = useState(false);
+  const [isCourseHovered, setIsCourseHovered] = useState(false);
+  const [mobileTime, setMobileTime] = useState("12:00");
+  const [mobileDate, setMobileDate] = useState("");
+
+  const bootKey = user?.id ? `user:${user.id}` : "guest";
+  const [bootComplete, setBootComplete] = useState<boolean>(() =>
+    bootedDesktopInMemory.has(user?.id ? `user:${user.id}` : "guest")
+  );
+  const [showWelcome, setShowWelcome] = useState(false);
+  const welcomeShownAtRef = useRef<number | null>(null);
+  const bootCompleteRef = useRef(bootComplete);
+  bootCompleteRef.current = bootComplete;
 
   useEffect(() => {
+    let active = true;
+    if (appModulesPreloaded) {
+      setAppModulesLoaded(true);
+      return;
+    }
+    void preloadOSAppModules().then(() => {
+      if (active) setAppModulesLoaded(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (authLoading) return;
+    if (bootedDesktopInMemory.has(bootKey)) {
+      setBootComplete(true);
+      setShowWelcome(false);
+    } else {
+      setBootComplete(false);
+    }
+  }, [authLoading, bootKey]);
+
+  const isDataReady =
+    !authLoading &&
+    !servicesLoading &&
+    dashboardLoaded &&
+    appModulesLoaded &&
+    (user?.id ? leagueStatus.loaded && phoneChecked : true);
+
+  const bootStepChecks = [
+    !authLoading,
+    !servicesLoading,
+    dashboardLoaded,
+    user?.id ? leagueStatus.loaded && phoneChecked : !authLoading,
+    appModulesLoaded,
+  ];
+  const completedStepsCount = bootStepChecks.filter(Boolean).length;
+  const bootPercent = isDataReady
+    ? 100
+    : Math.max(8, Math.round((completedStepsCount / bootStepChecks.length) * 100));
+
+  const bootStatusText = authLoading
+    ? loc("Guhuza konti yawe...", "Connexion à votre compte...", "Connecting your account...")
+    : !dashboardLoaded || servicesLoading
+    ? loc(
+        "Gutegura Amasomo, Contact & Agora...",
+        "Chargement de Cours, Contact & Agora...",
+        "Loading Courses, Contact & Agora..."
+      )
+    : user?.id && (!leagueStatus.loaded || !phoneChecked)
+    ? loc(
+        "Guhuza Navo League n'amajyambere...",
+        "Synchronisation de Navo League...",
+        "Syncing Navo League readiness..."
+      )
+    : !appModulesLoaded
+    ? loc(
+        "Gutegura porogaramu zo kuri desktop...",
+        "Préparation des applications...",
+        "Preparing desktop apps..."
+      )
+    : loc("Byose biriteguye!", "Tout est prêt !", "Ready!");
+
+  const markBooted = useCallback(() => {
+    bootedDesktopInMemory.add(bootKey);
+    setShowWelcome(false);
+    setBootComplete(true);
+  }, [bootKey]);
+
+  // Smart OS Welcome Loader:
+  // - If everything loads fast (< 180ms), never show the Welcome screen.
+  // - If network/chunks take longer than 180ms, show a dramatic OS Welcome screen until ready.
+  useEffect(() => {
+    if (bootComplete) return;
+
+    const graceTimer = setTimeout(() => {
+      if (!bootCompleteRef.current) {
+        welcomeShownAtRef.current = Date.now();
+        setShowWelcome(true);
+      }
+    }, WELCOME_DELAY_MS);
+
+    const safetyTimer = setTimeout(() => {
+      markBooted();
+    }, WELCOME_MAX_WAIT_MS);
+
+    return () => {
+      clearTimeout(graceTimer);
+      clearTimeout(safetyTimer);
+    };
+  }, [bootComplete, markBooted]);
+
+  useEffect(() => {
+    if (bootComplete || !isDataReady) return;
+
+    if (!showWelcome || !welcomeShownAtRef.current) {
+      // Loaded before the slow-network grace threshold -> skip Welcome animation completely
+      markBooted();
+      return;
+    }
+
+    const elapsed = Date.now() - welcomeShownAtRef.current;
+    const remaining = Math.max(0, WELCOME_MIN_VISIBLE_MS - elapsed);
+    const finishTimer = setTimeout(() => {
+      markBooted();
+    }, remaining);
+
+    return () => clearTimeout(finishTimer);
+  }, [bootComplete, isDataReady, showWelcome, markBooted]);
+
+  useEffect(() => {
+    const updateClock = () => {
+      try {
+        const now = new Date();
+        setMobileTime(
+          now.toLocaleTimeString("en-GB", {
+            timeZone: "Africa/Kigali",
+            hour: "2-digit",
+            minute: "2-digit",
+          })
+        );
+        setMobileDate(
+          now.toLocaleDateString(isRw ? "rw-RW" : isFr ? "fr-FR" : "en-US", {
+            timeZone: "Africa/Kigali",
+            weekday: "long",
+            month: "short",
+            day: "numeric",
+          })
+        );
+      } catch {
+        setMobileTime("12:00");
+      }
+    };
+    updateClock();
+    const id = setInterval(updateClock, 30000);
+    return () => clearInterval(id);
+  }, [isRw, isFr]);
+
+  useEffect(() => {
+    if (authLoading && !user?.id) return;
     let isMounted = true;
+    setDashboardLoaded(false);
     async function loadData() {
       try {
         const data = await getDashboardData(user?.id);
@@ -44,13 +247,80 @@ export function OSDesktopView({ navigate, onOpenSpotlight }: OSDesktopViewProps)
         }
       } catch (err) {
         console.error("Failed to load OS dashboard data:", err);
+      } finally {
+        if (isMounted) {
+          setDashboardLoaded(true);
+        }
       }
     }
-    loadData();
+    void loadData();
     return () => {
       isMounted = false;
     };
-  }, [user?.id]);
+  }, [authLoading, user?.id]);
+
+  useEffect(() => {
+    let active = true;
+    if (!user?.id) {
+      setPhoneChecked(false);
+      return;
+    }
+
+    if (typeof window !== "undefined") {
+      const dismissedSession =
+        sessionStorage.getItem(`navo_phone_prompt_dismissed_${user.id}`) === "true";
+      const dismissedNever =
+        localStorage.getItem(`navo_phone_prompt_never_${user.id}`) === "true";
+      setPhonePromptDismissed(dismissedSession || dismissedNever);
+    }
+
+    const metaPhone = user.user_metadata?.phone_number as string | undefined;
+    if (metaPhone && metaPhone.trim()) {
+      setPhoneNumber(metaPhone.trim());
+      setPhoneChecked(true);
+    } else {
+      const supabase = createClient();
+      supabase
+        .from("user_profiles")
+        .select("phone_number")
+        .eq("id", user.id)
+        .maybeSingle()
+        .then(
+          ({ data }) => {
+            if (!active) return;
+            setPhoneNumber(data?.phone_number?.trim() || null);
+            setPhoneChecked(true);
+          },
+          () => {
+            if (!active) return;
+            setPhoneChecked(true);
+          }
+        );
+    }
+
+    const handleUpdated = (e: Event) => {
+      const next = (e as CustomEvent<{ phoneNumber?: string }>)?.detail?.phoneNumber;
+      if (next) setPhoneNumber(next);
+    };
+    window.addEventListener("navo-phone-updated", handleUpdated);
+    return () => {
+      active = false;
+      window.removeEventListener("navo-phone-updated", handleUpdated);
+    };
+  }, [user?.id, user?.user_metadata?.phone_number]);
+
+  const dismissPhonePrompt = useCallback(
+    (permanent: boolean) => {
+      setPhonePromptDismissed(true);
+      if (user?.id && typeof window !== "undefined") {
+        sessionStorage.setItem(`navo_phone_prompt_dismissed_${user.id}`, "true");
+        if (permanent) {
+          localStorage.setItem(`navo_phone_prompt_never_${user.id}`, "true");
+        }
+      }
+    },
+    [user?.id]
+  );
 
   const getTitle = (key: string, fallback: string) => {
     const val = t(key);
@@ -64,7 +334,6 @@ export function OSDesktopView({ navigate, onOpenSpotlight }: OSDesktopViewProps)
       icon: BookOpen,
       action: () => navigate("course"),
       gradient: "from-emerald-500 to-teal-700",
-      badge: continueData ? (isRw ? "Birakora" : isFr ? "Actif" : "Active") : undefined,
     },
     {
       id: "exams",
@@ -74,11 +343,26 @@ export function OSDesktopView({ navigate, onOpenSpotlight }: OSDesktopViewProps)
       gradient: "from-amber-500 to-orange-700",
     },
     {
+      id: "navo-league",
+      title: "Navo League",
+      icon: Trophy,
+      action: () => navigate("navo-league"),
+      gradient: "from-amber-500 to-orange-600",
+    },
+    {
+      id: "phone",
+      title: loc("Contact", "Contact", "Contact"),
+      icon: Phone,
+      action: () => navigate("phone"),
+      gradient: "from-[#00B86B] to-teal-700",
+    },
+    {
       id: "agora",
       title: "Agora",
       icon: AgoraIcon,
+      fullBleedIcon: true,
       action: () => navigate("classmates"),
-      gradient: "from-indigo-600 via-purple-600 to-cyan-600",
+      gradient: "from-[#121D36] to-[#0D1528]",
       counterBadge:
         pendingFriendRequests > 0
           ? pendingFriendRequests > 99
@@ -116,63 +400,369 @@ export function OSDesktopView({ navigate, onOpenSpotlight }: OSDesktopViewProps)
     },
   ];
 
-  // Hide features disabled/toggled off by Admin (e.g. Services)
   const desktopIcons = allDesktopIcons.filter((app) => {
     if (app.id === "services" && !isServicesPageEnabled) return false;
+    if (app.id === "navo-league" && !leagueStatus.enabled) return false;
     return true;
   });
 
+  const hasCourseSuggestion = Boolean(
+    continueData && (continueData.moduleTitle || continueData.lessonTitle)
+  );
+  const showLeagueRadialOverlay =
+    leagueStatus.enabled && !leagueStatus.isReady && leagueStatus.readinessPercent < 100;
+  const leagueInstallPct = Math.max(0, Math.min(99, leagueStatus.readinessPercent));
+  const leagueSweepDeg = Math.round((leagueInstallPct / 100) * 360);
+
+  const welcomeUserName =
+    user?.user_metadata?.full_name ||
+    user?.email?.split("@")[0] ||
+    loc("Umunyeshuri", "Étudiant", "Student");
+
   return (
     <OSContextMenu navigate={navigate} onOpenSpotlight={onOpenSpotlight}>
-      <div className="relative w-full h-full flex-1 p-3 sm:p-5 lg:p-6 pb-24 flex flex-col justify-start select-none overflow-y-auto min-h-0">
-        {/* High-Aesthetic Luminous OS Wallpaper */}
+      <div className="relative w-full h-full min-h-0 flex-1 overflow-y-auto select-none">
         <OSWallpaper />
 
-        <div className="relative z-10 max-w-5xl mx-auto w-full pt-2 sm:pt-4 space-y-5 sm:space-y-6">
-          {/* Desktop Applications Grid */}
-          <div className="space-y-4 sm:space-y-6">
-            <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-4 gap-3 sm:gap-6 p-0.5 sm:p-1">
-              {desktopIcons.map((app) => {
-                const Icon = app.icon;
-                return (
-                  <motion.div
-                    key={app.id}
-                    whileHover={{ scale: 1.06, y: -3 }}
-                    whileTap={{ scale: 0.95 }}
-                    onClick={app.action}
-                    className="group flex flex-col items-center text-center p-1.5 sm:p-2 rounded-xl sm:rounded-2xl bg-transparent transition-all cursor-pointer border-0 shadow-none"
-                  >
-                    <div className="relative mb-1.5 sm:mb-2">
+        {/* Slow-Connection OS Welcome Boot Overlay (skipped automatically when loading is fast) */}
+        <AnimatePresence>
+          {showWelcome && !bootComplete && (
+            <motion.div
+              key="navo-os-welcome-loader"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0, scale: prefersReducedMotion ? 1 : 1.03 }}
+              transition={{ duration: 0.38, ease: "easeOut" }}
+              role="status"
+              aria-live="polite"
+              aria-label={loc("Murakaza neza kuri Navo OS", "Bienvenue sur Navo OS", "Welcome to Navo OS")}
+              className="fixed inset-0 z-[95] flex flex-col items-center justify-center bg-[#EEF3F6] dark:bg-[#050811] px-6 text-center overflow-hidden"
+            >
+              {/* Atmospheric Emerald & Cyan Aurora Backdrop */}
+              <div
+                aria-hidden="true"
+                className={`pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_68%_50%_at_50%_40%,rgba(0,184,107,0.20),transparent_70%),radial-gradient(ellipse_50%_40%_at_50%_62%,rgba(45,212,191,0.12),transparent_72%)] ${
+                  prefersReducedMotion ? "" : "animate-pulse"
+                }`}
+                style={{ animationDuration: "3.2s" }}
+              />
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_center,transparent_35%,rgba(0,0,0,0.06)_100%)] dark:bg-[radial-gradient(circle_at_center,transparent_30%,rgba(0,0,0,0.65)_100%)]"
+              />
+
+              <motion.div
+                initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: 18, scale: 0.96 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                transition={{ duration: 0.42, ease: "easeOut" }}
+                className="relative z-10 flex flex-col items-center w-full max-w-sm"
+              >
+                {/* Dramatic Orbital Crest */}
+                <div className="relative mb-8 flex items-center justify-center">
+                  {!prefersReducedMotion && (
+                    <>
                       <div
-                        className={`w-12 h-12 sm:w-14 sm:h-14 rounded-xl sm:rounded-2xl bg-gradient-to-br ${app.gradient} text-white flex items-center justify-center transition-all shadow-md group-hover:scale-105 group-hover:shadow-xl group-hover:shadow-emerald-500/25`}
-                      >
-                        <Icon className="w-6 h-6 sm:w-7 sm:h-7" />
-                      </div>
+                        aria-hidden="true"
+                        className="absolute -inset-4 rounded-[34px] border border-cyan-400/25 border-b-cyan-400 animate-spin"
+                        style={{ animationDuration: "3.6s", animationDirection: "reverse" }}
+                      />
+                      <div
+                        aria-hidden="true"
+                        className="absolute -inset-2 rounded-[28px] border-2 border-emerald-500/25 border-t-[#00B86B] animate-spin"
+                        style={{ animationDuration: "1.35s" }}
+                      />
+                    </>
+                  )}
+                  <div className="w-20 h-20 rounded-[22px] bg-gradient-to-br from-[#00B86B] via-emerald-500 to-teal-700 text-white font-black text-3xl flex items-center justify-center shadow-2xl shadow-emerald-500/30 ring-1 ring-white/25">
+                    N
+                  </div>
+                </div>
 
-                      {"counterBadge" in app && app.counterBadge ? (
-                        <span className="absolute -top-1.5 -right-1.5 min-w-[20px] h-5 px-1.5 text-[10px] font-bold font-mono rounded-full bg-rose-500 text-white shadow-sm ring-2 ring-background flex items-center justify-center tabular-nums">
-                          {app.counterBadge}
-                        </span>
-                      ) : app.badge ? (
-                        <span className="absolute -top-1 -right-1 px-1.5 py-0.5 text-[9px] font-bold font-mono rounded-full bg-emerald-500 text-white shadow-sm">
-                          {app.badge}
-                        </span>
-                      ) : null}
-                    </div>
+                <span className="text-[10px] font-mono uppercase tracking-[0.28em] text-emerald-600 dark:text-emerald-400 font-semibold mb-2">
+                  NAVO OS
+                </span>
 
-                    <span className="font-semibold text-[11px] sm:text-sm text-foreground tracking-tight group-hover:text-primary transition-colors drop-shadow-xs leading-tight">
-                      {app.title}
+                <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-foreground">
+                  {loc("Murakaza neza", "Bienvenue", "Welcome")}
+                </h1>
+                {user?.id && (
+                  <p className="mt-1.5 text-sm sm:text-base font-medium text-emerald-600 dark:text-emerald-400">
+                    {welcomeUserName}
+                  </p>
+                )}
+
+                {/* Real Multi-Stage Progress Indicator */}
+                <div className="mt-7 flex flex-col items-center gap-3 w-64 sm:w-72">
+                  <div className="w-full h-1.5 rounded-full bg-zinc-300/80 dark:bg-white/10 overflow-hidden p-[1px]">
+                    <motion.div
+                      className="h-full rounded-full bg-gradient-to-r from-[#00B86B] via-emerald-400 to-teal-300 relative overflow-hidden"
+                      initial={{ width: "8%" }}
+                      animate={{ width: `${bootPercent}%` }}
+                      transition={{ duration: 0.35, ease: "easeOut" }}
+                    >
+                      {!prefersReducedMotion && (
+                        <motion.span
+                          aria-hidden="true"
+                          className="absolute inset-y-0 w-1/2 bg-gradient-to-r from-transparent via-white/45 to-transparent"
+                          animate={{ x: ["-120%", "240%"] }}
+                          transition={{ repeat: Infinity, duration: 1.15, ease: "easeInOut" }}
+                        />
+                      )}
+                    </motion.div>
+                  </div>
+
+                  <div className="w-full flex items-center justify-between gap-2 text-xs">
+                    <span className="font-medium text-muted-foreground truncate">
+                      {bootStatusText}
                     </span>
-                  </motion.div>
-                );
-              })}
+                    <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400 tabular-nums shrink-0">
+                      {bootPercent}%
+                    </span>
+                  </div>
+                </div>
+              </motion.div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Main Desktop Canvas: Supports Right-Click Align Left (Windows-Style) or Align Center */}
+        <div
+          className={`relative z-10 w-full min-h-full flex flex-col gap-6 ${
+            isCenteredLayout
+              ? "max-w-4xl mx-auto px-3 sm:px-6 py-4 sm:py-8 items-center justify-center"
+              : "px-3 sm:px-5 py-3 sm:py-4 justify-between"
+          }`}
+        >
+          {/* Mobile nPhone Lock/Home Clock Header (<640px) */}
+          <div className="sm:hidden text-center pt-1 space-y-0.5">
+            <div className="text-4xl font-light tracking-tight text-foreground tabular-nums">
+              {mobileTime}
             </div>
+            {mobileDate && (
+              <div className="text-xs text-muted-foreground font-medium">{mobileDate}</div>
+            )}
           </div>
 
-          {/* Admin-Configured Waruziko? / Did You Know? Widget */}
-          <DidYouKnowWidget />
+          {/* Desktop Icons Grid (Windows Left Columns OR Centered Launchpad) */}
+          <div
+            className={
+              isCenteredLayout
+                ? "w-full grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-4 sm:gap-7 justify-items-center py-2"
+                : "w-full grid grid-cols-3 gap-4 py-1 justify-items-center sm:w-auto sm:self-start sm:grid-flow-col sm:grid-rows-4 sm:auto-cols-[96px] sm:gap-x-3 sm:gap-y-4 sm:justify-start sm:justify-items-center sm:items-start"
+            }
+          >
+            {desktopIcons.map((app) => {
+              const Icon = app.icon;
+              const isCourseApp = app.id === "course";
+              const shouldShakeCourse = isCourseApp && hasCourseSuggestion;
+              const showRadialInstall = app.id === "navo-league" && showLeagueRadialOverlay;
+
+              return (
+                <div
+                  key={app.id}
+                  className={`relative flex flex-col items-center ${
+                    isCourseApp && isCourseHovered ? "z-30" : "z-10"
+                  }`}
+                  onMouseEnter={isCourseApp ? () => setIsCourseHovered(true) : undefined}
+                  onMouseLeave={isCourseApp ? () => setIsCourseHovered(false) : undefined}
+                  onFocus={isCourseApp ? () => setIsCourseHovered(true) : undefined}
+                  onBlur={isCourseApp ? () => setIsCourseHovered(false) : undefined}
+                >
+                  <motion.button
+                    type="button"
+                    whileHover={{ y: -2, scale: 1.04 }}
+                    whileTap={{ scale: 0.94 }}
+                    onClick={app.action}
+                    aria-label={
+                      shouldShakeCourse && continueData
+                        ? `${app.title} — ${
+                            continueData.moduleTitle ||
+                            loc("Komeza Isomo", "Reprendre", "Continue Learning")
+                          }`
+                        : app.title
+                    }
+                    className="group flex flex-col items-center text-center w-20 sm:w-[88px] cursor-pointer rounded-xl py-1 px-1 hover:bg-black/5 dark:hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/60 transition-colors"
+                  >
+                    <motion.div
+                      className="relative mb-1.5"
+                      animate={
+                        shouldShakeCourse && !isCourseHovered && !prefersReducedMotion
+                          ? {
+                              rotate: [0, -7, 7, -6, 6, -3, 3, 0],
+                              scale: [1, 1.03, 1.03, 1.02, 1.02, 1, 1, 1],
+                            }
+                          : { rotate: 0, scale: 1 }
+                      }
+                      transition={
+                        shouldShakeCourse && !isCourseHovered && !prefersReducedMotion
+                          ? {
+                              duration: 0.72,
+                              repeat: Infinity,
+                              repeatDelay: 3.2,
+                              ease: "easeInOut",
+                            }
+                          : { duration: 0.2 }
+                      }
+                    >
+                      <div
+                        className={`w-14 h-14 rounded-2xl ${
+                          "fullBleedIcon" in app && app.fullBleedIcon
+                            ? "bg-[#121D36]"
+                            : `bg-gradient-to-br ${app.gradient}`
+                        } text-white flex items-center justify-center shadow-lg group-hover:shadow-xl transition-all relative overflow-hidden`}
+                      >
+                        {"fullBleedIcon" in app && app.fullBleedIcon ? (
+                          <Icon className="w-full h-full relative z-0" />
+                        ) : (
+                          <Icon className="w-7 h-7 relative z-0" />
+                        )}
+
+                        {/* iPhone app-downloading radial clock-sweep progress overlay */}
+                        {showRadialInstall && (
+                          <div
+                            aria-label={`Navo League ${leagueInstallPct}% ready`}
+                            className="absolute inset-0 z-10 flex items-center justify-center rounded-2xl transition-all duration-500"
+                            style={{
+                              background: `conic-gradient(from 0deg, transparent 0deg ${leagueSweepDeg}deg, rgba(9, 9, 11, 0.76) ${leagueSweepDeg}deg 360deg)`,
+                            }}
+                          >
+                            <div className="w-9 h-9 rounded-full bg-zinc-950/75 border border-white/30 flex items-center justify-center">
+                              <span className="text-[10px] font-bold text-white tabular-nums leading-none">
+                                {leagueInstallPct}%
+                              </span>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      {"counterBadge" in app && app.counterBadge && (
+                        <span className="absolute -top-1.5 -right-1.5 z-20 min-w-[20px] h-5 px-1.5 text-[10px] font-bold font-mono rounded-full bg-rose-500 text-white shadow-sm ring-2 ring-background flex items-center justify-center tabular-nums">
+                          {app.counterBadge}
+                        </span>
+                      )}
+                    </motion.div>
+
+                    <span className="font-medium text-xs text-foreground tracking-tight leading-tight line-clamp-2 drop-shadow-[0_1px_1px_rgba(255,255,255,0.45)] dark:drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]">
+                      {app.title}
+                    </span>
+                  </motion.button>
+
+                  {/* Hover / Focus Course Suggestion Popover (never sits statically on the desktop) */}
+                  <AnimatePresence>
+                    {shouldShakeCourse && isCourseHovered && continueData && (
+                      <motion.div
+                        role="tooltip"
+                        initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: -6, scale: 0.96 }}
+                        animate={{ opacity: 1, x: 0, scale: 1 }}
+                        exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: -4, scale: 0.97 }}
+                        transition={{ duration: 0.16, ease: "easeOut" }}
+                        className="pointer-events-none absolute top-full left-0 mt-2 sm:top-0 sm:left-full sm:mt-0 sm:ml-3 w-64 max-w-[calc(100vw-2rem)] rounded-2xl border border-emerald-500/35 bg-card/95 dark:bg-zinc-900/95 backdrop-blur-xl shadow-2xl p-3 text-left z-40"
+                      >
+                        <div className="flex items-start gap-2.5">
+                          <span className="w-8 h-8 rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0 mt-0.5">
+                            <Play className="w-4 h-4 fill-current ml-0.5" />
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-[10px] font-semibold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+                              {loc("Komeza Isomo", "Reprendre le cours", "Continue Learning")}
+                            </p>
+                            <p className="text-xs font-bold text-foreground leading-snug line-clamp-2 mt-0.5">
+                              {continueData.moduleTitle ||
+                                loc("Komeza Isomo", "Reprendre", "Continue Learning")}
+                            </p>
+                            {continueData.lessonTitle && (
+                              <p className="text-[11px] text-muted-foreground leading-snug line-clamp-2 mt-0.5">
+                                {continueData.lessonTitle}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Bottom Desktop Widgets */}
+          <div
+            className={
+              isCenteredLayout
+                ? "w-full max-w-xl flex flex-col items-center gap-3"
+                : "mt-auto pt-2 w-full flex flex-col sm:items-end gap-3"
+            }
+          >
+            {/* Dismissible Phone Number Prompt */}
+            {phoneChecked && !phoneNumber && !phonePromptDismissed && (
+              <div
+                className={`${
+                  isCenteredLayout ? "w-full max-w-xl" : "w-full sm:max-w-md"
+                } rounded-2xl border border-emerald-500/30 bg-card/85 dark:bg-zinc-900/80 backdrop-blur-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3`}
+              >
+                <div className="flex items-start gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-[#00B86B]/15 text-[#00B86B] flex items-center justify-center shrink-0">
+                    <Phone className="h-4 w-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-foreground">
+                      {loc(
+                        "Shyiramo nimero yawe ya telefone",
+                        "Ajoutez votre numéro de téléphone",
+                        "Add your phone number"
+                      )}
+                    </p>
+                    <p className="text-[11px] text-muted-foreground mt-0.5">
+                      {loc(
+                        "Bona amakuru y'ingenzi kandi uvugane n'abarimu bawe.",
+                        "Recevez les infos importantes et joignez vos instructeurs.",
+                        "Receive updates and connect easily with instructors."
+                      )}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setPhoneModalOpen(true)}
+                    className="px-3 py-1.5 rounded-lg bg-[#00B86B] hover:bg-[#00A35E] text-white text-xs font-semibold transition-colors cursor-pointer"
+                  >
+                    {loc("Shyiramo", "Ajouter", "Add Number")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => dismissPhonePrompt(false)}
+                    className="px-2.5 py-1.5 rounded-lg border border-border bg-background/70 hover:bg-muted text-foreground text-[11px] font-medium transition-colors cursor-pointer"
+                  >
+                    {loc("Simbuka", "Plus tard", "Skip")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => dismissPhonePrompt(true)}
+                    aria-label="Don't ask again"
+                    className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Admin-Configured Waruziko? / Did You Know? Widget */}
+            <div className={isCenteredLayout ? "w-full max-w-xl" : "w-full sm:max-w-md"}>
+              <DidYouKnowWidget />
+            </div>
+          </div>
         </div>
       </div>
+
+      <StudentPhoneModal
+        open={phoneModalOpen}
+        onOpenChange={setPhoneModalOpen}
+        initialPhone={phoneNumber}
+        onSaved={(savedPhone) => setPhoneNumber(savedPhone)}
+        onSkip={(permanent) => dismissPhonePrompt(permanent)}
+      />
     </OSContextMenu>
   );
 }

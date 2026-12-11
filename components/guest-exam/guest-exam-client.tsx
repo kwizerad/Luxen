@@ -27,11 +27,6 @@ import {
 import { ExamReview } from "@/components/exam-review";
 import { ExamStartVerificationCard } from "@/components/exam-start-verification-card";
 import {
-  PostExamLanguageGate,
-  normalizeExamLanguage,
-  type ExamLangOption,
-} from "@/components/exam/post-exam-language-gate";
-import {
   useExamAnticheat,
   type SubmissionReason,
 } from "@/hooks/use-exam-anticheat";
@@ -50,7 +45,10 @@ import {
   type PendingGuestExamPayload,
 } from "@/lib/guest-exam-client";
 import { EXTERNAL_EXAM_CATEGORY_ID } from "@/lib/supabase/external";
-import { inferCanonicalLanguageFromQuestions } from "@/lib/exam-settings";
+import {
+  inferCanonicalLanguageFromQuestions,
+  normalizeExamLanguage,
+} from "@/lib/exam-settings";
 import type {
   ExamAttempt,
   ExamCategory,
@@ -141,8 +139,6 @@ export function GuestExamClient() {
     {}
   );
   const [showResults, setShowResults] = useState(false);
-  const [postExamLangConfirmed, setPostExamLangConfirmed] = useState(false);
-  const [translatingPostExamLang, setTranslatingPostExamLang] = useState<string | null>(null);
   const [examResult, setExamResult] = useState<ExamAttempt | null>(null);
   const [pendingPayload, setPendingPayload] =
     useState<PendingGuestExamPayload | null>(null);
@@ -436,6 +432,67 @@ export function GuestExamClient() {
     []
   );
 
+  const ensureAllGuestQuestionsTranslated = useCallback(
+    async (
+      questions: TakeExamQuestion[],
+      targetLanguage: string,
+      pendingIds: string[],
+      deviceId: string
+    ): Promise<TakeExamQuestion[]> => {
+      if (!questions.length) return questions;
+      const pendingSet = new Set(pendingIds.map(String));
+      const toTranslate = questions.filter((q) => {
+        if (pendingSet.has(String(q.id))) return true;
+        if (targetLanguage !== "Kinyarwanda") {
+          const detected = inferCanonicalLanguageFromQuestions([q]);
+          if (detected !== targetLanguage) return true;
+        }
+        return false;
+      });
+
+      if (toTranslate.length === 0) return questions;
+
+      const translatedMap = new Map<string, any>();
+      const CHUNK_SIZE = 10;
+      for (let i = 0; i < toTranslate.length; i += CHUNK_SIZE) {
+        const chunk = toTranslate.slice(i, i + CHUNK_SIZE);
+        try {
+          const { ok, data } = await secureApiPost("/api/guest-exam", {
+            action: "translate_questions",
+            deviceId,
+            questions: chunk,
+            language: targetLanguage,
+            sourceLanguage: "auto",
+          });
+          if (ok && Array.isArray(data?.questions)) {
+            for (const tq of data.questions) {
+              if (tq?.id) translatedMap.set(String(tq.id), tq);
+            }
+          }
+        } catch (err) {
+          console.warn("[GuestExam] Pre-submit translation flush warning:", err);
+        }
+      }
+
+      if (translatedMap.size === 0) return questions;
+      setPendingTranslationIds([]);
+      return questions.map((q) => {
+        const matched = translatedMap.get(String(q.id));
+        if (!matched) return q;
+        return {
+          ...q,
+          question: matched.question || q.question,
+          option_a: matched.option_a || q.option_a,
+          option_b: matched.option_b || q.option_b,
+          option_c: matched.option_c || q.option_c,
+          option_d: matched.option_d || q.option_d,
+          explanation: matched.explanation ?? q.explanation,
+        };
+      });
+    },
+    []
+  );
+
   const startGuestExam = async (catId?: string, examLang?: string) => {
     if (quota.exhausted) {
       return;
@@ -528,8 +585,6 @@ export function GuestExamClient() {
       setExamStartTime(Date.now());
       setUserAnswers({});
       setShowResults(false);
-      setPostExamLangConfirmed(false);
-      setTranslatingPostExamLang(null);
       showResultsRef.current = false;
       setExamResult(null);
       setPendingPayload(null);
@@ -626,13 +681,22 @@ export function GuestExamClient() {
         violation_summary: violationSummary,
       };
 
-      const { ok, data } = await secureApiPost("/api/guest-exam", {
-        action: "submit",
-        language: examLang,
-        deviceId,
-        attemptData: attemptPayload,
-      });
+      const [finalizedQuestions, submitRes] = await Promise.all([
+        ensureAllGuestQuestionsTranslated(
+          exam.questions,
+          examLang,
+          pendingTranslationIds,
+          deviceId
+        ),
+        secureApiPost("/api/guest-exam", {
+          action: "submit",
+          language: examLang,
+          deviceId,
+          attemptData: attemptPayload,
+        }),
+      ]);
 
+      const { ok, data } = submitRes;
       if (!ok || !data?.attempt) {
         throw new Error(data?.error || "Failed to grade exam");
       }
@@ -652,7 +716,7 @@ export function GuestExamClient() {
         prev
           ? {
               ...prev,
-              questions: prev.questions.map((q) => ({
+              questions: finalizedQuestions.map((q) => ({
                 ...q,
                 correct_answer: (questionDetails[q.id]?.correct_answer ??
                   q.correct_answer) as ExamQuestion["correct_answer"],
@@ -673,8 +737,6 @@ export function GuestExamClient() {
         savedAt: Date.now(),
       });
       setExamResult(attempt);
-      setPostExamLangConfirmed(false);
-      setTranslatingPostExamLang(null);
       setShowResults(true);
       showResultsRef.current = true;
       setSavePromptDismissed(false);
@@ -708,8 +770,6 @@ export function GuestExamClient() {
     setExamStartTime(null);
     setUserAnswers({});
     setShowResults(false);
-    setPostExamLangConfirmed(false);
-    setTranslatingPostExamLang(null);
     showResultsRef.current = false;
     setExamResult(null);
     setPendingPayload(null);
@@ -796,80 +856,6 @@ export function GuestExamClient() {
     </div>
   );
 
-  const handlePostExamLanguageSwitch = async (targetLang: ExamLangOption) => {
-    const normalizedCurrent = normalizeExamLanguage(
-      selectedExamLanguage || language
-    );
-    const detectedLang = inferCanonicalLanguageFromQuestions(
-      (exam?.questions || []) as any[]
-    );
-    const needsTranslation =
-      Boolean(exam?.questions?.length) && detectedLang !== targetLang;
-
-    if (targetLang === normalizedCurrent && !needsTranslation) {
-      setPostExamLangConfirmed(true);
-      return;
-    }
-
-    setTranslatingPostExamLang(targetLang);
-    try {
-      if (exam?.questions?.length) {
-        const deviceId = getGuestDeviceId();
-        const { ok, data } = await secureApiPost("/api/guest-exam", {
-          action: "translate_questions",
-          deviceId,
-          questions: exam.questions,
-          language: targetLang,
-          sourceLanguage: "auto",
-        });
-        if (ok && Array.isArray(data?.questions)) {
-          const translatedById = new Map<string, any>();
-          for (const tq of data.questions) {
-            if (tq?.id) translatedById.set(String(tq.id), tq);
-          }
-          setExam((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  questions: prev.questions.map((q, idx) => {
-                    const matched =
-                      translatedById.get(String(q.id)) || data.questions[idx];
-                    if (!matched) return q;
-                    return {
-                      ...q,
-                      question: matched.question || q.question,
-                      option_a: matched.option_a || q.option_a,
-                      option_b: matched.option_b || q.option_b,
-                      option_c: matched.option_c || q.option_c,
-                      option_d: matched.option_d || q.option_d,
-                      explanation: matched.explanation ?? q.explanation,
-                    };
-                  }),
-                }
-              : prev
-          );
-        }
-      }
-      setSelectedExamLanguage(targetLang);
-      setExamResult((prev) =>
-        prev
-          ? {
-              ...prev,
-              category_name: targetLang,
-              exam_language: targetLang,
-            }
-          : prev
-      );
-      setPostExamLangConfirmed(true);
-    } catch (err) {
-      console.error("[GuestExam] Post-exam translation error:", err);
-      setSelectedExamLanguage(targetLang);
-      setPostExamLangConfirmed(true);
-    } finally {
-      setTranslatingPostExamLang(null);
-    }
-  };
-
   return (
     <div className="relative min-h-[100dvh] w-full flex flex-col justify-center bg-slate-100/80 dark:bg-zinc-950 px-2 sm:px-4 py-2 sm:py-4 overflow-x-hidden">
       {/* Navo OS Subtle Wallpaper Backdrop */}
@@ -890,23 +876,6 @@ export function GuestExamClient() {
             </div>
           </div>
         ) : showResults && examResult ? (
-          !postExamLangConfirmed ? (
-            <PostExamLanguageGate
-              currentLanguage={normalizeExamLanguage(
-                examResult.exam_language || selectedExamLanguage || language
-              )}
-              translatingLanguage={translatingPostExamLang}
-              onContinueCurrent={() => {
-                const norm = normalizeExamLanguage(
-                  examResult.exam_language || selectedExamLanguage || language
-                );
-                void handlePostExamLanguageSwitch(norm);
-              }}
-              onSelectLanguage={(targetLang) => {
-                void handlePostExamLanguageSwitch(targetLang);
-              }}
-            />
-          ) : (
           <div className="flex-1 flex flex-col">
             {/* Post-Exam Save History Prompt Banner (Guest mode does not save automatically, only shown while quota is not exhausted) */}
             {!savePromptDismissed && !quota.exhausted && (
@@ -997,7 +966,6 @@ export function GuestExamClient() {
               onSignIn={() => handleSaveAndRedirect("login")}
             />
           </div>
-          )
         ) : loadingExam ? (
           <div className="flex-1 flex flex-col items-center justify-center min-h-[360px] gap-3.5 p-6">
             <div className="relative h-11 w-11 flex items-center justify-center">

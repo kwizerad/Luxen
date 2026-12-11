@@ -195,7 +195,7 @@ export function LiveExamView({ navigate }: LiveExamViewProps) {
             </div>
             <div className="min-w-0 flex-1 space-y-0.5">
               <h2 className="text-base sm:text-xl font-bold tracking-tight text-foreground leading-snug">
-                {t("liveExamResults") || "Serivisi yo Gusuzuma Amanota y'Ikizamini Cyemewe"}
+                {t("liveExamResults") || "Kureba amanota yikizamini watsindiye"}
               </h2>
               <p className="text-xs sm:text-sm text-muted-foreground leading-snug">
                 {t("liveExamResultsSubtitle") || "Gusuzuma amanota n'ibyavuye mu kizamini cyemewe cy'uruhushya rw'agateganyo na burundu"}

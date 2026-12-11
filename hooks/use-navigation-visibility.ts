@@ -28,6 +28,8 @@ export type AdminNavId =
   | "admin-exams"
   | "admin-users"
   | "admin-reports"
+  | "admin-navo-league"
+  | "admin-contact"
   | "admin-settings";
 
 const LANG_NORMALIZE_MAP: Record<string, string> = {
@@ -350,6 +352,10 @@ export function useNavigationVisibility(adminMode = false) {
             return canRead(permUser, "students");
           case "admin-reports":
             return canRead(permUser, "notifications");
+          case "admin-navo-league":
+            return canRead(permUser, "exams") || canRead(permUser, "students");
+          case "admin-contact":
+            return canRead(permUser, "students") || canRead(permUser, "notifications");
           case "admin-settings":
             return canRead(permUser, "settings");
           default:

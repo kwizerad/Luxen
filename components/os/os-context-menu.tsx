@@ -14,9 +14,15 @@ import {
   Maximize,
   Minimize,
   Check,
-  Compass,
+  Phone,
+  Trophy,
+  AlignLeft,
+  AlignCenter,
 } from "lucide-react";
 import { AgoraIcon } from "@/components/ui/agora-icon";
+import { useAuth } from "@/lib/auth-context";
+import { useNavoLeagueStudentStatus } from "@/hooks/use-navo-league-enabled";
+import { useDesktopIconAlignment } from "@/hooks/use-desktop-alignment";
 import { useLanguage } from "@/lib/language-context";
 import { toast } from "sonner";
 
@@ -27,6 +33,9 @@ interface OSContextMenuProps {
 }
 
 export function OSContextMenu({ children, navigate, onOpenSpotlight }: OSContextMenuProps) {
+  const { user } = useAuth();
+  const { status: leagueStatus } = useNavoLeagueStudentStatus(user?.id);
+  const { alignment, setAlignment } = useDesktopIconAlignment();
   const { t, language } = useLanguage();
   const isRw = language === "Kinyarwanda" || language === "rw";
   const isFr = language === "French" || language === "fr";
@@ -53,17 +62,17 @@ export function OSContextMenu({ children, navigate, onOpenSpotlight }: OSContext
     e.preventDefault();
 
     // Bound coordinates within viewport
-    const menuWidth = 240;
-    const menuHeight = 390;
+    const menuWidth = 256;
+    const menuHeight = 470;
 
     let x = e.clientX;
     let y = e.clientY;
 
     if (x + menuWidth > window.innerWidth) {
-      x = window.innerWidth - menuWidth - 12;
+      x = Math.max(12, window.innerWidth - menuWidth - 12);
     }
     if (y + menuHeight > window.innerHeight) {
-      y = window.innerHeight - menuHeight - 12;
+      y = Math.max(12, window.innerHeight - menuHeight - 12);
     }
 
     setPosition({ x, y });
@@ -84,15 +93,20 @@ export function OSContextMenu({ children, navigate, onOpenSpotlight }: OSContext
       }
     };
 
+    const handleScroll = () => {
+      setIsOpen(false);
+    };
+
     if (isOpen) {
       window.addEventListener("mousedown", handleClickOutside);
       window.addEventListener("keydown", handleKeyDown);
-      window.addEventListener("scroll", () => setIsOpen(false), true);
+      window.addEventListener("scroll", handleScroll, true);
     }
 
     return () => {
       window.removeEventListener("mousedown", handleClickOutside);
       window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("scroll", handleScroll, true);
     };
   }, [isOpen]);
 
@@ -143,7 +157,10 @@ export function OSContextMenu({ children, navigate, onOpenSpotlight }: OSContext
   };
 
   return (
-    <div onContextMenu={handleContextMenu} className="relative w-full min-h-full">
+    <div
+      onContextMenu={handleContextMenu}
+      className="relative w-full h-full min-h-0 flex-1 flex flex-col"
+    >
       {/* Desktop Refresh Flash Feedback Effect */}
       <AnimatePresence>
         {isRefreshing && (
@@ -277,11 +294,37 @@ export function OSContextMenu({ children, navigate, onOpenSpotlight }: OSContext
                   navigate("classmates");
                   setIsOpen(false);
                 }}
-                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-xs hover:bg-accent hover:text-accent-foreground dark:hover:bg-white/10 dark:hover:text-white transition-colors cursor-pointer text-left font-semibold text-indigo-500 dark:text-indigo-400"
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-xs hover:bg-accent hover:text-accent-foreground dark:hover:bg-white/10 dark:hover:text-white transition-colors cursor-pointer text-left font-semibold text-cyan-500 dark:text-cyan-400"
               >
-                <AgoraIcon className="w-3.5 h-3.5 text-indigo-500" />
+                <AgoraIcon variant="glyph" className="w-3.5 h-3.5 shrink-0" />
                 <span>{loc("Agora (Inshuti & Ibiganiro)", "Agora (Communauté & Chat)", "Agora (Community & Chat)")}</span>
               </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  navigate("phone");
+                  setIsOpen(false);
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-xs hover:bg-accent hover:text-accent-foreground dark:hover:bg-white/10 dark:hover:text-white transition-colors cursor-pointer text-left"
+              >
+                <Phone className="w-3.5 h-3.5 text-emerald-500" />
+                <span>{loc("Contact", "Contact", "Contact")}</span>
+              </button>
+
+              {leagueStatus.enabled && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigate("navo-league");
+                    setIsOpen(false);
+                  }}
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-xs hover:bg-accent hover:text-accent-foreground dark:hover:bg-white/10 dark:hover:text-white transition-colors cursor-pointer text-left"
+                >
+                  <Trophy className="w-3.5 h-3.5 text-amber-500" />
+                  <span>Navo League</span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -293,6 +336,49 @@ export function OSContextMenu({ children, navigate, onOpenSpotlight }: OSContext
               >
                 <BarChart3 className="w-3.5 h-3.5 text-rose-500" />
                 <span>{t("resultsAnalytics") || loc("Imitsindire n'Amateka", "Analyses & Relevés", "Performance Transcripts")}</span>
+              </button>
+            </div>
+
+            <div className="h-px bg-border/60 dark:bg-white/10 my-1" />
+
+            {/* Desktop Icon Alignment */}
+            <div className="space-y-0.5">
+              <div className="px-2.5 py-0.5 text-[10px] font-mono uppercase text-muted-foreground">
+                {loc("Itunganya ry'Udushusho", "Alignement des icônes", "Align Desktop Icons")}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setAlignment("left");
+                  setIsOpen(false);
+                }}
+                className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs hover:bg-accent hover:text-accent-foreground dark:hover:bg-white/10 dark:hover:text-white transition-colors cursor-pointer text-left"
+              >
+                <div className="flex items-center gap-2">
+                  <AlignLeft className="w-3.5 h-3.5 text-emerald-500" />
+                  <span className={alignment === "left" ? "font-semibold" : ""}>
+                    {loc("Tondeka Ibumoso", "Aligner à gauche", "Align Left")}
+                  </span>
+                </div>
+                {alignment === "left" && <Check className="w-3.5 h-3.5 text-emerald-500" />}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setAlignment("center");
+                  setIsOpen(false);
+                }}
+                className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs hover:bg-accent hover:text-accent-foreground dark:hover:bg-white/10 dark:hover:text-white transition-colors cursor-pointer text-left"
+              >
+                <div className="flex items-center gap-2">
+                  <AlignCenter className="w-3.5 h-3.5 text-emerald-500" />
+                  <span className={alignment === "center" ? "font-semibold" : ""}>
+                    {loc("Tondeka Hagati", "Aligner au centre", "Align Center")}
+                  </span>
+                </div>
+                {alignment === "center" && <Check className="w-3.5 h-3.5 text-emerald-500" />}
               </button>
             </div>
 

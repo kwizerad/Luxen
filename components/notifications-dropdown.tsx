@@ -167,11 +167,20 @@ export function NotificationsDropdown() {
 
       setUnreadCount(newUnread);
     } catch (error: any) {
-      if (error?.message?.includes("Auth session missing") || error?.name === "AuthSessionMissingError") {
+      const msg = String(error?.message || "").toLowerCase();
+      const name = String(error?.name || "");
+      if (
+        name === "AuthSessionMissingError" ||
+        name === "AuthRetryableFetchError" ||
+        msg.includes("auth session missing") ||
+        msg.includes("failed to fetch") ||
+        msg.includes("network") ||
+        msg.includes("load failed")
+      ) {
         setNotifications([]);
         setUnreadCount(0);
       } else {
-        console.error('Error fetching notifications:', error);
+        console.warn("Notifications temporarily unavailable:", error?.message || error);
         setNotifications([]);
         setUnreadCount(0);
       }

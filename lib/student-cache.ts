@@ -613,9 +613,11 @@ export async function invalidateStudentExamHistoryCache(userId?: string | null):
   if (!userId) return;
   spaCache.delete(`spa_exam_history_${userId}`);
   spaCache.delete(`spa_exam_history_v2_${userId}`);
+  spaCache.delete(`spa_exam_history_v3_${userId}`);
   await Promise.all([
     studentCache.remove("exam_history", { tier: "private", userId }),
     studentCache.remove("exam_history_v2", { tier: "private", userId }),
+    studentCache.remove("exam_history_v3", { tier: "private", userId }),
     studentCache.remove("exam_meta", { tier: "private", userId }),
   ]);
   emitCacheInvalidation("exam_history", userId);

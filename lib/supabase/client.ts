@@ -28,24 +28,104 @@ const E2E_PROTECTED_PATHS = [
   "/rest/v1/national_id_records",
   "/rest/v1/driver_profiles",
   "/rest/v1/user_devices",
+  "/rest/v1/notifications",
+  "/rest/v1/notification_reads",
 ];
 
-function shouldEncryptSupabaseRequest(urlStr: string): {
+function parseSupabaseRequest(urlStr: string): {
   shouldProxy: boolean;
+  canFallbackProxy: boolean;
   path: string;
   search: string;
 } {
   try {
     const parsed = new URL(urlStr);
     const matchesProtected = E2E_PROTECTED_PATHS.some((p) => parsed.pathname.startsWith(p));
+    const isSupabaseApiPath =
+      parsed.pathname.startsWith("/rest/v1/") || parsed.pathname.startsWith("/auth/v1/");
     return {
       shouldProxy: matchesProtected,
+      canFallbackProxy: isSupabaseApiPath,
       path: parsed.pathname,
       search: parsed.search,
     };
   } catch {
-    return { shouldProxy: false, path: "", search: "" };
+    return { shouldProxy: false, canFallbackProxy: false, path: "", search: "" };
   }
+}
+
+async function runProxyRequest(
+  input: RequestInfo | URL,
+  init: RequestInit | undefined,
+  path: string,
+  search: string
+): Promise<Response | null> {
+  try {
+    const method = init?.method || (input instanceof Request ? input.method : "GET");
+    const headersObj: Record<string, string> = {};
+
+    const copyHeaders = (h?: HeadersInit) => {
+      if (!h) return;
+      if (h instanceof Headers) {
+        h.forEach((v, k) => {
+          headersObj[k] = v;
+        });
+      } else if (Array.isArray(h)) {
+        for (const [k, v] of h) headersObj[k] = v;
+      } else {
+        Object.assign(headersObj, h);
+      }
+    };
+
+    if (input instanceof Request) {
+      copyHeaders(input.headers);
+    }
+    copyHeaders(init?.headers);
+
+    let bodyText: string | undefined;
+    if (init?.body && typeof init.body === "string") {
+      bodyText = init.body;
+    }
+
+    const encryptedReq = await encryptPayload({
+      action: "rest_proxy",
+      payload: {
+        path,
+        search,
+        method,
+        headers: headersObj,
+        bodyText,
+      },
+    });
+
+    const proxyRes = await window.fetch("/api/e2e", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(encryptedReq),
+      cache: "no-store",
+    });
+
+    if (proxyRes.ok) {
+      const rawJson = await proxyRes.json();
+      if (isEncryptedEnvelope(rawJson)) {
+        const decrypted = await decryptPayload<{
+          status: number;
+          statusText: string;
+          headers: Record<string, string>;
+          bodyText: string;
+        }>(rawJson);
+
+        return new Response(decrypted.bodyText, {
+          status: decrypted.status || 200,
+          statusText: decrypted.statusText || "OK",
+          headers: decrypted.headers || { "Content-Type": "application/json" },
+        });
+      }
+    }
+  } catch {
+    // Proxy failed or unreachable
+  }
+  return null;
 }
 
 async function e2eSupabaseFetch(
@@ -55,73 +135,20 @@ async function e2eSupabaseFetch(
   const urlStr = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
 
   if (typeof window !== "undefined") {
-    const { shouldProxy, path, search } = shouldEncryptSupabaseRequest(urlStr);
+    const { shouldProxy, canFallbackProxy, path, search } = parseSupabaseRequest(urlStr);
     if (shouldProxy) {
-      try {
-        const method = init?.method || (input instanceof Request ? input.method : "GET");
-        const headersObj: Record<string, string> = {};
+      const proxied = await runProxyRequest(input, init, path, search);
+      if (proxied) return proxied;
+    }
 
-        const copyHeaders = (h?: HeadersInit) => {
-          if (!h) return;
-          if (h instanceof Headers) {
-            h.forEach((v, k) => {
-              headersObj[k] = v;
-            });
-          } else if (Array.isArray(h)) {
-            for (const [k, v] of h) headersObj[k] = v;
-          } else {
-            Object.assign(headersObj, h);
-          }
-        };
-
-        if (input instanceof Request) {
-          copyHeaders(input.headers);
-        }
-        copyHeaders(init?.headers);
-
-        let bodyText: string | undefined;
-        if (init?.body && typeof init.body === "string") {
-          bodyText = init.body;
-        }
-
-        const encryptedReq = await encryptPayload({
-          action: "rest_proxy",
-          payload: {
-            path,
-            search,
-            method,
-            headers: headersObj,
-            bodyText,
-          },
-        });
-
-        const proxyRes = await window.fetch("/api/e2e", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(encryptedReq),
-          cache: "no-store",
-        });
-
-        if (proxyRes.ok) {
-          const rawJson = await proxyRes.json();
-          if (isEncryptedEnvelope(rawJson)) {
-            const decrypted = await decryptPayload<{
-              status: number;
-              statusText: string;
-              headers: Record<string, string>;
-              bodyText: string;
-            }>(rawJson);
-
-            return new Response(decrypted.bodyText, {
-              status: decrypted.status || 200,
-              statusText: decrypted.statusText || "OK",
-              headers: decrypted.headers || { "Content-Type": "application/json" },
-            });
-          }
-        }
-      } catch {
-        // Fallback to standard fetch if offline or proxy unreachable
+    try {
+      return await fetch(input, init);
+    } catch (directErr) {
+      if (canFallbackProxy) {
+        const proxied = await runProxyRequest(input, init, path, search);
+        if (proxied) return proxied;
       }
+      throw directErr;
     }
   }
 

@@ -191,6 +191,10 @@ export function OSSystemBar({ activeView, navigate, onOpenSpotlight }: OSSystemB
       case "exam":
       case "exams":
         return t("examCenter") || "Exams";
+      case "navo-league":
+        return "Navo League";
+      case "phone":
+        return "Contact";
       case "services":
         return t("services") || "Services";
       case "classmates":
@@ -223,7 +227,7 @@ export function OSSystemBar({ activeView, navigate, onOpenSpotlight }: OSSystemB
   }
 
   return (
-    <header className={`fixed top-0 left-0 right-0 h-9 z-[80] bg-card/90 dark:bg-black/85 backdrop-blur-xl border-b border-border/60 dark:border-white/10 text-foreground dark:text-zinc-200 select-none flex items-center justify-between px-1.5 sm:px-3 text-xs font-sans transition-colors ${
+    <header className={`fixed top-0 inset-x-0 h-8 z-[80] w-full bg-card/80 dark:bg-black/45 backdrop-blur-xl border-b border-border/50 dark:border-white/10 text-foreground dark:text-zinc-200 select-none flex items-center justify-between px-2 sm:px-3.5 text-xs font-sans transition-colors ${
       isExamSessionActive ? "hidden pointer-events-none opacity-0" : ""
     }`}>
       {/* Left: Navo OS System Menu + App Name + Context-Aware Menus */}

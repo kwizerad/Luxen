@@ -148,7 +148,39 @@ export function GroupExamResultsView({ navigate, params }: GroupExamResultsViewP
               }
             }
 
-            // 2. Query Supabase exam_questions strictly for valid UUIDs still missing
+            const resolvedChallengeLang = getExamResultLanguageName(
+              {
+                exam_language: (localChallengeAttempt as any)?.exam_language,
+                language: data.challenge.language,
+                category_name: data.challenge.category_name,
+              },
+              "Kinyarwanda"
+            );
+
+            // 2. If challenge was taken in English or French, resolve & translate all missing IDs (including UUIDs) via server endpoint first
+            const missingAfterBrowser = attemptedQuestionIds.filter(
+              (id) => !questionMap.has(id)
+            );
+            if (
+              missingAfterBrowser.length > 0 &&
+              (resolvedChallengeLang === "English" || resolvedChallengeLang === "French")
+            ) {
+              const { ok: extOk, data: extData } = await secureApiPost(
+                "/api/external-courses/exam",
+                {
+                  action: "get_questions_by_ids",
+                  questionIds: missingAfterBrowser,
+                  language: resolvedChallengeLang,
+                }
+              );
+              if (extOk && Array.isArray(extData?.questions)) {
+                for (const eq of extData.questions) {
+                  if (eq?.id) questionMap.set(String(eq.id), eq as ExamQuestion);
+                }
+              }
+            }
+
+            // 3. Query Supabase exam_questions strictly for valid UUIDs still missing
             const missingUuidIds = attemptedQuestionIds.filter(
               (id) => !questionMap.has(id) && isUUID(id)
             );
@@ -162,14 +194,9 @@ export function GroupExamResultsView({ navigate, params }: GroupExamResultsViewP
               }
             }
 
-            // 3. Query server external/fallback question resolver for any remaining IDs (e.g. Rwanda PVS integer IDs)
+            // 4. Query server external/fallback question resolver for any remaining IDs (e.g. Rwanda PVS integer IDs)
             const stillMissingIds = attemptedQuestionIds.filter((id) => !questionMap.has(id));
             if (stillMissingIds.length > 0) {
-              const resolvedChallengeLang = getExamResultLanguageName({
-                exam_language: (localChallengeAttempt as any)?.exam_language,
-                language: data.challenge.language,
-                category_name: data.challenge.category_name,
-              });
               const { ok: extOk, data: extData } = await secureApiPost("/api/external-courses/exam", {
                 action: "get_questions_by_ids",
                 questionIds: stillMissingIds,

@@ -25,6 +25,10 @@ const nextConfig = {
   swcMinify: true,
   compress: true,
   poweredByHeader: false,
+  onDemandEntries: {
+    maxInactiveAge: 1000 * 60 * 30,
+    pagesBufferLength: 16,
+  },
   experimental: {
     webpackBuildWorker: false,
     cpus: 1,

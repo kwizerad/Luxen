@@ -10,13 +10,14 @@ import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Loader2, Moon, Sun, User, Upload, X, RefreshCw, MoreVertical, Eye, ChevronDown, Shield, Smartphone, Download, Search } from "lucide-react";
+import { Loader2, Moon, Sun, User, Upload, X, RefreshCw, MoreVertical, Eye, ChevronDown, Shield, Smartphone, Download, Search, Phone } from "lucide-react";
 import { useTheme } from "next-themes";
 import { createClient } from "@/lib/supabase/client";
 import { toast } from "sonner";
 import { useLanguage } from "@/lib/language-context";
 import { UserDevicesList } from "@/components/user-devices-list";
 import { VerifyIdModal } from "@/components/verify-id-modal";
+import { StudentPhoneModal } from "@/components/student-phone-modal";
 import { compressImageFile } from "@/lib/image-compression";
 
 type TextSize = "sm" | "md" | "lg";
@@ -58,6 +59,9 @@ export default function UserSettings({
   const [nationality, setNationality] = useState(user?.user_metadata?.nationality || "");
   const [birthdate, setBirthdate] = useState(user?.user_metadata?.birthdate || "");
   const [nationalId, setNationalId] = useState(user?.user_metadata?.national_id || user?.national_id || "");
+  const [phoneNumber, setPhoneNumber] = useState(
+    user?.phone_number || user?.user_metadata?.phone_number || ""
+  );
   const [avatarUrl, setAvatarUrl] = useState(
     user?.avatar_url ||
     user?.user_metadata?.avatar_url ||
@@ -76,6 +80,7 @@ export default function UserSettings({
   const [showEditProfileDialog, setShowEditProfileDialog] = useState(false);
   const [showDevicesDialog, setShowDevicesDialog] = useState(false);
   const [showVerifyIdModal, setShowVerifyIdModal] = useState(false);
+  const [showPhoneModal, setShowPhoneModal] = useState(false);
 
   // Password state
   const [newPassword, setNewPassword] = useState("");
@@ -110,7 +115,33 @@ export default function UserSettings({
       if (user.user_metadata?.gender) setGender(user.user_metadata.gender);
       if (user.user_metadata?.nationality) setNationality(user.user_metadata.nationality);
       if (user.user_metadata?.birthdate) setBirthdate(user.user_metadata.birthdate);
+      const metaPhone = user.phone_number || user.user_metadata?.phone_number || "";
+      if (metaPhone) {
+        setPhoneNumber(metaPhone);
+      } else if (user.id) {
+        const supabase = createClient();
+        supabase
+          .from("user_profiles")
+          .select("phone_number")
+          .eq("id", user.id)
+          .maybeSingle()
+          .then(({ data }) => {
+            if (data?.phone_number) setPhoneNumber(data.phone_number);
+          });
+      }
     }
+
+    const handlePhoneUpdated = (e: Event) => {
+      const nextPhone = (e as CustomEvent<{ phoneNumber?: string }>)?.detail?.phoneNumber;
+      if (nextPhone) setPhoneNumber(nextPhone);
+    };
+    window.addEventListener("navo-phone-updated", handlePhoneUpdated);
+    return () => {
+      window.removeEventListener("navo-phone-updated", handlePhoneUpdated);
+    };
+  }, [user]);
+
+  useEffect(() => {
 
     if (user?.user_metadata) {
       const metadata = user.user_metadata;
@@ -462,7 +493,10 @@ export default function UserSettings({
           "avatar",
           "name",
           "national id",
-          "username"
+          "username",
+          "phone",
+          "number",
+          "contact"
         );
         const showPrivacyCard = matches(
           t("userSettings.account"),
@@ -603,6 +637,42 @@ export default function UserSettings({
                       }}
                     >
                       + {t("verifyNationalId") || "Verify ID"}
+                    </Button>
+                  )}
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm flex items-center gap-1.5">
+                    <Phone className="h-3.5 w-3.5 text-muted-foreground" />
+                    {t("phoneNumber") || "Phone Number"}
+                  </span>
+                  {phoneNumber ? (
+                    <div className="flex items-center gap-1.5">
+                      <Badge variant="default" className="text-xs font-mono tabular-nums">
+                        {phoneNumber}
+                      </Badge>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 text-xs px-2 rounded-lg"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setShowPhoneModal(true);
+                        }}
+                      >
+                        {t("update") || "Update"}
+                      </Button>
+                    </div>
+                  ) : (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-7 text-xs px-2.5 rounded-lg border-primary/40 text-primary hover:bg-primary/10"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setShowPhoneModal(true);
+                      }}
+                    >
+                      + {t("addPhoneNumber") || "Add Phone"}
                     </Button>
                   )}
                 </div>
@@ -1217,6 +1287,28 @@ export default function UserSettings({
                 />
               </div>
             )}
+            <div className="rounded-xl border border-border/70 bg-muted/40 p-3 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold flex items-center gap-1.5">
+                  <Phone className="h-3.5 w-3.5 text-primary" />
+                  {t("phoneNumber") || "Phone Number"}
+                </p>
+                <p className="text-[11px] text-muted-foreground truncate tabular-nums">
+                  {phoneNumber || (t("userSettings.notSet") || "Not set")}
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setShowEditProfileDialog(false);
+                  setShowPhoneModal(true);
+                }}
+              >
+                {phoneNumber ? (t("update") || "Update") : (t("addPhoneNumber") || "Add Phone")}
+              </Button>
+            </div>
             <div className="flex justify-end gap-2">
               <Button type="button" variant="outline" onClick={() => setShowEditProfileDialog(false)}>
                 {t("cancel")}
@@ -1258,6 +1350,26 @@ export default function UserSettings({
                 full_name: citizen.fullName || user.user_metadata?.full_name,
                 avatar_url: citizen.photoUrl || user.user_metadata?.avatar_url,
                 birthdate: citizen.dateOfBirth || user.user_metadata?.birthdate,
+              },
+            });
+          }
+        }}
+      />
+
+      {/* Student Phone Number Modal (always shows pre-entry notice first) */}
+      <StudentPhoneModal
+        open={showPhoneModal}
+        onOpenChange={setShowPhoneModal}
+        initialPhone={phoneNumber}
+        onSaved={(savedPhone) => {
+          setPhoneNumber(savedPhone);
+          if (onUserUpdate && user) {
+            onUserUpdate({
+              ...user,
+              phone_number: savedPhone,
+              user_metadata: {
+                ...user.user_metadata,
+                phone_number: savedPhone,
               },
             });
           }

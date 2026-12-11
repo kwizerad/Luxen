@@ -30,6 +30,7 @@ import {
   seededShuffleArray,
 } from "@/lib/exam-question-utils";
 import { isUUID } from "@/lib/utils";
+import { recordStudyActivity } from "@/lib/study-ledger";
 
 export const dynamic = "force-dynamic";
 
@@ -1091,7 +1092,7 @@ export async function POST(req: NextRequest) {
     }
 
     // ------------------------------------------------------------------------
-    // 4. SUBMIT MODULE QUIZ FOR EXTERNAL COURSE (BROWSER STORAGE)
+    // 4. SUBMIT MODULE QUIZ FOR EXTERNAL COURSE (SERVER-LEDGER + BROWSER)
     // ------------------------------------------------------------------------
     if (action === "submit_module_exam") {
       const { attemptData } = body;
@@ -1101,29 +1102,89 @@ export async function POST(req: NextRequest) {
       const userId = user?.id;
       const isValidUser = Boolean(userId && isUUID(userId));
 
+      const rawAnswers = Array.isArray(attemptData?.answers) ? attemptData.answers : [];
+      let totalQuestions = Number(attemptData?.total_questions) || rawAnswers.length || 0;
+      let correctAnswers = Number(attemptData?.correct_answers) || 0;
+      let scorePercentage = Number(attemptData?.score_percentage) || 0;
+      let passed = Boolean(attemptData?.passed);
+
+      // Re-verify answers on the server against external/primary/fallback pools whenever question_ids match
+      if (rawAnswers.length > 0) {
+        try {
+          const allCachedExt = await getCachedExternalQuestions();
+          const answerKey = new Map<string, string>();
+          for (const q of allCachedExt || []) {
+            const ansIdx = typeof q.choice_answer === "number" ? q.choice_answer : Number(q.choice_answer) || 0;
+            answerKey.set(String(q.id), mapExternalChoiceToLetter(ansIdx));
+          }
+          for (const fb of getBuiltinFallbackQuestions("ext-module", 50)) {
+            if (!answerKey.has(String(fb.id))) {
+              answerKey.set(String(fb.id), String(fb.correct_answer));
+            }
+          }
+
+          const uuidIds = rawAnswers
+            .map((a: any) => String(a?.question_id || ""))
+            .filter((id: string) => isUUID(id) && !answerKey.has(id));
+          if (uuidIds.length > 0) {
+            const { data: modQs } = await adminSb
+              .from("module_exam_questions")
+              .select("id, correct_answer")
+              .in("id", uuidIds);
+            for (const mq of modQs || []) {
+              if (mq.correct_answer) answerKey.set(String(mq.id), String(mq.correct_answer));
+            }
+          }
+
+          const matchedCount = rawAnswers.filter((a: any) => answerKey.has(String(a?.question_id || ""))).length;
+          if (matchedCount > 0) {
+            let verifiedCorrect = 0;
+            for (const a of rawAnswers) {
+              const expected = answerKey.get(String(a?.question_id || ""));
+              if (expected && a?.selected_answer && String(a.selected_answer) === expected) {
+                verifiedCorrect += 1;
+              }
+            }
+            const denom = Math.max(totalQuestions, rawAnswers.length);
+            totalQuestions = denom;
+            correctAnswers = verifiedCorrect;
+            scorePercentage = denom > 0 ? Math.round((verifiedCorrect / denom) * 100) : 0;
+            passed = scorePercentage >= 70;
+          }
+        } catch {
+          // keep client summary if server question lookup fails
+        }
+      }
+
+      if (isValidUser && userId) {
+        await recordStudyActivity(adminSb, userId, {
+          extPassedModuleId: passed && attemptData?.module_id ? String(attemptData.module_id) : null,
+        }).catch(() => {});
+      }
+
       const browserModAttempt = {
         id: `browser-mod-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
         user_id: isValidUser ? userId : "guest",
-        module_id: attemptData.module_id,
-        module_title: attemptData.module_title || (isExtMod ? `External Module (${attemptData.module_id})` : null),
-        exam_type: attemptData.exam_type || "module",
-        started_at: new Date(Date.now() - (Number(attemptData.duration_seconds) || 0) * 1000).toISOString(),
+        module_id: attemptData?.module_id,
+        module_title: attemptData?.module_title || (isExtMod ? `External Module (${attemptData?.module_id})` : null),
+        exam_type: attemptData?.exam_type || "module",
+        started_at: new Date(Date.now() - (Number(attemptData?.duration_seconds) || 0) * 1000).toISOString(),
         completed_at: now,
-        duration_seconds: Number(attemptData.duration_seconds) || 0,
-        total_questions: Number(attemptData.total_questions) || 0,
-        correct_answers: Number(attemptData.correct_answers) || 0,
-        score_percentage: Number(attemptData.score_percentage) || 0,
-        passed: Boolean(attemptData.passed),
-        answers: Array.isArray(attemptData.answers) ? attemptData.answers : [],
-        status: attemptData.status || "completed",
+        duration_seconds: Number(attemptData?.duration_seconds) || 0,
+        total_questions: totalQuestions,
+        correct_answers: correctAnswers,
+        score_percentage: scorePercentage,
+        passed,
+        answers: rawAnswers,
+        status: attemptData?.status || "completed",
         created_at: now,
       };
 
       return secureJsonResponse({
         success: true,
         attempt: browserModAttempt,
-        is_saved: false,
-        storage: "browser",
+        is_saved: isValidUser,
+        storage: isValidUser ? "database+browser" : "browser",
       });
     }
 

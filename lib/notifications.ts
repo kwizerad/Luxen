@@ -23,12 +23,27 @@ export interface Notification {
   data?: Record<string, any>;
 }
 
+function isTransientFetchOrAuthMissing(error: any): boolean {
+  if (!error) return false;
+  const name = String(error?.name || "");
+  const msg = String(error?.message || "").toLowerCase();
+  return (
+    name === "AuthSessionMissingError" ||
+    name === "AuthRetryableFetchError" ||
+    error?.status === 0 ||
+    msg.includes("auth session missing") ||
+    msg.includes("failed to fetch") ||
+    msg.includes("load failed") ||
+    msg.includes("network")
+  );
+}
+
 async function getAuthUser() {
   try {
     const user = await getCurrentUser();
     return user;
   } catch (error: any) {
-    if (error?.message?.includes("Auth session missing") || error?.name === "AuthSessionMissingError") {
+    if (isTransientFetchOrAuthMissing(error)) {
       return null;
     }
     throw error;
@@ -51,33 +66,54 @@ export async function getNotifications(unreadOnly = false, limit = 50) {
 
   const targetFilter = orConditions.join(",");
 
-  let query = supabase
-    .from("notifications")
-    .select("*")
-    .or(targetFilter)
-    .order("created_at", { ascending: false })
-    .limit(limit);
+  let notifications: any[] | null = null;
+  try {
+    const { data, error } = await supabase
+      .from("notifications")
+      .select("*")
+      .or(targetFilter)
+      .order("created_at", { ascending: false })
+      .limit(limit);
 
-  const { data: notifications, error } = await query;
-  if (error) throw error;
+    if (error) {
+      if (isTransientFetchOrAuthMissing(error)) {
+        return { notifications: [], unread_count: 0 };
+      }
+      throw error;
+    }
+    notifications = data;
+  } catch (err: any) {
+    if (isTransientFetchOrAuthMissing(err)) {
+      return { notifications: [], unread_count: 0 };
+    }
+    throw err;
+  }
 
   let readIds = new Set<string>();
 
   if (notifications && notifications.length > 0) {
-    const { data: readStatuses, error: readError } = await supabase
-      .from("notification_reads")
-      .select("notification_id")
-      .eq("user_id", user.id)
-      .in(
-        "notification_id",
-        notifications.map((n: { id: string }) => n.id)
-      );
+    try {
+      const { data: readStatuses, error: readError } = await supabase
+        .from("notification_reads")
+        .select("notification_id")
+        .eq("user_id", user.id)
+        .in(
+          "notification_id",
+          notifications.map((n: { id: string }) => n.id)
+        );
 
-    if (readError) {
-      console.error("Error fetching read statuses:", readError);
+      if (readError) {
+        if (!isTransientFetchOrAuthMissing(readError)) {
+          console.warn("Error fetching read statuses:", readError);
+        }
+      }
+
+      readIds = new Set<string>(readStatuses?.map((r: { notification_id: string }) => r.notification_id) || []);
+    } catch (readErr: any) {
+      if (!isTransientFetchOrAuthMissing(readErr)) {
+        console.warn("Error fetching read statuses:", readErr);
+      }
     }
-
-    readIds = new Set<string>(readStatuses?.map((r: { notification_id: string }) => r.notification_id) || []);
   }
 
   const isModuleOrLessonNotification = (n: any) => {
