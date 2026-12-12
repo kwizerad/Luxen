@@ -2,7 +2,7 @@
 
 export const dynamic = "force-dynamic";
 
-import { useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useHashRouter } from "@/hooks/use-hash-router";
 import { useAuth } from "@/lib/auth-context";
 import { useNavoLeagueStudentStatus } from "@/hooks/use-navo-league-enabled";
@@ -12,7 +12,6 @@ import { OSDesktopView } from "@/components/os/os-desktop-view";
 import { OSWindow } from "@/components/os/os-window";
 import { OSContextMenu } from "@/components/os/os-context-menu";
 import {
-  BookOpen,
   FileText,
   Compass,
   Car,
@@ -22,10 +21,16 @@ import {
   Trophy,
   Phone,
 } from "lucide-react";
-import { AgoraIcon } from "@/components/ui/agora-icon";
+import { AgoraIcon, CoursesIcon, ResultsIcon } from "@/components/ui/agora-icon";
 
 const AgoraWindowGlyph = ({ className }: { className?: string }) => (
   <AgoraIcon variant="glyph" className={className} />
+);
+const CoursesWindowGlyph = ({ className }: { className?: string }) => (
+  <CoursesIcon variant="glyph" className={className} />
+);
+const ResultsWindowGlyph = ({ className }: { className?: string }) => (
+  <ResultsIcon variant="glyph" className={className} />
 );
 
 import nextDynamic from "next/dynamic";
@@ -87,10 +92,10 @@ export default function DashboardPage() {
     }
   }, [view, leagueStatus.loaded, leagueStatus.enabled, navigate]);
 
-  const renderView = () => {
+  const renderAppWindow = () => {
     switch (view) {
       case "home":
-        return <OSDesktopView navigate={navigate} onOpenSpotlight={() => {}} />;
+        return null;
 
       case "exam":
       case "exams":
@@ -128,7 +133,8 @@ export default function DashboardPage() {
           <OSWindow
             title={loc("Amasomo", "Cours", "Courses")}
             subtitle={loc("Integanyanyigisho y'Amategeko y'Umuhanda", "Programme du Code de la route", "Rwanda Highway Code Curriculum")}
-            icon={BookOpen}
+            icon={CoursesWindowGlyph}
+            fullBleedIcon
             onMinimize={() => navigate("home")}
             onClose={() => navigate("home")}
           >
@@ -203,9 +209,10 @@ export default function DashboardPage() {
       case "results":
         return (
           <OSWindow
-            title={loc("Imitsindire n'Isesengura", "Analyses de Performance", "Performance Analytics")}
+            title={loc("Ibisubizo n'Isesengura", "Résultats & Analyses", "Results")}
             subtitle={loc("Amateka y'Ibizamini n'Amanota", "Relevés d'examens & Progression", "Exam Transcripts & Progress Logs")}
-            icon={Trophy}
+            icon={ResultsWindowGlyph}
+            fullBleedIcon
             onMinimize={() => navigate("home")}
             onClose={() => navigate("home")}
           >
@@ -258,6 +265,7 @@ export default function DashboardPage() {
             title={loc("Agora — Abo Mwigana n'Inshuti", "Agora — Réseau des Camarades", "Agora — Classmates Network")}
             subtitle={loc("Amatsinda yo Kwiga & Urutonde", "Cercles d'étude & Classements", "Study Circles & Leaderboards")}
             icon={AgoraWindowGlyph}
+            fullBleedIcon
             onMinimize={() => navigate("home")}
             onClose={() => navigate("home")}
           >
@@ -280,7 +288,7 @@ export default function DashboardPage() {
 
       case "navo-league":
         if (!leagueStatus.enabled) {
-          return <OSDesktopView navigate={navigate} onOpenSpotlight={() => {}} />;
+          return null;
         }
         return (
           <OSWindow
@@ -337,15 +345,52 @@ export default function DashboardPage() {
         );
 
       default:
-        return <OSDesktopView navigate={navigate} onOpenSpotlight={() => {}} />;
+        return null;
     }
   };
 
+  const appWindow = renderAppWindow();
+  const isHomeView = !appWindow;
+  const [desktopMounted, setDesktopMounted] = useState<boolean>(isHomeView);
+
+  useEffect(() => {
+    if (isHomeView) {
+      setDesktopMounted(true);
+      return;
+    }
+    if (!desktopMounted) {
+      // Quietly pre-warm the persistent Desktop once a deep-linked app has settled
+      const timer = setTimeout(() => setDesktopMounted(true), 700);
+      return () => clearTimeout(timer);
+    }
+  }, [isHomeView, desktopMounted]);
+
+  const openSpotlight = useCallback(() => {
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("navo:open-spotlight"));
+    }
+  }, []);
+
   return (
-    <OSContextMenu navigate={navigate} onOpenSpotlight={() => {}}>
-      <ViewTransition viewKey={view}>
-        {renderView()}
-      </ViewTransition>
+    <OSContextMenu navigate={navigate} onOpenSpotlight={openSpotlight}>
+      {desktopMounted && (
+        <div
+          className={isHomeView ? "flex-1 min-h-0 flex flex-col" : "hidden"}
+          aria-hidden={!isHomeView}
+        >
+          <OSDesktopView
+            navigate={navigate}
+            onOpenSpotlight={openSpotlight}
+            isActive={isHomeView}
+            withContextMenu={false}
+          />
+        </div>
+      )}
+      {!isHomeView && appWindow && (
+        <ViewTransition viewKey={view}>
+          {appWindow}
+        </ViewTransition>
+      )}
     </OSContextMenu>
   );
 }

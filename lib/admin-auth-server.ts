@@ -55,7 +55,7 @@ export async function verifyAdminRequest(request: NextRequest) {
     const adminClient = createAdminClient();
     const { data: profile } = await adminClient
       .from("user_profiles")
-      .select("role, email")
+      .select("role, email, permissions")
       .eq("id", user.id)
       .maybeSingle();
 
@@ -65,7 +65,20 @@ export async function verifyAdminRequest(request: NextRequest) {
       (profile.role?.toLowerCase() === "admin" ||
         profile.email?.toLowerCase() === DEFAULT_ADMIN_EMAIL.toLowerCase())
     ) {
-      return { user, isAdminUser: true };
+      const mergedUser = {
+        ...user,
+        role: profile.role || (user as any).role || "Admin",
+        user_metadata: {
+          ...(user.user_metadata || {}),
+          role: user.user_metadata?.role || profile.role || "Admin",
+          permissions:
+            user.user_metadata?.permissions &&
+            Object.keys(user.user_metadata.permissions).length > 0
+              ? user.user_metadata.permissions
+              : (profile as any).permissions,
+        },
+      };
+      return { user: mergedUser, isAdminUser: true };
     }
   } catch {
     // ignore lookup failure

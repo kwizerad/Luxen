@@ -39,27 +39,50 @@ async function handleSavePhone(request: NextRequest) {
     const adminClient = createAdminClient();
     const now = new Date().toISOString();
 
-    const { error: profileErr } = await adminClient
+    const { data: updatedRows, error: profileErr } = await adminClient
       .from("user_profiles")
       .update({
         phone_number: rawPhone,
+        phone: rawPhone,
         updated_at: now,
       })
-      .eq("id", user.id);
+      .eq("id", user.id)
+      .select("id");
 
-    if (profileErr) {
-      // Fallback upsert if profile row wasn't created yet
-      const { error: upsertErr } = await adminClient.from("user_profiles").upsert(
-        {
-          id: user.id,
-          email: user.email || null,
-          phone_number: rawPhone,
-          updated_at: now,
-        },
-        { onConflict: "id" }
-      );
+    if (profileErr || !updatedRows || updatedRows.length === 0) {
+      // Fallback upsert if profile row wasn't created yet (or if phone column differs)
+      const upsertPayload: Record<string, unknown> = {
+        id: user.id,
+        email: user.email || null,
+        full_name:
+          (typeof user.user_metadata?.full_name === "string" &&
+            user.user_metadata.full_name.trim()) ||
+          user.email?.split("@")[0] ||
+          "Student",
+        phone_number: rawPhone,
+        phone: rawPhone,
+        role: "Student",
+        updated_at: now,
+      };
+      const { error: upsertErr } = await adminClient
+        .from("user_profiles")
+        .upsert(upsertPayload, { onConflict: "id" });
+
       if (upsertErr) {
-        return NextResponse.json({ error: upsertErr.message }, { status: 500 });
+        const { error: fallbackErr } = await adminClient
+          .from("user_profiles")
+          .upsert(
+            {
+              id: user.id,
+              email: user.email || null,
+              phone_number: rawPhone,
+              updated_at: now,
+            },
+            { onConflict: "id" }
+          );
+        if (fallbackErr) {
+          return NextResponse.json({ error: fallbackErr.message }, { status: 500 });
+        }
       }
     }
 

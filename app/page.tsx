@@ -419,6 +419,7 @@ export default function Home() {
           <OSDesktopView
             navigate={handleNavigate}
             onOpenSpotlight={() => setIsSpotlightOpen(true)}
+            withContextMenu={false}
           />
         </main>
 

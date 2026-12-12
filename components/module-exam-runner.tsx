@@ -44,6 +44,7 @@ import {
   requestExamRetake,
 } from "@/lib/supabase/queries";
 import { saveBrowserExamAttempt } from "@/lib/browser-exam-history";
+import { getExamLanguageBadgeMeta, normalizeCanonicalExamLanguage } from "@/lib/exam-settings";
 import { getSecuritySettings, DEFAULT_SECURITY_SETTINGS, type SecuritySettings } from "@/lib/security-config";
 import type { ModuleExamQuestion, ModuleExamSettings, ModuleExamAttempt, ModuleExamAnswer, ExamQuestion } from "@/lib/database.types";
 
@@ -417,10 +418,13 @@ export function ModuleExamRunner({
       const scorePercentage = Math.round((correctCount / questions.length) * 100);
       const passed = scorePercentage >= passingPercentage;
 
+      const resolvedExamLanguage = normalizeCanonicalExamLanguage(language);
+
       const attempt = await createModuleExamAttempt({
         module_id: moduleId || null,
         module_title: moduleTitle || null,
         exam_type: examType,
+        exam_language: resolvedExamLanguage,
         total_questions: questions.length,
         correct_answers: correctCount,
         score_percentage: scorePercentage,
@@ -430,20 +434,26 @@ export function ModuleExamRunner({
         status: answeredCount > 0 ? "completed" : "abandoned",
       });
 
+      const attemptWithLanguage: ModuleExamAttempt = {
+        ...attempt,
+        exam_language: attempt.exam_language || resolvedExamLanguage,
+      };
+
       try {
         const savingCfg = await getExamSavingConfig();
-        const targetUid = attempt?.user_id && attempt.user_id !== "guest" ? attempt.user_id : null;
+        const targetUid = attemptWithLanguage?.user_id && attemptWithLanguage.user_id !== "guest" ? attemptWithLanguage.user_id : null;
         if (savingCfg.saveIndividualExams && targetUid) {
           await saveBrowserExamAttempt(
             targetUid,
             {
-              ...attempt,
+              ...attemptWithLanguage,
               category_id: moduleId || "module",
-              category_name: moduleTitle || attempt.module_title || "Module Exam",
+              category_name: moduleTitle || attemptWithLanguage.module_title || "Module Exam",
               is_module: true,
               module_id: moduleId || null,
-              module_title: moduleTitle || attempt.module_title || null,
+              module_title: moduleTitle || attemptWithLanguage.module_title || null,
               exam_type: examType,
+              exam_language: attemptWithLanguage.exam_language || resolvedExamLanguage,
               passed,
             },
             questions as unknown as ExamQuestion[]
@@ -453,7 +463,7 @@ export function ModuleExamRunner({
         console.warn("[ModuleExamRunner] Browser history save warning:", saveErr);
       }
 
-      setExamResult(attempt);
+      setExamResult(attemptWithLanguage);
       setShowResults(true);
 
       sessionStorage.removeItem("exam-active");
@@ -645,9 +655,25 @@ export function ModuleExamRunner({
 
         <Card className="border-primary/20 navo-card-brand rounded-[14px] sm:rounded-[24px]">
           <CardHeader className="p-3 sm:p-6">
-            <CardTitle className="flex items-center gap-2 text-sm sm:text-base">
-              <Trophy className="h-4 w-4 sm:h-6 sm:w-6 text-primary-readable" />
-              {moduleTitle || (examType === "midterm" ? t("midtermTest") : examType === "final" ? t("finalExam") : "Module Exam")}
+            <CardTitle className="flex items-center flex-wrap gap-2 text-sm sm:text-base">
+              <Trophy className="h-4 w-4 sm:h-6 sm:w-6 text-primary-readable shrink-0" />
+              <span>
+                {moduleTitle || (examType === "midterm" ? t("midtermTest") : examType === "final" ? t("finalExam") : "Module Exam")}
+              </span>
+              {(() => {
+                const modLangMeta = getExamLanguageBadgeMeta({
+                  exam_language: examResult.exam_language,
+                  language,
+                  is_module: true,
+                });
+                return modLangMeta.label ? (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-border/70 bg-muted/70 text-[11px] font-mono font-semibold text-foreground">
+                    <span>{modLangMeta.code}</span>
+                    <span className="text-muted-foreground">·</span>
+                    <span>{modLangMeta.label}</span>
+                  </span>
+                ) : null;
+              })()}
             </CardTitle>
             <CardDescription className="text-[11px] sm:text-sm">
               {t("completedOn") || "Completed on"} {examResult.completed_at ? new Date(examResult.completed_at).toLocaleString() : "—"}

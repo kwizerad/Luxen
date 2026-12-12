@@ -9,7 +9,7 @@ import { Clock, CheckCircle, XCircle, Trophy, Eye, EyeOff, ChevronLeft, ChevronR
 import type { ExamAttempt, ExamAnswer, ExamQuestion } from "@/lib/database.types";
 import { SmartImage } from "@/components/smart-image";
 import { useLanguage } from "@/lib/language-context";
-import { getExamResultLanguageName } from "@/lib/exam-settings";
+import { getExamLanguageBadgeMeta, getExamResultLanguageName } from "@/lib/exam-settings";
 
 interface ExamDetailsModalProps {
   attempt: ExamAttempt | null;
@@ -50,6 +50,7 @@ export function ExamDetailsModal({ attempt, open, onClose }: ExamDetailsModalPro
   if (!attempt) return null;
 
   const answers = (attempt.answers || []) as ExtendedExamAnswer[];
+  const langMeta = getExamLanguageBadgeMeta(attempt);
   const answeredCount = answers.filter((a) => Boolean(a?.selected_answer)).length;
   const hasNoAnswers = answeredCount === 0;
   const isCheating = attempt.submission_reason === "cheating_violation";
@@ -105,9 +106,22 @@ export function ExamDetailsModal({ attempt, open, onClose }: ExamDetailsModalPro
     <Dialog open={open} onOpenChange={onClose}>
       <DialogContent className="max-w-6xl w-[95vw] sm:w-full h-[90vh] max-h-[90vh] p-0 gap-0 overflow-hidden flex flex-col">
         <DialogHeader className="px-3 py-3 sm:px-6 sm:py-4 border-b flex-shrink-0">
-          <DialogTitle className="flex items-center gap-2 text-sm sm:text-base">
-            <Trophy className="h-4 w-4 sm:h-5 sm:w-5 text-primary-readable" />
-            {t("examDetails")} - {getExamResultLanguageName(attempt)}
+          <DialogTitle className="flex items-center gap-2 flex-wrap text-sm sm:text-base">
+            <Trophy className="h-4 w-4 sm:h-5 sm:w-5 text-primary-readable shrink-0" />
+            <span>
+              {t("examDetails")} - {getExamResultLanguageName(attempt)}
+            </span>
+            <span
+              className={`inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold border ${
+                langMeta.isExplicit && langMeta.label
+                  ? "border-primary/30 bg-primary/10 text-primary"
+                  : "border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+              }`}
+            >
+              {langMeta.isExplicit && langMeta.label
+                ? `${langMeta.code} · ${langMeta.label}`
+                : "Language Unlabeled"}
+            </span>
           </DialogTitle>
         </DialogHeader>
 

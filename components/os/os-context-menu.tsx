@@ -7,9 +7,7 @@ import {
   Home,
   Copy,
   Search,
-  BookOpen,
   FileText,
-  BarChart3,
   Settings,
   Maximize,
   Minimize,
@@ -19,7 +17,7 @@ import {
   AlignLeft,
   AlignCenter,
 } from "lucide-react";
-import { AgoraIcon } from "@/components/ui/agora-icon";
+import { AgoraIcon, CoursesIcon, ResultsIcon } from "@/components/ui/agora-icon";
 import { useAuth } from "@/lib/auth-context";
 import { useNavoLeagueStudentStatus } from "@/hooks/use-navo-league-enabled";
 import { useDesktopIconAlignment } from "@/hooks/use-desktop-alignment";
@@ -272,7 +270,7 @@ export function OSContextMenu({ children, navigate, onOpenSpotlight }: OSContext
                 }}
                 className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-xs hover:bg-accent hover:text-accent-foreground dark:hover:bg-white/10 dark:hover:text-white transition-colors cursor-pointer text-left"
               >
-                <BookOpen className="w-3.5 h-3.5 text-emerald-500" />
+                <CoursesIcon variant="glyph" className="w-4 h-4 shrink-0" />
                 <span>{t("courses") || loc("Amasomo", "Cours", "Courses")}</span>
               </button>
 
@@ -296,7 +294,7 @@ export function OSContextMenu({ children, navigate, onOpenSpotlight }: OSContext
                 }}
                 className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-xs hover:bg-accent hover:text-accent-foreground dark:hover:bg-white/10 dark:hover:text-white transition-colors cursor-pointer text-left font-semibold text-cyan-500 dark:text-cyan-400"
               >
-                <AgoraIcon variant="glyph" className="w-3.5 h-3.5 shrink-0" />
+                <AgoraIcon variant="glyph" className="w-4 h-4 shrink-0" />
                 <span>{loc("Agora (Inshuti & Ibiganiro)", "Agora (Communauté & Chat)", "Agora (Community & Chat)")}</span>
               </button>
 
@@ -334,8 +332,8 @@ export function OSContextMenu({ children, navigate, onOpenSpotlight }: OSContext
                 }}
                 className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-xs hover:bg-accent hover:text-accent-foreground dark:hover:bg-white/10 dark:hover:text-white transition-colors cursor-pointer text-left"
               >
-                <BarChart3 className="w-3.5 h-3.5 text-rose-500" />
-                <span>{t("resultsAnalytics") || loc("Imitsindire n'Amateka", "Analyses & Relevés", "Performance Transcripts")}</span>
+                <ResultsIcon variant="glyph" className="w-4 h-4 shrink-0" />
+                <span>{t("resultsAnalytics") || loc("Ibisubizo n'Amateka", "Résultats & Relevés", "Results & Transcripts")}</span>
               </button>
             </div>
 

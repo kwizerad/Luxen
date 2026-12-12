@@ -36,7 +36,11 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import type { ExamAttempt, ExamAnswer, ExamQuestion } from "@/lib/database.types";
-import { getExamResultLanguageName } from "@/lib/exam-settings";
+import {
+  getExamLanguageBadgeMeta,
+  getExamResultLanguageName,
+  type CanonicalExamLanguage,
+} from "@/lib/exam-settings";
 import { cn } from "@/lib/utils";
 
 export interface ExamReviewProps {
@@ -56,6 +60,8 @@ export interface ExamReviewProps {
   onSignUp?: () => void;
   onSignIn?: () => void;
   loadingQuestions?: boolean;
+  onChangeLanguage?: (nextLang: CanonicalExamLanguage) => Promise<void> | void;
+  changingLanguage?: boolean;
 }
 
 type FilterType = "all" | "correct" | "incorrect" | "unanswered";
@@ -96,6 +102,8 @@ export function ExamReview({
   onSignUp,
   onSignIn,
   loadingQuestions = false,
+  onChangeLanguage,
+  changingLanguage = false,
 }: ExamReviewProps) {
   const router = useRouter();
   const { user } = useAuth();
@@ -104,6 +112,16 @@ export function ExamReview({
   const isRw = language === "Kinyarwanda" || language === "rw";
   const isFr = language === "French" || language === "fr";
   const resultDisplayName = getExamResultLanguageName(examResult);
+  const langMeta = getExamLanguageBadgeMeta(examResult);
+  const reviewLanguageChoices: Array<{
+    value: CanonicalExamLanguage;
+    short: string;
+    label: string;
+  }> = [
+    { value: "Kinyarwanda", short: "RW", label: "Kinyarwanda" },
+    { value: "English", short: "EN", label: "English" },
+    { value: "French", short: "FR", label: "Français" },
+  ];
 
   const [filter, setFilter] = useState<FilterType>("all");
   const [groupData, setGroupData] = useState<{
@@ -275,8 +293,8 @@ export function ExamReview({
     <div className="flex-1 w-full max-w-4xl mx-auto px-3.5 sm:px-6 py-4 sm:py-6 space-y-5 pb-20 select-none">
       {/* OS Sleek Header & Action Controls */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border/50 pb-4">
-        <div className="min-w-0 space-y-0.5">
-          <div className="flex items-center gap-2 text-[11px] font-mono text-muted-foreground uppercase tracking-wide">
+        <div className="min-w-0 space-y-1">
+          <div className="flex items-center gap-2 text-[11px] font-mono text-muted-foreground uppercase tracking-wide flex-wrap">
             <span>Navo OS</span>
             <span aria-hidden="true">·</span>
             <span>
@@ -286,6 +304,18 @@ export function ExamReview({
                 ? "Relevé d'examen"
                 : "Exam Transcript"}
             </span>
+            <span aria-hidden="true">·</span>
+            {langMeta.isExplicit && langMeta.label ? (
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border border-primary/30 bg-primary/10 text-primary font-semibold normal-case tracking-normal">
+                <span>{langMeta.code}</span>
+                <span aria-hidden="true">·</span>
+                <span>{langMeta.label}</span>
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300 font-semibold normal-case tracking-normal">
+                {isRw ? "Ururimi ntirwanditse" : isFr ? "Langue non précisée" : "Language Unlabeled"}
+              </span>
+            )}
           </div>
           <h1 className="text-lg sm:text-2xl font-bold tracking-tight text-foreground truncate">
             {resultDisplayName || t("examResults") || "Exam Results"}
@@ -293,6 +323,38 @@ export function ExamReview({
         </div>
 
         <div className="flex items-center gap-2 flex-wrap shrink-0">
+          {onChangeLanguage && (
+            <div
+              className="inline-flex items-center rounded-lg border border-border/70 bg-muted/40 p-0.5"
+              role="group"
+              aria-label={isRw ? "Ururimi rw'Ikizamini" : isFr ? "Langue de l'examen" : "Exam Language"}
+            >
+              {changingLanguage && (
+                <Loader2 className="w-3 h-3 animate-spin text-primary mx-1.5 shrink-0" />
+              )}
+              {reviewLanguageChoices.map((opt) => {
+                const isActiveLang = langMeta.canonical === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    disabled={changingLanguage}
+                    onClick={() => void onChangeLanguage(opt.value)}
+                    title={opt.label}
+                    className={cn(
+                      "px-2 py-1 rounded-md text-[11px] font-mono font-semibold transition-colors cursor-pointer disabled:opacity-60",
+                      isActiveLang
+                        ? "bg-primary text-primary-foreground shadow-2xs"
+                        : "text-muted-foreground hover:text-foreground hover:bg-background/60"
+                    )}
+                  >
+                    {opt.short}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           <button
             type="button"
             onClick={() => setShowSummaryPopout(true)}
@@ -415,7 +477,11 @@ export function ExamReview({
           }
           badges={
             <>
-              <span className="font-mono text-xs">{resultDisplayName}</span>
+              <span className="font-mono text-xs">
+                {langMeta.isExplicit && langMeta.label
+                  ? `${langMeta.code} · ${langMeta.label}`
+                  : resultDisplayName}
+              </span>
               <span aria-hidden="true">·</span>
               <span className="font-mono text-xs">{formatTime(examResult.duration_seconds)}</span>
               <span aria-hidden="true">·</span>

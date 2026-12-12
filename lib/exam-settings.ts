@@ -157,13 +157,18 @@ export function resolveExplicitExamLanguage(
     | null
     | undefined
 ): CanonicalExamLanguage | null {
-  if (!source || source.is_module) return null;
+  if (!source) return null;
 
   const explicitLang =
     parseKnownCanonicalLanguage(source.exam_language) ||
     parseKnownCanonicalLanguage(source.language);
   if (explicitLang) {
     return explicitLang;
+  }
+
+  // Only inspect category_name for non-module exams (module titles may contain arbitrary words)
+  if (source.is_module) {
+    return null;
   }
 
   const rawName = String(source.category_name || "").trim();
@@ -196,6 +201,45 @@ export function resolveExplicitExamLanguage(
   return null;
 }
 
+export function formatExamLanguageLabel(lang?: string | null): string {
+  const parsed = parseKnownCanonicalLanguage(lang);
+  if (parsed === "English") return "English";
+  if (parsed === "French") return "Français";
+  if (parsed === "Kinyarwanda") return "Kinyarwanda";
+  return "";
+}
+
+export function getExamLanguageBadgeMeta(
+  source:
+    | {
+        exam_language?: string | null;
+        language?: string | null;
+        category_name?: string | null;
+        is_module?: boolean;
+      }
+    | null
+    | undefined,
+  fallbackLanguage?: string | null
+): {
+  canonical: CanonicalExamLanguage | null;
+  code: "EN" | "FR" | "RW" | "—";
+  label: string;
+  isExplicit: boolean;
+} {
+  const explicit = resolveExplicitExamLanguage(source);
+  const resolved = explicit || (fallbackLanguage ? parseKnownCanonicalLanguage(fallbackLanguage) : null);
+  if (resolved === "English") {
+    return { canonical: "English", code: "EN", label: "English", isExplicit: Boolean(explicit) };
+  }
+  if (resolved === "French") {
+    return { canonical: "French", code: "FR", label: "Français", isExplicit: Boolean(explicit) };
+  }
+  if (resolved === "Kinyarwanda") {
+    return { canonical: "Kinyarwanda", code: "RW", label: "Kinyarwanda", isExplicit: Boolean(explicit) };
+  }
+  return { canonical: null, code: "—", label: "", isExplicit: false };
+}
+
 export function getExamResultLanguageName(
   source:
     | {
@@ -218,10 +262,10 @@ export function getExamResultLanguageName(
   }
   const explicit = resolveExplicitExamLanguage(source);
   if (explicit) {
-    return explicit;
+    return formatExamLanguageLabel(explicit);
   }
   if (fallbackLanguage && fallbackLanguage.trim()) {
-    return normalizeCanonicalExamLanguage(fallbackLanguage);
+    return formatExamLanguageLabel(normalizeCanonicalExamLanguage(fallbackLanguage));
   }
   return source.category_name?.trim() || "Exam";
 }

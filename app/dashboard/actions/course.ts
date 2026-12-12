@@ -5,6 +5,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { getExternalAdminClient, EXTERNAL_COURSE_ID } from "@/lib/supabase/external";
 import { readStudyLedger } from "@/lib/study-ledger";
 import { translateTextSnippets, type TargetLanguage } from "@/lib/ai/tiptap-translator";
+import { getCached } from "@/lib/server-cache";
 import crypto from "crypto";
 import type {
   CourseLanguageCourse,
@@ -51,8 +52,9 @@ function formatExternalLessonHtml(rawTitle: string, lessonImage: string | null):
 }
 
 async function loadPublishedExternalCourse(language: string): Promise<CourseWithModules | null> {
-  try {
-    const adminSb = createAdminClient();
+  return getCached(`course:external:${language}`, 15_000, async () => {
+    try {
+      const adminSb = createAdminClient();
     const { data: cfgRows } = await adminSb
       .from("system_config")
       .select("key, value")
@@ -390,32 +392,35 @@ async function loadPublishedExternalCourse(language: string): Promise<CourseWith
       deleted_at: null,
       modules,
     } as unknown as CourseWithModules;
-  } catch (err) {
-    console.warn("Failed to load published external course:", err);
-    return null;
-  }
+    } catch (err) {
+      console.warn("Failed to load published external course:", err);
+      return null;
+    }
+  });
 }
 
 export async function loadCourseByLanguage(
   language: string
 ): Promise<LoadCourseResult> {
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  let sequentialUnlockEnabled = true;
-  try {
-    const adminSb = createAdminClient();
-    const { data: seqRow } = await adminSb
-      .from("system_config")
-      .select("value")
-      .eq("key", "course_sequential_unlock")
-      .maybeSingle();
-    if (seqRow && seqRow.value !== undefined && seqRow.value !== null) {
-      sequentialUnlockEnabled = String(seqRow.value).toLowerCase() !== "false";
-    }
-  } catch {}
+  const [authRes, sequentialUnlockEnabled] = await Promise.all([
+    supabase.auth.getUser(),
+    getCached("course:sequential_unlock_flag", 30_000, async () => {
+      try {
+        const adminSb = createAdminClient();
+        const { data: seqRow } = await adminSb
+          .from("system_config")
+          .select("value")
+          .eq("key", "course_sequential_unlock")
+          .maybeSingle();
+        if (seqRow && seqRow.value !== undefined && seqRow.value !== null) {
+          return String(seqRow.value).toLowerCase() !== "false";
+        }
+      } catch {}
+      return true;
+    }),
+  ]);
+  const user = authRes.data.user;
 
   if (!user) {
     return { course: null, sequentialUnlockEnabled };

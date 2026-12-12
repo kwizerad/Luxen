@@ -2907,7 +2907,7 @@ const rw: Record<string, string> = {
   "examCenter": "Ibizamini",
   "instantStart": "Bitangira ako kanya",
   "groupChallenge": "Ikizamini cy'Itsinda",
-  "resultsAnalytics": "Imitsindire",
+  "resultsAnalytics": "Ibisubizo",
   "systemPreferences": "Igenamiterere",
   "trafficSignsCatalog": "Ibyapa by'Umuhanda",
   "examsPausedByAdmin": "Ibizamini Bihagaritswe By'agateganyo",

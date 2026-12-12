@@ -72,8 +72,8 @@ function validateContactInput(body: Record<string, unknown>) {
   const rawPhone =
     typeof body.phone_number === "string" ? body.phone_number.trim().slice(0, 24) : "";
   const digits = rawPhone.replace(/\D/g, "");
-  if (!rawPhone || rawPhone.length < 7 || !PHONE_CHARS_REGEX.test(rawPhone) || digits.length < 7) {
-    return { error: "A valid Phone number is required (at least 7 digits)" } as const;
+  if (!rawPhone || rawPhone.length < 3 || !PHONE_CHARS_REGEX.test(rawPhone) || digits.length < 3) {
+    return { error: "A valid Phone number is required (at least 3 digits)" } as const;
   }
 
   const rawEmail = typeof body.email === "string" ? body.email.trim().slice(0, 160) : "";
@@ -88,12 +88,29 @@ function validateContactInput(body: Record<string, unknown>) {
   } as const;
 }
 
-function hasContactReadAccess(user: PermUser) {
-  return isPrimaryAdmin(user) || canRead(user, "students") || canRead(user, "notifications");
+function hasCustomPermissionsMap(user: PermUser): boolean {
+  const perms = user?.user_metadata?.permissions;
+  return Boolean(perms && typeof perms === "object" && Object.keys(perms).length > 0);
 }
 
-function hasContactWriteAccess(user: PermUser) {
-  return isPrimaryAdmin(user) || canWrite(user, "students") || canWrite(user, "notifications");
+function hasContactReadAccess(user: PermUser, isAdminUser: boolean) {
+  if (!isAdminUser) return false;
+  if (isPrimaryAdmin(user) || !hasCustomPermissionsMap(user)) return true;
+  return (
+    canRead(user, "students") ||
+    canRead(user, "notifications") ||
+    canRead(user, "settings")
+  );
+}
+
+function hasContactWriteAccess(user: PermUser, isAdminUser: boolean) {
+  if (!isAdminUser) return false;
+  if (isPrimaryAdmin(user) || !hasCustomPermissionsMap(user)) return true;
+  return (
+    canWrite(user, "students") ||
+    canWrite(user, "notifications") ||
+    canWrite(user, "settings")
+  );
 }
 
 export async function GET(request: NextRequest) {
@@ -102,7 +119,7 @@ export async function GET(request: NextRequest) {
     if (!user) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
-    if (!isAdminUser || !hasContactReadAccess(user as PermUser)) {
+    if (!hasContactReadAccess(user as PermUser, isAdminUser)) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
@@ -111,15 +128,20 @@ export async function GET(request: NextRequest) {
       readAdminContacts(),
       adminClient
         .from("user_profiles")
-        .select("id, full_name, first_name, last_name, username, email, phone_number, role, updated_at")
-        .not("phone_number", "is", null)
-        .neq("phone_number", "")
+        .select("id, full_name, first_name, last_name, username, email, phone_number, phone, role, updated_at")
+        .or("phone_number.not.is.null,phone.not.is.null")
         .order("updated_at", { ascending: false }),
     ]);
 
     const studentContacts: StudentPhoneContactRecord[] = (profilesRes.data || [])
-      .filter((p: any) => typeof p.phone_number === "string" && p.phone_number.trim().length > 0)
-      .map((p: any) => ({
+      .map((p: any) => {
+        const resolvedPhone =
+          (typeof p.phone_number === "string" ? p.phone_number.trim() : "") ||
+          (typeof p.phone === "string" ? p.phone.trim() : "");
+        return { p, resolvedPhone };
+      })
+      .filter(({ resolvedPhone }) => resolvedPhone.length > 0)
+      .map(({ p, resolvedPhone }) => ({
         id: p.id,
         full_name:
           p.full_name?.trim() ||
@@ -129,7 +151,7 @@ export async function GET(request: NextRequest) {
           "Student",
         username: p.username || null,
         email: p.email || null,
-        phone_number: p.phone_number.trim(),
+        phone_number: resolvedPhone,
         role: p.role || "Student",
         updated_at: p.updated_at || null,
       }));
@@ -150,7 +172,7 @@ export async function POST(request: NextRequest) {
     if (!user) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
-    if (!isAdminUser || !hasContactWriteAccess(user as PermUser)) {
+    if (!hasContactWriteAccess(user as PermUser, isAdminUser)) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
@@ -191,7 +213,7 @@ export async function PATCH(request: NextRequest) {
     if (!user) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
-    if (!isAdminUser || !hasContactWriteAccess(user as PermUser)) {
+    if (!hasContactWriteAccess(user as PermUser, isAdminUser)) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
@@ -240,7 +262,7 @@ export async function DELETE(request: NextRequest) {
     if (!user) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
-    if (!isAdminUser || !hasContactWriteAccess(user as PermUser)) {
+    if (!hasContactWriteAccess(user as PermUser, isAdminUser)) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 

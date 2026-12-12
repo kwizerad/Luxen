@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAuthUserFromRequest } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 export const dynamic = "force-dynamic";
@@ -14,13 +13,8 @@ export interface PublicDirectoryContact {
   updated_at: string | null;
 }
 
-export async function GET(request: NextRequest) {
+export async function GET(_request: NextRequest) {
   try {
-    const user = await getAuthUserFromRequest(request);
-    if (!user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
     const adminSupabase = createAdminClient();
     const { data, error } = await adminSupabase
       .from("system_config")
@@ -31,7 +25,7 @@ export async function GET(request: NextRequest) {
     if (error || !data?.value) {
       return NextResponse.json(
         { contacts: [] },
-        { headers: { "Cache-Control": "no-store" } }
+        { headers: { "Cache-Control": "no-store, no-cache, must-revalidate" } }
       );
     }
 
@@ -41,8 +35,8 @@ export async function GET(request: NextRequest) {
       if (Array.isArray(parsed)) {
         contacts = parsed
           .filter((item) => item && item.full_name && item.phone_number)
-          .map((item) => ({
-            id: String(item.id || ""),
+          .map((item, index) => ({
+            id: String(item.id || `dir_${index}`),
             full_name: String(item.full_name).trim(),
             phone_number: String(item.phone_number).trim(),
             email: item.email ? String(item.email).trim() : null,
@@ -55,7 +49,7 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json(
       { contacts },
-      { headers: { "Cache-Control": "no-store" } }
+      { headers: { "Cache-Control": "no-store, no-cache, must-revalidate" } }
     );
   } catch (error) {
     const message =

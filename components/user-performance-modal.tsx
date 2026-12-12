@@ -9,7 +9,7 @@ import { TrendingUp, TrendingDown, Clock, Trophy, Target, Calendar, ChevronRight
 import { toast } from "sonner";
 import { Loader2 } from "lucide-react";
 import type { ExamAttempt } from "@/lib/database.types";
-import { getExamResultLanguageName } from "@/lib/exam-settings";
+import { getExamLanguageBadgeMeta, getExamResultLanguageName } from "@/lib/exam-settings";
 
 interface UserPerformanceModalProps {
   open: boolean;
@@ -293,15 +293,30 @@ export function UserPerformanceModal({ open, onOpenChange, user }: UserPerforman
                   <p className="text-muted-foreground text-center py-4">No exam attempts yet</p>
                 ) : (
                   <div className="space-y-3">
-                    {stats.recentAttempts.map((attempt) => (
+                    {stats.recentAttempts.map((attempt) => {
+                      const langMeta = getExamLanguageBadgeMeta(attempt);
+                      return (
                       <div
                         key={attempt.id}
                         className="flex items-center justify-between p-3 border rounded-lg hover:bg-secondary/50 transition-colors cursor-pointer"
                         onClick={() => fetchAttemptDetails(attempt)}
                       >
-                        <div className="flex items-center gap-3">
-                          <div className="text-sm">
-                            <p className="font-medium">{getExamResultLanguageName(attempt)}</p>
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="text-sm min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <p className="font-medium truncate">{getExamResultLanguageName(attempt)}</p>
+                              <span
+                                className={`inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold border ${
+                                  langMeta.isExplicit && langMeta.label
+                                    ? "border-primary/30 bg-primary/10 text-primary"
+                                    : "border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                                }`}
+                              >
+                                {langMeta.isExplicit && langMeta.label
+                                  ? `${langMeta.code} · ${langMeta.label}`
+                                  : "Unlabeled"}
+                              </span>
+                            </div>
                             <p className="text-muted-foreground">
                               {new Date(attempt.started_at).toLocaleDateString()} • {formatTime(attempt.duration_seconds)}
                             </p>
@@ -320,7 +335,8 @@ export function UserPerformanceModal({ open, onOpenChange, user }: UserPerforman
                           <ChevronRight className="h-4 w-4 text-muted-foreground" />
                         </div>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </CardContent>
@@ -430,8 +446,26 @@ export function UserPerformanceModal({ open, onOpenChange, user }: UserPerforman
             <DialogContent className="max-w-2xl max-h-[80vh] overflow-y-auto">
               <DialogHeader>
                 <DialogTitle>Exam Details</DialogTitle>
-                <DialogDescription>
-                  {getExamResultLanguageName(selectedAttempt)} - {new Date(selectedAttempt.started_at).toLocaleDateString()}
+                <DialogDescription className="flex items-center gap-2 flex-wrap">
+                  <span>
+                    {getExamResultLanguageName(selectedAttempt)} - {new Date(selectedAttempt.started_at).toLocaleDateString()}
+                  </span>
+                  {(() => {
+                    const detailLangMeta = getExamLanguageBadgeMeta(selectedAttempt);
+                    return (
+                      <span
+                        className={`inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold border ${
+                          detailLangMeta.isExplicit && detailLangMeta.label
+                            ? "border-primary/30 bg-primary/10 text-primary"
+                            : "border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                        }`}
+                      >
+                        {detailLangMeta.isExplicit && detailLangMeta.label
+                          ? `${detailLangMeta.code} · ${detailLangMeta.label}`
+                          : "Unlabeled"}
+                      </span>
+                    );
+                  })()}
                 </DialogDescription>
               </DialogHeader>
               

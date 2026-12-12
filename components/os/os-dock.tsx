@@ -4,10 +4,8 @@ import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Compass,
-  BookOpen,
   FileText,
   Car,
-  BarChart3,
   Settings,
   Sparkles,
   Phone,
@@ -15,7 +13,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { useLanguage } from "@/lib/language-context";
-import { AgoraIcon } from "@/components/ui/agora-icon";
+import { AgoraIcon, CoursesIcon, ResultsIcon } from "@/components/ui/agora-icon";
 import { useServiceVisibilityManager } from "@/hooks/useServiceVisibilityManager";
 import { usePendingFriendRequests } from "@/hooks/usePendingFriendRequests";
 import { useNavoLeagueStudentStatus } from "@/hooks/use-navo-league-enabled";
@@ -33,6 +31,7 @@ interface DockItem {
   icon: React.ComponentType<{ className?: string }>;
   color: string;
   fullBleedIcon?: boolean;
+  fullBleedBg?: string;
   badge?: string | number;
 }
 
@@ -100,8 +99,10 @@ export function OSDock({ activeView, navigate, onOpenSpotlight }: OSDockProps) {
       id: "course",
       view: "course",
       title: getLabel("courses", getLabel("courseStudioNav", "Courses")),
-      icon: BookOpen,
-      color: "from-emerald-500 to-teal-600",
+      icon: CoursesIcon,
+      color: "from-white to-zinc-100",
+      fullBleedIcon: true,
+      fullBleedBg: "bg-white ring-1 ring-black/10 dark:ring-white/15",
     },
     {
       id: "exams",
@@ -129,8 +130,9 @@ export function OSDock({ activeView, navigate, onOpenSpotlight }: OSDockProps) {
       view: "classmates",
       title: "Agora",
       icon: AgoraIcon,
-      color: "from-[#121D36] to-[#0D1528]",
+      color: "from-[#1E3B56] to-[#12263A]",
       fullBleedIcon: true,
+      fullBleedBg: "bg-[#1E3B56]",
       badge:
         pendingFriendRequests > 0
           ? pendingFriendRequests > 99
@@ -148,9 +150,11 @@ export function OSDock({ activeView, navigate, onOpenSpotlight }: OSDockProps) {
     {
       id: "results",
       view: "results",
-      title: getLabel("resultsAnalytics", "Performance"),
-      icon: BarChart3,
-      color: "from-rose-500 to-red-600",
+      title: getLabel("resultsAnalytics", "Results"),
+      icon: ResultsIcon,
+      color: "from-[#2D6846] to-[#1D472E]",
+      fullBleedIcon: true,
+      fullBleedBg: "bg-[#2D6846]",
     },
     {
       id: "settings",
@@ -232,7 +236,7 @@ export function OSDock({ activeView, navigate, onOpenSpotlight }: OSDockProps) {
                 aria-label={item.title}
                 onClick={(e) => handleNavClick(item, e)}
                 className={`relative w-10 h-10 sm:w-11 sm:h-11 rounded-xl flex items-center justify-center ${
-                  item.fullBleedIcon ? "bg-[#121D36] overflow-hidden" : `bg-gradient-to-br ${item.color}`
+                  item.fullBleedIcon ? `${item.fullBleedBg || "bg-[#1E3B56]"} overflow-hidden` : `bg-gradient-to-br ${item.color}`
                 } text-white shadow-md transition-transform duration-150 hover:-translate-y-1 hover:scale-105 active:scale-95 cursor-pointer`}
               >
                 {item.fullBleedIcon ? (

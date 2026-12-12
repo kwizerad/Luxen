@@ -46,16 +46,21 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { authFetch } from "@/lib/e2e-crypto";
-import type {
-  NavoLeagueAdminStudentRow,
-  NavoLeagueConfig,
-  NavoLeagueLeaderboardEntry,
+import {
+  getCurrentKigaliMonthStartIso,
+  getDefaultNavoLeagueInviteMessage,
+  getParticipationPeriodState,
+  type NavoLeagueAdminStudentRow,
+  type NavoLeagueConfig,
+  type NavoLeagueLeaderboardEntry,
+  type NavoLeaguePeriodState,
 } from "@/lib/navo-league";
 
 type StudentFilter = "all" | "qualified" | "in_progress" | "winners";
 
 interface AdminWorkspaceResponse {
   config: NavoLeagueConfig;
+  period?: NavoLeaguePeriodState;
   serverNow: string;
   students: NavoLeagueAdminStudentRow[];
   leaderboard: NavoLeagueLeaderboardEntry[];
@@ -104,6 +109,9 @@ export function AdminNavoLeagueView() {
   const [seasonName, setSeasonName] = useState("Navo League Championship");
   const [requiredCourses, setRequiredCourses] = useState(6);
   const [requiredDays, setRequiredDays] = useState(6);
+  const [qualificationMonths, setQualificationMonths] = useState(1);
+  const [periodStartLocal, setPeriodStartLocal] = useState("");
+  const [customMessage, setCustomMessage] = useState("");
   const [scheduledLocal, setScheduledLocal] = useState("");
   const [questionCount, setQuestionCount] = useState(20);
   const [durationMinutes, setDurationMinutes] = useState(20);
@@ -133,6 +141,11 @@ export function AdminNavoLeagueView() {
       setSeasonName(data.config.seasonName || "Navo League Championship");
       setRequiredCourses(Number(data.config.requiredCourses || 6));
       setRequiredDays(Number(data.config.requiredDays || 6));
+      setQualificationMonths(Math.max(1, Number(data.config.qualificationMonths || 1)));
+      setPeriodStartLocal(
+        isoToLocalDatetimeInput(data.config.periodStartAt || data.period?.periodStartAt)
+      );
+      setCustomMessage(data.config.customMessage || "");
       setScheduledLocal(isoToLocalDatetimeInput(data.config.scheduledAt));
       setQuestionCount(Number(data.config.questionCount || 20));
       setDurationMinutes(Number(data.config.durationMinutes || 20));
@@ -178,6 +191,13 @@ export function AdminNavoLeagueView() {
         throw new Error("Invalid scheduled date and time");
       }
 
+      const periodStartAt = periodStartLocal.trim()
+        ? localDatetimeInputToIso(periodStartLocal)
+        : null;
+      if (periodStartLocal.trim() && !periodStartAt) {
+        throw new Error("Invalid qualification period start date");
+      }
+
       const res = await authFetch("/api/admin/navo-league", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
@@ -186,6 +206,12 @@ export function AdminNavoLeagueView() {
           seasonName: seasonName.trim() || "Navo League Championship",
           requiredCourses: Math.max(1, Math.min(50, Math.round(Number(requiredCourses) || 6))),
           requiredDays: Math.max(1, Math.min(365, Math.round(Number(requiredDays) || 6))),
+          qualificationMonths: Math.max(
+            1,
+            Math.min(24, Math.round(Number(qualificationMonths) || 1))
+          ),
+          ...(periodStartAt ? { periodStartAt } : {}),
+          customMessage: customMessage.trim() || null,
           scheduledAt,
           questionCount: Math.max(5, Math.min(50, Math.round(Number(questionCount) || 20))),
           durationMinutes: Math.max(5, Math.min(180, Math.round(Number(durationMinutes) || 20))),
@@ -390,6 +416,21 @@ export function AdminNavoLeagueView() {
     adminUnlocked: 0,
   };
   const leaderboard = workspace?.leaderboard || [];
+  const draftPeriodStartIso =
+    localDatetimeInputToIso(periodStartLocal) ||
+    workspace?.config?.periodStartAt ||
+    workspace?.period?.periodStartAt ||
+    getCurrentKigaliMonthStartIso();
+  const previewPeriod = getParticipationPeriodState({
+    qualificationMonths,
+    periodStartAt: draftPeriodStartIso,
+  });
+  const defaultInvitePreview = getDefaultNavoLeagueInviteMessage("English", {
+    seasonName: seasonName.trim() || "Navo League Championship",
+    requiredCourses,
+    requiredDays,
+    qualificationMonths,
+  });
 
   return (
     <div className="space-y-6">
@@ -400,11 +441,26 @@ export function AdminNavoLeagueView() {
             <Trophy className="h-5 w-5" />
           </div>
           <div>
-            <h1 className="text-xl sm:text-2xl font-bold text-[var(--admin-text)] tracking-tight">
-              Navo League Workspace
-            </h1>
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-xl sm:text-2xl font-bold text-[var(--admin-text)] tracking-tight">
+                Navo League Workspace
+              </h1>
+              <span
+                className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border ${
+                  previewPeriod.isEnded
+                    ? "bg-rose-500/10 text-rose-500 border-rose-500/30"
+                    : "bg-emerald-500/10 text-emerald-500 border-emerald-500/30"
+                }`}
+              >
+                {previewPeriod.isEnded
+                  ? `Participation Ended · ${new Date(previewPeriod.periodEndAt).toLocaleDateString()}`
+                  : `${previewPeriod.qualificationMonths}-Month Window · Ends ${new Date(
+                      previewPeriod.periodEndAt
+                    ).toLocaleDateString()}`}
+              </span>
+            </div>
             <p className="text-xs sm:text-sm text-[var(--admin-muted)]">
-              Configure qualification thresholds, competition date &amp; time, review student progress, and manage winners.
+              Configure qualification thresholds, month period cutoff, dashboard invitation message, and manage winners.
             </p>
           </div>
         </div>
@@ -658,6 +714,100 @@ export function AdminNavoLeagueView() {
                 required
               />
             </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="nl-months" className="text-xs font-semibold">
+              Qualification Period (Months)
+            </Label>
+            <Input
+              id="nl-months"
+              type="number"
+              min={1}
+              max={24}
+              value={qualificationMonths}
+              onChange={(e) => setQualificationMonths(Number(e.target.value))}
+              required
+            />
+            <p className="text-[11px] text-[var(--admin-muted)]">
+              Defaults to 1 month. Participation ends automatically when the month period ends.
+            </p>
+          </div>
+
+          <div className="space-y-1.5 md:col-span-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Label htmlFor="nl-period-start" className="text-xs font-semibold flex items-center gap-1.5">
+                <Clock className="h-3.5 w-3.5 text-emerald-500" />
+                <span>Qualification Period Start</span>
+              </Label>
+              <div className="flex items-center gap-3 text-[11px] font-semibold">
+                <button
+                  type="button"
+                  onClick={() => setPeriodStartLocal(isoToLocalDatetimeInput(getCurrentKigaliMonthStartIso()))}
+                  className="text-[var(--admin-accent)] hover:underline cursor-pointer"
+                >
+                  Start of This Month
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPeriodStartLocal(isoToLocalDatetimeInput(new Date().toISOString()))}
+                  className="text-emerald-500 hover:underline cursor-pointer"
+                >
+                  Restart From Now
+                </button>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+              <Input
+                id="nl-period-start"
+                type="datetime-local"
+                value={periodStartLocal}
+                onChange={(e) => setPeriodStartLocal(e.target.value)}
+              />
+              <div
+                className={`px-3 py-2 rounded-lg border text-xs flex items-center justify-between gap-2 ${
+                  previewPeriod.isEnded
+                    ? "border-rose-500/30 bg-rose-500/10 text-rose-500"
+                    : "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                }`}
+              >
+                <span className="font-semibold">
+                  {previewPeriod.isEnded ? "Participation Ended" : "Period Ends"}:
+                </span>
+                <span className="font-mono tabular-nums">
+                  {new Date(previewPeriod.periodEndAt).toLocaleString()}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-1.5 md:col-span-2 lg:col-span-4">
+            <div className="flex items-center justify-between gap-2">
+              <Label htmlFor="nl-custom-msg" className="text-xs font-semibold">
+                Dashboard Invitation Message (Optional)
+              </Label>
+              {customMessage.trim() && (
+                <button
+                  type="button"
+                  onClick={() => setCustomMessage("")}
+                  className="text-[11px] font-semibold text-[var(--admin-accent)] hover:underline cursor-pointer"
+                >
+                  Reset to Default Message
+                </button>
+              )}
+            </div>
+            <textarea
+              id="nl-custom-msg"
+              rows={2}
+              maxLength={320}
+              value={customMessage}
+              onChange={(e) => setCustomMessage(e.target.value)}
+              placeholder={defaultInvitePreview}
+              className="flex min-h-[68px] w-full rounded-md border border-[var(--admin-border)] bg-[var(--admin-input-bg)] px-3 py-2 text-xs text-[var(--admin-text)] placeholder:text-[var(--admin-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--admin-accent)]"
+            />
+            <p className="text-[11px] text-[var(--admin-muted)]">
+              Displayed on the student Dashboard &amp; notification asking users to join Navo League when ON. Leave blank to show the localized default message above.
+            </p>
           </div>
         </div>
 

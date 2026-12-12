@@ -4,7 +4,6 @@ import { useEffect, useState, useMemo } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Search,
-  BookOpen,
   FileText,
   Settings,
   Trophy,
@@ -13,7 +12,7 @@ import {
   Languages,
   Phone,
 } from "lucide-react";
-import { AgoraIcon } from "@/components/ui/agora-icon";
+import { AgoraIcon, CoursesIcon, ResultsIcon } from "@/components/ui/agora-icon";
 import { useAuth } from "@/lib/auth-context";
 import { useNavoLeagueStudentStatus } from "@/hooks/use-navo-league-enabled";
 import { useLanguage } from "@/lib/language-context";
@@ -21,12 +20,19 @@ import { useLanguage } from "@/lib/language-context";
 const AgoraGlyph = ({ className }: { className?: string }) => (
   <AgoraIcon variant="glyph" className={className} />
 );
+const CoursesGlyph = ({ className }: { className?: string }) => (
+  <CoursesIcon variant="glyph" className={className} />
+);
+const ResultsGlyph = ({ className }: { className?: string }) => (
+  <ResultsIcon variant="glyph" className={className} />
+);
 
 interface SpotlightItem {
   id: string;
   title: string;
   category: "Apps" | "Courses" | "Exams" | "System";
   icon: React.ComponentType<{ className?: string }>;
+  fullBleedIcon?: boolean;
   action: () => void;
   shortcut?: string;
   badge?: string;
@@ -109,7 +115,8 @@ export function OSSpotlight({ isOpen, onClose, navigate }: OSSpotlightProps) {
       id: "app-course",
       title: t("courses") || loc("Amasomo", "Cours & Leçons", "Courses & Lessons"),
       category: appsLabel as SpotlightItem["category"],
-      icon: BookOpen,
+      icon: CoursesGlyph,
+      fullBleedIcon: true,
       action: () => {
         navigate("course");
         onClose();
@@ -171,6 +178,7 @@ export function OSSpotlight({ isOpen, onClose, navigate }: OSSpotlightProps) {
       title: loc("Agora — Abo Mwigana n'Inshuti", "Agora — Camarades d'étude", "Agora — Classmates & Study"),
       category: appsLabel as SpotlightItem["category"],
       icon: AgoraGlyph,
+      fullBleedIcon: true,
       action: () => {
         navigate("classmates");
         onClose();
@@ -180,9 +188,10 @@ export function OSSpotlight({ isOpen, onClose, navigate }: OSSpotlightProps) {
     },
     {
       id: "app-results",
-      title: t("resultsAnalytics") || loc("Imitsindire n'Amateka", "Analyses & Historique", "Performance Analytics & History"),
+      title: t("resultsAnalytics") || loc("Ibisubizo n'Amateka", "Résultats & Historique", "Results & History"),
       category: systemLabel as SpotlightItem["category"],
-      icon: Trophy,
+      icon: ResultsGlyph,
+      fullBleedIcon: true,
       action: () => {
         navigate("results");
         onClose();
@@ -343,15 +352,21 @@ export function OSSpotlight({ isOpen, onClose, navigate }: OSSpotlightProps) {
                       }`}
                     >
                       <div className="flex items-center gap-3 min-w-0">
-                        <div
-                          className={`p-2 rounded-lg ${
-                            isSelected
-                              ? "bg-primary-foreground/20 text-primary-foreground"
-                              : "bg-muted dark:bg-white/5 text-muted-foreground dark:text-zinc-400 border border-border/60 dark:border-white/10"
-                          }`}
-                        >
-                          <Icon className="w-4 h-4 shrink-0" />
-                        </div>
+                        {item.fullBleedIcon ? (
+                          <div className="w-8 h-8 rounded-lg overflow-hidden shrink-0 ring-1 ring-black/10 dark:ring-white/15">
+                            <Icon className="w-full h-full" />
+                          </div>
+                        ) : (
+                          <div
+                            className={`p-2 rounded-lg ${
+                              isSelected
+                                ? "bg-primary-foreground/20 text-primary-foreground"
+                                : "bg-muted dark:bg-white/5 text-muted-foreground dark:text-zinc-400 border border-border/60 dark:border-white/10"
+                            }`}
+                          >
+                            <Icon className="w-4 h-4 shrink-0" />
+                          </div>
+                        )}
                         <div className="truncate">
                           <p className="text-sm font-medium truncate">{item.title}</p>
                           <p

@@ -1,6 +1,6 @@
 "use client";
 
-import { motion, AnimatePresence } from "framer-motion";
+import { motion } from "framer-motion";
 import { useEffect, type ReactNode } from "react";
 
 interface ViewTransitionProps {
@@ -14,17 +14,14 @@ export function ViewTransition({ viewKey, children }: ViewTransitionProps) {
   }, [viewKey]);
 
   return (
-    <AnimatePresence mode="wait" initial={false}>
-      <motion.div
-        key={viewKey}
-        initial={{ opacity: 0, y: 3 }}
-        animate={{ opacity: 1, y: 0 }}
-        exit={{ opacity: 0 }}
-        transition={{ duration: 0.12, ease: [0.16, 1, 0.3, 1] }}
-        className="w-full h-full min-h-0 flex-1 flex flex-col transform-gpu will-change-transform"
-      >
-        {children}
-      </motion.div>
-    </AnimatePresence>
+    <motion.div
+      key={viewKey}
+      initial={{ opacity: 0.92, y: 2 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.08, ease: [0.16, 1, 0.3, 1] }}
+      className="w-full h-full min-h-0 flex-1 flex flex-col transform-gpu"
+    >
+      {children}
+    </motion.div>
   );
 }

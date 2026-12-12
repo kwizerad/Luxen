@@ -8,6 +8,7 @@ export interface OSWindowProps {
   title: string;
   subtitle?: string;
   icon?: React.ComponentType<{ className?: string }>;
+  fullBleedIcon?: boolean;
   onClose?: () => void;
   onMinimize?: () => void;
   children: React.ReactNode;
@@ -19,6 +20,7 @@ export function OSWindow({
   title,
   subtitle,
   icon: Icon = Compass,
+  fullBleedIcon = false,
   onClose,
   onMinimize,
   children,
@@ -64,9 +66,15 @@ export function OSWindow({
         >
           {/* Left: App Icon + Title / Subtitle */}
           <div className="flex items-center gap-2.5 min-w-0 max-w-[70%]">
-            <div className="w-6 h-6 rounded-md bg-emerald-500/15 border border-emerald-500/25 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
-              <Icon className="w-3.5 h-3.5" />
-            </div>
+            {fullBleedIcon ? (
+              <div className="w-6 h-6 rounded-md overflow-hidden shrink-0 ring-1 ring-black/10 dark:ring-white/15">
+                <Icon className="w-full h-full" />
+              </div>
+            ) : (
+              <div className="w-6 h-6 rounded-md bg-emerald-500/15 border border-emerald-500/25 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                <Icon className="w-3.5 h-3.5" />
+              </div>
+            )}
             <div className="flex items-baseline gap-2 min-w-0">
               <span className="font-bold text-xs sm:text-[13px] text-foreground tracking-tight truncate">
                 {title}

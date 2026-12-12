@@ -50,14 +50,17 @@ import { studentCache } from "@/lib/student-cache";
 import {
   getBrowserExamRecordsAsync,
   getBrowserExamQuestions,
+  saveBrowserExamAttempt,
   type BrowserExamRecord,
 } from "@/lib/browser-exam-history";
 import { collectMissedQuestionsForUser } from "@/lib/missed-questions-practice";
 import {
+  getExamLanguageBadgeMeta,
   getExamResultLanguageName,
   inferCanonicalLanguageFromQuestions,
   normalizeCanonicalExamLanguage,
   resolveExplicitExamLanguage,
+  type CanonicalExamLanguage,
 } from "@/lib/exam-settings";
 import type { ExamAttempt, ExamQuestion, ExamAnswer } from "@/lib/database.types";
 
@@ -73,6 +76,7 @@ interface ExamAttemptWithAnswers extends ExamAttempt {
 
 type HistoryTab = "all" | "ongoing" | "individual" | "group" | "module";
 type OutcomeFilter = "all" | "passed" | "failed" | "void" | "cheating";
+type LanguageFilter = "all" | CanonicalExamLanguage;
 type DateFilter = "all" | "today" | "week" | "month" | "older";
 type SortOption = "date_desc" | "date_asc" | "score_desc" | "score_asc" | "duration_desc" | "duration_asc";
 type GroupByOption = "none" | "date" | "category" | "outcome" | "type";
@@ -233,7 +237,13 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
     challengeLangs?: Map<string, string>
   ): ExamAttemptWithAnswers[] =>
     (list || []).map((att) => {
-      if (att.is_module) return att;
+      if (att.is_module) {
+        const modExplicit = resolveExplicitExamLanguage({
+          exam_language: (att as any).exam_language,
+          is_module: true,
+        });
+        return modExplicit ? { ...att, exam_language: modExplicit } : att;
+      }
       const chLang = att.challenge_id ? challengeLangs?.get(att.challenge_id) : undefined;
       const explicitLang = resolveExplicitExamLanguage({
         exam_language: (att as any).exam_language,
@@ -262,6 +272,7 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
   // Filter States
   const [activeTab, setActiveTab] = useState<HistoryTab>("all");
   const [outcomeFilter, setOutcomeFilter] = useState<OutcomeFilter>("all");
+  const [languageFilter, setLanguageFilter] = useState<LanguageFilter>("all");
   const [dateFilter, setDateFilter] = useState<DateFilter>("all");
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
   const [sortBy, setSortBy] = useState<SortOption>("date_desc");
@@ -274,6 +285,7 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
   const [selectedAttempt, setSelectedAttempt] = useState<ExamAttemptWithAnswers | null>(null);
   const [questions, setQuestions] = useState<ExamQuestion[]>([]);
   const [loadingReviewQuestions, setLoadingReviewQuestions] = useState(false);
+  const [changingReviewLanguage, setChangingReviewLanguage] = useState(false);
   const [missedQuestionsCount, setMissedQuestionsCount] = useState(0);
   const [hoveredAttemptCard, setHoveredAttemptCard] = useState<{
     attemptId: string;
@@ -282,6 +294,7 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
     cursorX: number;
     cursorY: number;
     fileName: string;
+    languageBadgeText: string;
     statusLabel: string;
     statusColorClass: string;
     fractionLabel: string;
@@ -535,10 +548,42 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
           }
         }
 
+        const rawModuleRows =
+          moduleRes.status === "fulfilled" && moduleRes.value.data
+            ? moduleRes.value.data
+            : [];
+
+        for (const att of rawModuleRows) {
+          const bRec = browserRecordById.get(att.id);
+          const bInferred = bRec ? inferCanonicalLanguageFromQuestions(bRec.questions) : null;
+          const bExplicit = bRec ? resolveExplicitExamLanguage({ exam_language: bRec.attempt.exam_language, is_module: true }) : null;
+          const dbExplicit = resolveExplicitExamLanguage({
+            exam_language: att.exam_language,
+            language: att.language,
+            is_module: true,
+          });
+          const nonRwMod =
+            (bInferred && bInferred !== "Kinyarwanda" ? bInferred : null) ||
+            (bExplicit && bExplicit !== "Kinyarwanda" ? bExplicit : null) ||
+            (dbExplicit && dbExplicit !== "Kinyarwanda" ? dbExplicit : null);
+          const chosenMod = nonRwMod || bInferred || bExplicit || dbExplicit;
+          if (chosenMod) {
+            resolvedAttemptLangMap.set(att.id, chosenMod);
+          }
+          if (!nonRwMod && !bInferred && !seenInspectIds.has(att.id)) {
+            seenInspectIds.add(att.id);
+            attemptsToInspectQuestions.push({
+              id: att.id,
+              answers: att.answers,
+              needsConfirmation: Boolean(chosenMod),
+            });
+          }
+        }
+
         // Also inspect browser-only attempts that lack saved questions & explicit English/French
         for (const rec of browserRecords) {
           const bAtt = rec?.attempt;
-          if (!bAtt?.id || bAtt.is_module || seenInspectIds.has(bAtt.id)) continue;
+          if (!bAtt?.id || seenInspectIds.has(bAtt.id)) continue;
           const bInferred = inferCanonicalLanguageFromQuestions(rec.questions);
           const bExplicit = resolveExplicitExamLanguage(bAtt);
           if (!bInferred && (!bExplicit || bExplicit === "Kinyarwanda")) {
@@ -658,12 +703,18 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
 
                 const rawModAnswers = Array.isArray(att.answers) ? att.answers : [];
                 const hasModAnsweredAny = rawModAnswers.some((a: any) => Boolean(a?.selected_answer));
+                const modResolvedLang = resolveExplicitExamLanguage({
+                  exam_language: resolvedAttemptLangMap.get(att.id) || att.exam_language,
+                  language: att.language,
+                  is_module: true,
+                });
 
                 return {
                   id: att.id,
                   user_id: att.user_id,
                   category_id: att.module_id || "module",
                   category_name: examTypeLabel,
+                  exam_language: modResolvedLang || null,
                   started_at: att.started_at,
                   completed_at: att.completed_at || att.created_at || att.started_at,
                   duration_seconds: att.duration_seconds || 0,
@@ -687,9 +738,9 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
           const isSoloCh = Boolean(rawChId && soloChallengeIds.has(rawChId));
           const effectiveGroupChallengeId = isSoloCh ? null : rawChId;
           const chLang = rawChId ? challengeLangMap.get(rawChId) : undefined;
-          const inferredQ = !isMod ? inferCanonicalLanguageFromQuestions(rec.questions) : null;
+          const inferredQ = inferCanonicalLanguageFromQuestions(rec.questions);
           const resolvedDbLang = resolvedAttemptLangMap.get(att.id);
-          const bExplicit = !isMod ? resolveExplicitExamLanguage(att) : null;
+          const bExplicit = resolveExplicitExamLanguage(att);
           const chNorm = chLang ? normalizeCanonicalExamLanguage(chLang) : null;
           const effectiveLang =
             (inferredQ && inferredQ !== "Kinyarwanda" ? inferredQ : null) ||
@@ -712,7 +763,7 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
           return {
             ...(att as ExamAttemptWithAnswers),
             category_name: displayName,
-            exam_language: isMod ? null : effectiveLang || null,
+            exam_language: effectiveLang || null,
             answers: Array.isArray(att.answers) ? att.answers : [],
             correct_answers: att.correct_answers ?? 0,
             score_percentage: att.score_percentage ?? 0,
@@ -730,7 +781,6 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
             const existingExplicit = resolveExplicitExamLanguage(existing);
             const nextExplicit = resolveExplicitExamLanguage(item);
             const shouldUpgradeLang =
-              !existing.is_module &&
               nextExplicit &&
               (!existingExplicit ||
                 (existingExplicit === "Kinyarwanda" &&
@@ -741,10 +791,12 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
                 ...existing,
                 challenge_id: existing.challenge_id || item.challenge_id,
                 ...(shouldUpgradeLang
-                  ? {
-                      category_name: item.category_name,
-                      exam_language: item.exam_language,
-                    }
+                  ? existing.is_module
+                    ? { exam_language: item.exam_language }
+                    : {
+                        category_name: item.category_name,
+                        exam_language: item.exam_language,
+                      }
                   : {}),
               });
             }
@@ -836,16 +888,24 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
         }
       }
 
-      const targetReviewLang = resolveExplicitExamLanguage(attempt);
+      const explicitAttemptLang = resolveExplicitExamLanguage(attempt);
+      const cacheInferredLang = inferCanonicalLanguageFromQuestions(
+        Array.from(resolvedMap.values())
+      );
+      const preferredFetchLang =
+        explicitAttemptLang ||
+        cacheInferredLang ||
+        normalizeCanonicalExamLanguage(language);
+
       const missingAfterCache = questionIds.filter((id) => !resolvedMap.has(id));
       if (
         missingAfterCache.length > 0 &&
-        (targetReviewLang === "English" || targetReviewLang === "French")
+        (preferredFetchLang === "English" || preferredFetchLang === "French")
       ) {
         const { ok, data } = await secureApiPost("/api/external-courses/exam", {
           action: "get_questions_by_ids",
           questionIds: missingAfterCache,
-          language: targetReviewLang,
+          language: preferredFetchLang,
         });
         if (ok && Array.isArray(data?.questions)) {
           for (const eq of data.questions) {
@@ -860,7 +920,7 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
         if (uuidIds.length > 0) {
           const supabase = createClient();
           const { data: questionData } = await supabase
-            .from("exam_questions")
+            .from(attempt.is_module ? "module_exam_questions" : "exam_questions")
             .select("*")
             .in("id", uuidIds);
           for (const sq of questionData || []) {
@@ -874,7 +934,7 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
         const { ok, data } = await secureApiPost("/api/external-courses/exam", {
           action: "get_questions_by_ids",
           questionIds: missingForServer,
-          language: targetReviewLang || "Kinyarwanda",
+          language: preferredFetchLang,
         });
         if (ok && Array.isArray(data?.questions)) {
           for (const eq of data.questions) {
@@ -895,26 +955,25 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
             (orderIndex.get(String(b.id)) ?? 9999)
         );
         setQuestions(ordered);
-        if (!attempt.is_module) {
-          const inferredReviewLang = inferCanonicalLanguageFromQuestions(ordered);
-          const currentExplicit = resolveExplicitExamLanguage(attempt);
-          if (
-            inferredReviewLang &&
-            inferredReviewLang !== attempt.exam_language &&
-            (inferredReviewLang === "English" ||
-              inferredReviewLang === "French" ||
-              !currentExplicit)
-          ) {
-            const updatedAtt = {
-              ...attempt,
-              category_name: inferredReviewLang,
-              exam_language: inferredReviewLang,
-            };
-            setSelectedAttempt(updatedAtt);
-            setAttempts((prev) =>
-              prev.map((a) => (a.id === attempt.id ? updatedAtt : a))
-            );
-          }
+
+        // Only update explicit language automatically when verified from saved cache or matching preferred language
+        const inferredReviewLang = inferCanonicalLanguageFromQuestions(ordered);
+        const shouldAutoAdopt =
+          inferredReviewLang &&
+          inferredReviewLang !== attempt.exam_language &&
+          (inferredReviewLang === "English" ||
+            inferredReviewLang === "French" ||
+            (Boolean(cacheInferredLang) && !explicitAttemptLang));
+        if (shouldAutoAdopt && inferredReviewLang) {
+          const updatedAtt: ExamAttemptWithAnswers = {
+            ...attempt,
+            exam_language: inferredReviewLang,
+            ...(attempt.is_module ? {} : { category_name: inferredReviewLang }),
+          };
+          setSelectedAttempt(updatedAtt);
+          setAttempts((prev) =>
+            prev.map((a) => (a.id === attempt.id ? updatedAtt : a))
+          );
         }
         void studentCache.write(reviewKey, ordered, {
           tier: "private",
@@ -926,6 +985,126 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
       console.error("Failed to fetch questions for review:", err);
     } finally {
       setLoadingReviewQuestions(false);
+    }
+  };
+
+  const handleChangeReviewLanguage = async (nextLang: CanonicalExamLanguage) => {
+    if (!selectedAttempt || !user || changingReviewLanguage) return;
+
+    const currentAttempt = selectedAttempt;
+    const questionIds = Array.from(
+      new Set(
+        [
+          ...(currentAttempt.answers || []).map((a) => String(a.question_id || "")),
+          ...questions.map((q) => String(q.id || "")),
+        ].filter(Boolean)
+      )
+    );
+
+    setChangingReviewLanguage(true);
+    try {
+      const translatedMap = new Map<string, ExamQuestion>();
+
+      if (questionIds.length > 0) {
+        const { ok, data } = await secureApiPost("/api/external-courses/exam", {
+          action: "get_questions_by_ids",
+          questionIds,
+          language: nextLang,
+        });
+        if (ok && Array.isArray(data?.questions)) {
+          for (const q of data.questions) {
+            if (q?.id) translatedMap.set(String(q.id), q as ExamQuestion);
+          }
+        }
+      }
+
+      const missingFromDb = questions.filter((q) => !translatedMap.has(String(q.id)));
+      if (missingFromDb.length > 0) {
+        const { ok, data } = await secureApiPost("/api/external-courses/exam", {
+          action: "translate_questions",
+          questions: missingFromDb,
+          language: nextLang,
+        });
+        if (ok && Array.isArray(data?.questions)) {
+          for (const q of data.questions) {
+            if (q?.id) translatedMap.set(String(q.id), q as ExamQuestion);
+          }
+        }
+      }
+
+      const orderIndex = new Map<string, number>();
+      (currentAttempt.answers || []).forEach((ans, idx) => {
+        const idStr = String(ans.question_id || "");
+        if (idStr && !orderIndex.has(idStr)) orderIndex.set(idStr, idx);
+      });
+
+      const finalQuestions =
+        translatedMap.size > 0
+          ? Array.from(translatedMap.values()).sort(
+              (a, b) =>
+                (orderIndex.get(String(a.id)) ?? 9999) -
+                (orderIndex.get(String(b.id)) ?? 9999)
+            )
+          : questions;
+
+      if (finalQuestions.length > 0) {
+        setQuestions(finalQuestions);
+      }
+
+      const updatedAttempt: ExamAttemptWithAnswers = {
+        ...currentAttempt,
+        exam_language: nextLang,
+        ...(currentAttempt.is_module ? {} : { category_name: nextLang }),
+      };
+
+      setSelectedAttempt(updatedAttempt);
+      const nextAttempts = attempts.map((a) =>
+        a.id === currentAttempt.id ? updatedAttempt : a
+      );
+      setAttempts(nextAttempts);
+
+      const reviewKey = `exam_review_${currentAttempt.id}`;
+      if (finalQuestions.length > 0) {
+        await studentCache.write(reviewKey, finalQuestions, {
+          tier: "private",
+          userId: user.id,
+          category: "exam_review",
+        });
+      }
+
+      const historyPayload = { attempts: nextAttempts, ongoingChallenges };
+      spaCache.set(`spa_exam_history_v3_${user.id}`, historyPayload);
+      await studentCache.write("exam_history_v3", historyPayload, {
+        tier: "private",
+        userId: user.id,
+        category: "exam_history",
+      });
+
+      await saveBrowserExamAttempt(
+        user.id,
+        {
+          ...updatedAttempt,
+          id: updatedAttempt.id,
+          exam_language: nextLang,
+        },
+        finalQuestions.length > 0 ? finalQuestions : undefined
+      );
+
+      if (isUUID(currentAttempt.id)) {
+        void authFetch("/api/exam-attempts", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            attemptId: currentAttempt.id,
+            language: nextLang,
+            isModule: Boolean(currentAttempt.is_module),
+          }),
+        }).catch(() => {});
+      }
+    } catch (err) {
+      console.error("Failed to switch historical exam review language:", err);
+    } finally {
+      setChangingReviewLanguage(false);
     }
   };
 
@@ -967,15 +1146,17 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
   const activeFilterCount = useMemo(() => {
     let count = 0;
     if (outcomeFilter !== "all") count++;
+    if (languageFilter !== "all") count++;
     if (dateFilter !== "all") count++;
     if (categoryFilter !== "all") count++;
     if (sortBy !== "date_desc") count++;
     if (groupBy !== "none") count++;
     return count;
-  }, [outcomeFilter, dateFilter, categoryFilter, sortBy, groupBy]);
+  }, [outcomeFilter, languageFilter, dateFilter, categoryFilter, sortBy, groupBy]);
 
   const resetAllFilters = () => {
     setOutcomeFilter("all");
+    setLanguageFilter("all");
     setDateFilter("all");
     setCategoryFilter("all");
     setSortBy("date_desc");
@@ -1031,7 +1212,13 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
       if (outcomeFilter === "void" && !isAbandoned) return false;
       if (outcomeFilter === "cheating" && !isCheating) return false;
 
-      // 3. Date Filter
+      // 3. Language Filter
+      const attemptLangMeta = getExamLanguageBadgeMeta(a);
+      if (languageFilter !== "all" && attemptLangMeta.canonical !== languageFilter) {
+        return false;
+      }
+
+      // 4. Date Filter
       const attemptTime = new Date(a.created_at || a.started_at || 0).getTime();
       const ageMs = now - attemptTime;
       if (dateFilter === "today" && ageMs > oneDay) return false;
@@ -1039,16 +1226,24 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
       if (dateFilter === "month" && ageMs > thirtyDays) return false;
       if (dateFilter === "older" && ageMs <= thirtyDays) return false;
 
-      // 4. Category Filter
+      // 5. Category Filter
       if (categoryFilter !== "all" && a.category_name !== categoryFilter) return false;
 
-      // 5. Search Query
+      // 6. Search Query
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase().trim();
         const cat = (a.category_name || "").toLowerCase();
+        const langLabel = attemptLangMeta.label.toLowerCase();
+        const langCode = attemptLangMeta.code.toLowerCase();
         const reason = (a.submission_reason || "").toLowerCase();
         const violation = (a.violation_summary || "").toLowerCase();
-        if (!cat.includes(q) && !reason.includes(q) && !violation.includes(q)) {
+        if (
+          !cat.includes(q) &&
+          !langLabel.includes(q) &&
+          !langCode.includes(q) &&
+          !reason.includes(q) &&
+          !violation.includes(q)
+        ) {
           return false;
         }
       }
@@ -1090,7 +1285,7 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
     });
 
     return list;
-  }, [attempts, activeTab, outcomeFilter, dateFilter, categoryFilter, searchQuery, sortBy]);
+  }, [attempts, activeTab, outcomeFilter, languageFilter, dateFilter, categoryFilter, searchQuery, sortBy]);
 
   // Grouping logic
   interface AttemptGroup {
@@ -1247,6 +1442,8 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
             examResult={selectedAttempt}
             questions={questions}
             loadingQuestions={loadingReviewQuestions}
+            onChangeLanguage={handleChangeReviewLanguage}
+            changingLanguage={changingReviewLanguage}
             onReset={() => setSelectedAttempt(null)}
             onRetake={() => {
               setSelectedAttempt(null);
@@ -1605,7 +1802,7 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
             )}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
             {/* Outcome Filter */}
             <div className="space-y-1">
               <label className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground dark:text-zinc-400">
@@ -1621,6 +1818,23 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
                 <option value="failed">{isRw ? "Watsinzwe (<50%)" : isFr ? "Échoué (<50%)" : "Failed (<50%)"}</option>
                 <option value="void">{isRw ? "Ibitarangiye" : isFr ? "Incomplet" : "Void / Incomplete"}</option>
                 <option value="cheating">{isRw ? "Gukopera" : isFr ? "Violations de sécurité" : "Security Violations"}</option>
+              </select>
+            </div>
+
+            {/* Language Filter */}
+            <div className="space-y-1">
+              <label className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground dark:text-zinc-400">
+                {isRw ? "Ururimi" : isFr ? "Langue" : "Language"}
+              </label>
+              <select
+                value={languageFilter}
+                onChange={(e) => setLanguageFilter(e.target.value as LanguageFilter)}
+                className="w-full px-2.5 py-1.5 rounded-lg bg-card dark:bg-zinc-900 border border-border dark:border-zinc-800 text-xs font-mono text-foreground dark:text-zinc-200 focus:outline-hidden focus:border-primary/50"
+              >
+                <option value="all">{isRw ? "Indimi Zose" : isFr ? "Toutes les langues" : "All Languages"}</option>
+                <option value="English">English</option>
+                <option value="French">Français</option>
+                <option value="Kinyarwanda">Kinyarwanda</option>
               </select>
             </div>
 
@@ -1716,6 +1930,14 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-muted dark:bg-zinc-800 border border-border dark:border-zinc-700 text-foreground dark:text-zinc-200">
               <span>{isRw ? "ibyavuyemo" : isFr ? "résultat" : "outcome"}: {outcomeFilter}</span>
               <button onClick={() => setOutcomeFilter("all")} className="hover:text-primary">
+                <X className="h-3 w-3" />
+              </button>
+            </span>
+          )}
+          {languageFilter !== "all" && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-primary/10 border border-primary/30 text-primary">
+              <span>{isRw ? "ururimi" : isFr ? "langue" : "lang"}: {languageFilter === "French" ? "Français" : languageFilter}</span>
+              <button onClick={() => setLanguageFilter("all")} className="hover:text-primary">
                 <X className="h-3 w-3" />
               </button>
             </span>
@@ -1995,6 +2217,15 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
                             };
 
                             const fileName = getExamResultLanguageName(attempt);
+                            const langMeta = getExamLanguageBadgeMeta(attempt);
+                            const languageBadgeText =
+                              langMeta.isExplicit && langMeta.label
+                                ? `${langMeta.code} · ${langMeta.label}`
+                                : isRw
+                                ? "Nta rurimi"
+                                : isFr
+                                ? "Langue non précisée"
+                                : "Unlabeled";
                             const fractionLabel = isAbandoned
                               ? `${answeredCount}/${attempt.total_questions || 20}`
                               : `${attempt.correct_answers ?? 0}/${attempt.total_questions || 20}`;
@@ -2076,6 +2307,7 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
                                     cursorX: e.clientX,
                                     cursorY: e.clientY,
                                     fileName,
+                                    languageBadgeText,
                                     statusLabel,
                                     statusColorClass,
                                     fractionLabel,
@@ -2108,6 +2340,7 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
                                         cursorX: cx,
                                         cursorY: cy,
                                         fileName,
+                                        languageBadgeText,
                                         statusLabel,
                                         statusColorClass,
                                         fractionLabel,
@@ -2158,6 +2391,17 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
 
                                 <span
                                   className={cn(
+                                    "mt-1 inline-flex items-center px-1.5 py-0.5 rounded-md text-[9.5px] font-mono font-semibold border max-w-full truncate",
+                                    langMeta.isExplicit && langMeta.label
+                                      ? "border-primary/25 bg-primary/10 text-primary"
+                                      : "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                                  )}
+                                >
+                                  {languageBadgeText}
+                                </span>
+
+                                <span
+                                  className={cn(
                                     "mt-1 text-[11px] font-semibold leading-tight",
                                     statusColorClass
                                   )}
@@ -2193,6 +2437,15 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
                               ? 0
                               : Math.max(0, Math.min(100, attempt.score_percentage || 0));
                             const listFileName = getExamResultLanguageName(attempt);
+                            const listLangMeta = getExamLanguageBadgeMeta(attempt);
+                            const listLangBadgeText =
+                              listLangMeta.isExplicit && listLangMeta.label
+                                ? `${listLangMeta.code} · ${listLangMeta.label}`
+                                : isRw
+                                ? "Nta rurimi"
+                                : isFr
+                                ? "Langue non précisée"
+                                : "Unlabeled";
                             const listFractionLabel = isAbandoned
                               ? `${answeredCount}/${attempt.total_questions || 20}`
                               : `${attempt.correct_answers ?? 0}/${attempt.total_questions || 20}`;
@@ -2293,6 +2546,7 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
                                     cursorX: e.clientX,
                                     cursorY: e.clientY,
                                     fileName: listFileName,
+                                    languageBadgeText: listLangBadgeText,
                                     statusLabel: listStatusLabel,
                                     statusColorClass: listStatusColorClass,
                                     fractionLabel: listFractionLabel,
@@ -2325,6 +2579,7 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
                                         cursorX: cx,
                                         cursorY: cy,
                                         fileName: listFileName,
+                                        languageBadgeText: listLangBadgeText,
                                         statusLabel: listStatusLabel,
                                         statusColorClass: listStatusColorClass,
                                         fractionLabel: listFractionLabel,
@@ -2374,6 +2629,16 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
                                     <p className="text-xs font-semibold text-foreground dark:text-zinc-100 truncate">
                                       {listFileName}
                                     </p>
+                                    <span
+                                      className={cn(
+                                        "inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold border shrink-0",
+                                        listLangMeta.isExplicit && listLangMeta.label
+                                          ? "border-primary/25 bg-primary/10 text-primary"
+                                          : "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                                      )}
+                                    >
+                                      {listLangBadgeText}
+                                    </span>
                                     <span className={cn("text-[11px] font-semibold", listStatusColorClass)}>
                                       · {listStatusLabel}
                                     </span>
@@ -2448,6 +2713,7 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
               cursorX,
               cursorY,
               fileName,
+              languageBadgeText,
               statusLabel,
               statusColorClass,
               fractionLabel,
@@ -2470,7 +2736,7 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
             const safeBottom = Math.max(160, Math.min(viewportHeight - 16, dockTop - 14));
             const safeTop = 44;
             const tooltipWidth = 248;
-            const fallbackHeight = zeroCause ? 225 : 185;
+            const fallbackHeight = zeroCause ? 245 : 205;
             const tooltipHeight =
               measuredTooltipHeight > 0
                 ? Math.max(measuredTooltipHeight, fallbackHeight)
@@ -2522,6 +2788,12 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
                   {fileName}
                 </div>
                 <div className="space-y-0.5 text-[10px] font-mono text-muted-foreground dark:text-zinc-400">
+                  <div>
+                    {isRw ? "Ururimi:" : isFr ? "Langue :" : "Language:"}{" "}
+                    <span className="text-primary font-semibold">
+                      {languageBadgeText}
+                    </span>
+                  </div>
                   <div>
                     {isRw ? "Imiterere:" : isFr ? "Statut :" : "Status:"}{" "}
                     <span className={cn("font-semibold", statusColorClass)}>

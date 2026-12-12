@@ -361,6 +361,7 @@ export interface ModuleExamAttempt {
   module_id: string | null;
   module_title: string | null;
   exam_type: 'module' | 'midterm' | 'final';
+  exam_language?: string | null;
   started_at: string;
   completed_at?: string;
   duration_seconds: number;

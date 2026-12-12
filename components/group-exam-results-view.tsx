@@ -20,7 +20,7 @@ import { SmartImage } from "@/components/smart-image";
 import { cn, isUUID } from "@/lib/utils";
 import { secureApiPost } from "@/lib/e2e-crypto";
 import { getBrowserExamAttemptsAsync, getBrowserExamQuestions } from "@/lib/browser-exam-history";
-import { getExamResultLanguageName } from "@/lib/exam-settings";
+import { getExamLanguageBadgeMeta, getExamResultLanguageName } from "@/lib/exam-settings";
 import type { ExamChallenge, ExamChallengeParticipant, ExamQuestion, ExamAttempt } from "@/lib/database.types";
 
 interface GroupExamResultsViewProps {
@@ -153,9 +153,12 @@ export function GroupExamResultsView({ navigate, params }: GroupExamResultsViewP
                 exam_language: (localChallengeAttempt as any)?.exam_language,
                 language: data.challenge.language,
                 category_name: data.challenge.category_name,
-              },
-              "Kinyarwanda"
+              }
             );
+            const effectiveChallengeFetchLang =
+              resolvedChallengeLang === "English" || resolvedChallengeLang === "French"
+                ? resolvedChallengeLang
+                : "Kinyarwanda";
 
             // 2. If challenge was taken in English or French, resolve & translate all missing IDs (including UUIDs) via server endpoint first
             const missingAfterBrowser = attemptedQuestionIds.filter(
@@ -200,7 +203,7 @@ export function GroupExamResultsView({ navigate, params }: GroupExamResultsViewP
               const { ok: extOk, data: extData } = await secureApiPost("/api/external-courses/exam", {
                 action: "get_questions_by_ids",
                 questionIds: stillMissingIds,
-                language: resolvedChallengeLang,
+                language: effectiveChallengeFetchLang,
               });
               if (extOk && Array.isArray(extData?.questions)) {
                 for (const eq of extData.questions) {
@@ -545,7 +548,7 @@ export function GroupExamResultsView({ navigate, params }: GroupExamResultsViewP
             <ArrowLeft className="h-5 w-5" />
           </button>
           <div className="flex-1 min-w-0">
-            <h1 className="text-lg sm:text-2xl font-bold flex items-center gap-2 truncate">
+            <h1 className="text-lg sm:text-2xl font-bold flex items-center flex-wrap gap-2 truncate">
               <Trophy className="h-5 w-5 sm:h-6 sm:w-6 text-amber-500 shrink-0" />
               <span className="truncate">
                 {getExamResultLanguageName({
@@ -553,6 +556,19 @@ export function GroupExamResultsView({ navigate, params }: GroupExamResultsViewP
                   category_name: challenge.category_name,
                 })}
               </span>
+              {(() => {
+                const chLangMeta = getExamLanguageBadgeMeta({
+                  language: (challenge as any).language,
+                  category_name: challenge.category_name,
+                });
+                return chLangMeta.isExplicit && chLangMeta.label ? (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-primary/30 bg-primary/10 text-primary text-[11px] font-mono font-semibold shrink-0">
+                    <span>{chLangMeta.code}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{chLangMeta.label}</span>
+                  </span>
+                ) : null;
+              })()}
             </h1>
             <p className="text-xs sm:text-sm text-muted-foreground">
               {completedParticipants.length} {t("xOfYCompleted") || "completed out of"} {joinedParticipants.length} {t("participants") || "participants"}

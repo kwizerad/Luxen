@@ -169,6 +169,13 @@ export async function syncExternalStudyData(
   }
 }
 
+export interface StudyDaysWindowFilter {
+  startMs: number;
+  endMs: number;
+  startDayKey: string;
+  endDayKey: string;
+}
+
 export async function computeStudyDaysMap(
   adminSupabase: SupabaseClient,
   ledgerInput?: StudyLedgerStore,
@@ -196,13 +203,28 @@ export async function computeStudyDaysMap(
       started_at?: string | null;
       created_at?: string | null;
     }>;
-  }
+  },
+  windowFilter?: StudyDaysWindowFilter | null
 ): Promise<Map<string, Set<string>>> {
   const ledger = ledgerInput ?? (await readStudyLedger(adminSupabase));
   const map = new Map<string, Set<string>>();
 
+  const isTsInWindow = (ts?: string | number | null): boolean => {
+    if (!windowFilter) return Boolean(ts);
+    if (!ts) return false;
+    const ms = new Date(ts).getTime();
+    if (!Number.isFinite(ms)) return false;
+    return ms >= windowFilter.startMs && ms <= windowFilter.endMs;
+  };
+
   const addDay = (uid: string | null | undefined, dateKey: string | null) => {
     if (!uid || !dateKey) return;
+    if (
+      windowFilter &&
+      (dateKey < windowFilter.startDayKey || dateKey > windowFilter.endDayKey)
+    ) {
+      return;
+    }
     let set = map.get(uid);
     if (!set) {
       set = new Set<string>();
@@ -216,24 +238,32 @@ export async function computeStudyDaysMap(
       if (flag) addDay(uid, dayKey);
     }
     for (const les of Object.values(rec?.extLessons || {})) {
-      if (les?.updatedAt) addDay(uid, toKigaliDateKey(les.updatedAt));
+      if (les?.updatedAt && isTsInWindow(les.updatedAt)) {
+        addDay(uid, toKigaliDateKey(les.updatedAt));
+      }
     }
     for (const mod of Object.values(rec?.extPassedModules || {})) {
-      if (mod?.passedAt) addDay(uid, toKigaliDateKey(mod.passedAt));
+      if (mod?.passedAt && isTsInWindow(mod.passedAt)) {
+        addDay(uid, toKigaliDateKey(mod.passedAt));
+      }
     }
   }
 
   for (const lp of rows?.lessonProgressRows || []) {
-    addDay(lp.user_id, toKigaliDateKey(lp.completed_at || lp.updated_at || lp.created_at));
+    const ts = lp.completed_at || lp.updated_at || lp.created_at;
+    if (isTsInWindow(ts)) addDay(lp.user_id, toKigaliDateKey(ts));
   }
   for (const mp of rows?.moduleProgressRows || []) {
-    addDay(mp.user_id, toKigaliDateKey(mp.completed_at || mp.updated_at));
+    const ts = mp.completed_at || mp.updated_at;
+    if (isTsInWindow(ts)) addDay(mp.user_id, toKigaliDateKey(ts));
   }
   for (const ex of rows?.examAttemptsRows || []) {
-    addDay(ex.user_id, toKigaliDateKey(ex.completed_at || ex.started_at || ex.created_at));
+    const ts = ex.completed_at || ex.started_at || ex.created_at;
+    if (isTsInWindow(ts)) addDay(ex.user_id, toKigaliDateKey(ts));
   }
   for (const mex of rows?.moduleExamAttemptsRows || []) {
-    addDay(mex.user_id, toKigaliDateKey(mex.completed_at || mex.started_at || mex.created_at));
+    const ts = mex.completed_at || mex.started_at || mex.created_at;
+    if (isTsInWindow(ts)) addDay(mex.user_id, toKigaliDateKey(ts));
   }
 
   return map;

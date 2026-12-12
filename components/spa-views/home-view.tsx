@@ -58,6 +58,7 @@ import { HomeViewSkeleton } from "@/components/skeletons";
 import { studentCache } from "@/lib/student-cache";
 import { getBrowserExamAttemptsAsync } from "@/lib/browser-exam-history";
 import {
+  getExamLanguageBadgeMeta,
   getExamResultLanguageName,
   resolveExplicitExamLanguage,
 } from "@/lib/exam-settings";
@@ -100,7 +101,16 @@ function normalizeHomeAttempts(list: FullExamAttempt[]): FullExamAttempt[] {
       att.exam_type === "module" ||
       att.exam_type === "midterm" ||
       att.exam_type === "final";
-    if (isMod) return att;
+    if (isMod) {
+      const explicitModLang = resolveExplicitExamLanguage({
+        exam_language: att.exam_language,
+        is_module: true,
+      });
+      return {
+        ...att,
+        exam_language: explicitModLang || null,
+      };
+    }
     const explicitLang = resolveExplicitExamLanguage({
       exam_language: att.exam_language,
       category_name: att.category_name,
@@ -1734,21 +1744,45 @@ export function HomeView({ navigate }: HomeViewProps) {
                 const isAbandoned = attempt.status === "abandoned";
                 const isInProgress = attempt.status === "in_progress";
 
+                const isModule = attempt.exam_type === "module" || attempt.exam_type === "midterm" || attempt.exam_type === "final";
+                const langMeta = getExamLanguageBadgeMeta({
+                  exam_language: attempt.exam_language,
+                  category_name: attempt.category_name,
+                  is_module: isModule,
+                });
+
                 return (
                   <div
                     key={attempt.id}
                     className="p-4 flex items-center justify-between gap-4 hover:bg-muted/30 transition-colors"
                   >
                     <div className="min-w-0">
-                      <p className="text-sm font-bold text-foreground truncate">
-                        {attempt.exam_type === "module"
-                          ? attempt.category_name || t("moduleExam") || "Module Exam"
-                          : getExamResultLanguageName({
-                              exam_language: attempt.exam_language,
-                              category_name: attempt.category_name,
-                              is_module: false,
-                            })}
-                      </p>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <p className="text-sm font-bold text-foreground truncate">
+                          {isModule
+                            ? attempt.category_name || t("moduleExam") || "Module Exam"
+                            : getExamResultLanguageName({
+                                exam_language: attempt.exam_language,
+                                category_name: attempt.category_name,
+                                is_module: false,
+                              })}
+                        </p>
+                        <span
+                          className={`inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold border shrink-0 ${
+                            langMeta.isExplicit && langMeta.label
+                              ? "border-primary/30 bg-primary/10 text-primary"
+                              : "border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                          }`}
+                        >
+                          {langMeta.isExplicit && langMeta.label
+                            ? `${langMeta.code} · ${langMeta.label}`
+                            : interfaceLanguage === "French"
+                            ? "Langue non précisée"
+                            : interfaceLanguage === "English"
+                            ? "Unlabeled"
+                            : "Nta rurimi"}
+                        </span>
+                      </div>
                       <p className="text-xs text-muted-foreground mt-0.5">
                         {attemptDate ? formatDistanceToNow(new Date(attemptDate), { addSuffix: true }) : t("completed")}
                         {attempt.duration_seconds ? ` · ${Math.floor(attempt.duration_seconds / 60)}m ${attempt.duration_seconds % 60}s` : ""}

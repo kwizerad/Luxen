@@ -156,33 +156,50 @@ export async function POST(req: NextRequest) {
           }
         }
 
-        const { data: inserted, error: insertErr } = await adminSb
+        const insertPayload: Record<string, any> = {
+          user_id: user.id,
+          category_id: validCategoryId,
+          category_name: resolvedExamLang,
+          exam_language: resolvedExamLang,
+          started_at: startedAtIso,
+          completed_at: status === "abandoned" ? null : nowIso,
+          duration_seconds: Math.max(0, Number(duration_seconds) || 0),
+          total_questions: totalNum,
+          correct_answers: correctAnswers,
+          score_percentage: scorePercentage,
+          answers: gradedAnswers,
+          status,
+          submission_reason: submission_reason || "manual",
+          violation_summary: violation_summary || null,
+          soft_deleted: false,
+        };
+
+        let { data: inserted, error: insertErr } = await adminSb
           .from("exam_attempts")
-          .insert({
-            user_id: user.id,
-            category_id: validCategoryId,
-            category_name: resolvedExamLang,
-            started_at: startedAtIso,
-            completed_at: status === "abandoned" ? null : nowIso,
-            duration_seconds: Math.max(0, Number(duration_seconds) || 0),
-            total_questions: totalNum,
-            correct_answers: correctAnswers,
-            score_percentage: scorePercentage,
-            answers: gradedAnswers,
-            status,
-            submission_reason: submission_reason || "manual",
-            violation_summary: violation_summary || null,
-            soft_deleted: false,
-          })
+          .insert(insertPayload)
           .select()
           .single();
+
+        if (
+          insertErr &&
+          (insertErr.code === "42703" || /exam_language/i.test(insertErr.message || ""))
+        ) {
+          const { exam_language: _dropLang, ...fallbackPayload } = insertPayload;
+          const retry = await adminSb
+            .from("exam_attempts")
+            .insert(fallbackPayload)
+            .select()
+            .single();
+          inserted = retry.data;
+          insertErr = retry.error;
+        }
 
         if (!insertErr && inserted) {
           return secureJsonResponse({
             success: true,
             attempt: {
               ...inserted,
-              exam_language: resolvedExamLang,
+              exam_language: (inserted as any).exam_language || resolvedExamLang,
             },
             questionDetails,
             should_save: true,
@@ -239,6 +256,7 @@ export async function PATCH(req: NextRequest) {
     const body = isEncryptedEnvelope(rawBody) ? await decryptPayload(rawBody) : rawBody;
     const attemptId = String(body?.attemptId || "").trim();
     const rawLanguage = body?.language;
+    const isModule = Boolean(body?.isModule);
 
     if (!isUUID(attemptId) || !rawLanguage) {
       return secureJsonResponse({ error: "Invalid attemptId or language" }, 400);
@@ -252,13 +270,55 @@ export async function PATCH(req: NextRequest) {
     const resolvedLang = normalizeCanonicalExamLanguage(String(rawLanguage));
     const adminSb = createAdminClient();
 
-    const { data, error } = await adminSb
+    if (isModule) {
+      const { data, error } = await adminSb
+        .from("module_exam_attempts")
+        .update({ exam_language: resolvedLang })
+        .eq("id", attemptId)
+        .eq("user_id", user.id)
+        .select("id")
+        .maybeSingle();
+
+      if (error) {
+        if (error.code === "42703" || /exam_language/i.test(error.message || "")) {
+          return secureJsonResponse({
+            success: true,
+            attemptId,
+            language: resolvedLang,
+            updated: false,
+            schemaPending: true,
+          });
+        }
+        return secureJsonResponse({ error: error.message }, 500);
+      }
+
+      return secureJsonResponse({
+        success: true,
+        attemptId,
+        language: resolvedLang,
+        updated: Boolean(data),
+      });
+    }
+
+    let { data, error } = await adminSb
       .from("exam_attempts")
-      .update({ category_name: resolvedLang })
+      .update({ category_name: resolvedLang, exam_language: resolvedLang })
       .eq("id", attemptId)
       .eq("user_id", user.id)
       .select("id, category_name")
       .maybeSingle();
+
+    if (error && (error.code === "42703" || /exam_language/i.test(error.message || ""))) {
+      const retry = await adminSb
+        .from("exam_attempts")
+        .update({ category_name: resolvedLang })
+        .eq("id", attemptId)
+        .eq("user_id", user.id)
+        .select("id, category_name")
+        .maybeSingle();
+      data = retry.data;
+      error = retry.error;
+    }
 
     if (error) {
       return secureJsonResponse({ error: error.message }, 500);

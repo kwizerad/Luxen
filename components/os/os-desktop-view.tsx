@@ -4,22 +4,23 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
   Compass,
-  BookOpen,
   FileText,
   Car,
-  BarChart3,
   Settings,
   Phone,
   Trophy,
   X,
   Play,
+  ArrowRight,
 } from "lucide-react";
+import { toast } from "sonner";
 import { useAuth } from "@/lib/auth-context";
 import { useLanguage } from "@/lib/language-context";
 import { createClient } from "@/lib/supabase/client";
 import { getDashboardData, type ContinueLearningData } from "@/app/dashboard/actions/course";
+import { getDefaultNavoLeagueInviteMessage } from "@/lib/navo-league";
 import { OSWallpaper } from "./os-wallpaper";
-import { AgoraIcon } from "@/components/ui/agora-icon";
+import { AgoraIcon, CoursesIcon, ResultsIcon } from "@/components/ui/agora-icon";
 import { OSContextMenu } from "./os-context-menu";
 import { DidYouKnowWidget } from "./did-you-know-widget";
 import { StudentPhoneModal } from "@/components/student-phone-modal";
@@ -28,9 +29,13 @@ import { usePendingFriendRequests } from "@/hooks/usePendingFriendRequests";
 import { useNavoLeagueStudentStatus } from "@/hooks/use-navo-league-enabled";
 import { useDesktopIconAlignment } from "@/hooks/use-desktop-alignment";
 
+import { spaCache } from "@/lib/spa-cache";
+
 interface OSDesktopViewProps {
   navigate: (view: string, params?: Record<string, string>) => void;
   onOpenSpotlight: () => void;
+  isActive?: boolean;
+  withContextMenu?: boolean;
 }
 
 const WELCOME_DELAY_MS = 180;
@@ -61,13 +66,21 @@ function preloadOSAppModules(): Promise<void> {
   return appModulesPromise;
 }
 
-export function OSDesktopView({ navigate, onOpenSpotlight }: OSDesktopViewProps) {
+export function OSDesktopView({
+  navigate,
+  onOpenSpotlight,
+  isActive = true,
+  withContextMenu = true,
+}: OSDesktopViewProps) {
   const { user, loading: authLoading } = useAuth();
   const { t, language } = useLanguage();
   const prefersReducedMotion = useReducedMotion();
   const isRw = language === "Kinyarwanda" || language === "rw";
   const isFr = language === "French" || language === "fr";
-  const loc = (rw: string, fr: string, en: string) => (isRw ? rw : isFr ? fr : en);
+  const loc = useCallback(
+    (rw: string, fr: string, en: string) => (isRw ? rw : isFr ? fr : en),
+    [isRw, isFr]
+  );
 
   const { isServicesPageEnabled, loading: servicesLoading } = useServiceVisibilityManager();
   const pendingFriendRequests = usePendingFriendRequests();
@@ -75,13 +88,25 @@ export function OSDesktopView({ navigate, onOpenSpotlight }: OSDesktopViewProps)
   const { alignment } = useDesktopIconAlignment();
   const isCenteredLayout = alignment === "center";
 
-  const [continueData, setContinueData] = useState<ContinueLearningData | null>(null);
-  const [dashboardLoaded, setDashboardLoaded] = useState(false);
+  const continueCacheKey = `desktop_continue_${user?.id || "guest"}_${language}`;
+  const phoneCacheKey = user?.id ? `desktop_phone_${user.id}` : null;
+
+  const [continueData, setContinueData] = useState<ContinueLearningData | null>(() =>
+    spaCache.get<ContinueLearningData>(continueCacheKey)
+  );
+  const [dashboardLoaded, setDashboardLoaded] = useState<boolean>(() =>
+    spaCache.get<ContinueLearningData>(continueCacheKey) !== null
+  );
   const [appModulesLoaded, setAppModulesLoaded] = useState<boolean>(appModulesPreloaded);
-  const [phoneNumber, setPhoneNumber] = useState<string | null>(null);
-  const [phoneChecked, setPhoneChecked] = useState(false);
+  const [phoneNumber, setPhoneNumber] = useState<string | null>(() =>
+    phoneCacheKey ? spaCache.get<string>(phoneCacheKey) : null
+  );
+  const [phoneChecked, setPhoneChecked] = useState<boolean>(() =>
+    phoneCacheKey ? spaCache.get<string>(phoneCacheKey) !== null : false
+  );
   const [phoneModalOpen, setPhoneModalOpen] = useState(false);
   const [phonePromptDismissed, setPhonePromptDismissed] = useState(false);
+  const [leagueBannerDismissed, setLeagueBannerDismissed] = useState(false);
   const [isCourseHovered, setIsCourseHovered] = useState(false);
   const [mobileTime, setMobileTime] = useState("12:00");
   const [mobileDate, setMobileDate] = useState("");
@@ -168,9 +193,9 @@ export function OSDesktopView({ navigate, onOpenSpotlight }: OSDesktopViewProps)
 
   // Smart OS Welcome Loader:
   // - If everything loads fast (< 180ms), never show the Welcome screen.
-  // - If network/chunks take longer than 180ms, show a dramatic OS Welcome screen until ready.
+  // - If network/chunks take longer than 180ms while Desktop is active, show dramatic Welcome until ready.
   useEffect(() => {
-    if (bootComplete) return;
+    if (bootComplete || !isActive) return;
 
     const graceTimer = setTimeout(() => {
       if (!bootCompleteRef.current) {
@@ -187,7 +212,7 @@ export function OSDesktopView({ navigate, onOpenSpotlight }: OSDesktopViewProps)
       clearTimeout(graceTimer);
       clearTimeout(safetyTimer);
     };
-  }, [bootComplete, markBooted]);
+  }, [bootComplete, isActive, markBooted]);
 
   useEffect(() => {
     if (bootComplete || !isDataReady) return;
@@ -238,12 +263,23 @@ export function OSDesktopView({ navigate, onOpenSpotlight }: OSDesktopViewProps)
   useEffect(() => {
     if (authLoading && !user?.id) return;
     let isMounted = true;
-    setDashboardLoaded(false);
-    async function loadData() {
+    const cachedContinue = spaCache.get<ContinueLearningData>(continueCacheKey);
+    if (cachedContinue) {
+      setContinueData(cachedContinue);
+      setDashboardLoaded(true);
+    }
+
+    async function loadData(force = false) {
+      if (!force && cachedContinue && !spaCache.isStale(continueCacheKey, 60_000)) {
+        return;
+      }
       try {
-        const data = await getDashboardData(user?.id);
+        const data = await getDashboardData(language);
         if (isMounted) {
           setContinueData(data.continueLearning);
+          if (data.continueLearning) {
+            spaCache.set(continueCacheKey, data.continueLearning);
+          }
         }
       } catch (err) {
         console.error("Failed to load OS dashboard data:", err);
@@ -253,11 +289,17 @@ export function OSDesktopView({ navigate, onOpenSpotlight }: OSDesktopViewProps)
         }
       }
     }
-    void loadData();
+    void loadData(false);
+
+    const handleStudyUpdated = () => {
+      void loadData(true);
+    };
+    window.addEventListener("navo-study-updated", handleStudyUpdated);
     return () => {
       isMounted = false;
+      window.removeEventListener("navo-study-updated", handleStudyUpdated);
     };
-  }, [authLoading, user?.id]);
+  }, [authLoading, user?.id, language, continueCacheKey]);
 
   useEffect(() => {
     let active = true;
@@ -275,8 +317,14 @@ export function OSDesktopView({ navigate, onOpenSpotlight }: OSDesktopViewProps)
     }
 
     const metaPhone = user.user_metadata?.phone_number as string | undefined;
+    const cachedPhone = phoneCacheKey ? spaCache.get<string>(phoneCacheKey) : null;
     if (metaPhone && metaPhone.trim()) {
-      setPhoneNumber(metaPhone.trim());
+      const clean = metaPhone.trim();
+      setPhoneNumber(clean);
+      if (phoneCacheKey) spaCache.set(phoneCacheKey, clean);
+      setPhoneChecked(true);
+    } else if (cachedPhone) {
+      setPhoneNumber(cachedPhone);
       setPhoneChecked(true);
     } else {
       const supabase = createClient();
@@ -288,7 +336,9 @@ export function OSDesktopView({ navigate, onOpenSpotlight }: OSDesktopViewProps)
         .then(
           ({ data }) => {
             if (!active) return;
-            setPhoneNumber(data?.phone_number?.trim() || null);
+            const clean = data?.phone_number?.trim() || null;
+            setPhoneNumber(clean);
+            if (clean && phoneCacheKey) spaCache.set(phoneCacheKey, clean);
             setPhoneChecked(true);
           },
           () => {
@@ -300,14 +350,17 @@ export function OSDesktopView({ navigate, onOpenSpotlight }: OSDesktopViewProps)
 
     const handleUpdated = (e: Event) => {
       const next = (e as CustomEvent<{ phoneNumber?: string }>)?.detail?.phoneNumber;
-      if (next) setPhoneNumber(next);
+      if (next) {
+        setPhoneNumber(next);
+        if (phoneCacheKey) spaCache.set(phoneCacheKey, next);
+      }
     };
     window.addEventListener("navo-phone-updated", handleUpdated);
     return () => {
       active = false;
       window.removeEventListener("navo-phone-updated", handleUpdated);
     };
-  }, [user?.id, user?.user_metadata?.phone_number]);
+  }, [user?.id, user?.user_metadata?.phone_number, phoneCacheKey]);
 
   const dismissPhonePrompt = useCallback(
     (permanent: boolean) => {
@@ -322,6 +375,85 @@ export function OSDesktopView({ navigate, onOpenSpotlight }: OSDesktopViewProps)
     [user?.id]
   );
 
+  const leagueInviteMessage =
+    leagueStatus.customMessage?.trim() ||
+    getDefaultNavoLeagueInviteMessage(language, {
+      seasonName: leagueStatus.seasonName,
+      requiredCourses: leagueStatus.requiredCourses,
+      requiredDays: leagueStatus.requiredDays,
+      qualificationMonths: leagueStatus.qualificationMonths,
+    });
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !user?.id) return;
+    const key = `navo_league_banner_dismissed_${user.id}_${leagueStatus.seasonId}`;
+    setLeagueBannerDismissed(sessionStorage.getItem(key) === "true");
+  }, [user?.id, leagueStatus.seasonId]);
+
+  const dismissLeagueBanner = useCallback(() => {
+    setLeagueBannerDismissed(true);
+    if (typeof window !== "undefined" && user?.id) {
+      sessionStorage.setItem(
+        `navo_league_banner_dismissed_${user.id}_${leagueStatus.seasonId}`,
+        "true"
+      );
+    }
+  }, [user?.id, leagueStatus.seasonId]);
+
+  // Notify student once per session when Navo League is ON and active
+  useEffect(() => {
+    if (
+      typeof window === "undefined" ||
+      !isActive ||
+      !bootComplete ||
+      !user?.id ||
+      !leagueStatus.loaded ||
+      !leagueStatus.enabled ||
+      leagueStatus.periodEnded
+    ) {
+      return;
+    }
+
+    const notifyKey = `navo_league_notified_${user.id}_${leagueStatus.seasonId}`;
+    if (sessionStorage.getItem(notifyKey) === "true") return;
+    sessionStorage.setItem(notifyKey, "true");
+
+    toast.info(
+      leagueStatus.isReady
+        ? loc(
+            `${leagueStatus.seasonName} irafunguye — Wujuje ibisabwa!`,
+            `${leagueStatus.seasonName} est ouverte — Vous êtes qualifié !`,
+            `${leagueStatus.seasonName} is open — You're qualified!`
+          )
+        : loc(
+            `Injira muri ${leagueStatus.seasonName}`,
+            `Rejoignez ${leagueStatus.seasonName}`,
+            `Join ${leagueStatus.seasonName}`
+          ),
+      {
+        description: leagueInviteMessage,
+        duration: 7500,
+        action: {
+          label: loc("Injira", "Rejoindre", "Join Now"),
+          onClick: () => navigate("navo-league"),
+        },
+      }
+    );
+  }, [
+    isActive,
+    bootComplete,
+    user?.id,
+    leagueStatus.loaded,
+    leagueStatus.enabled,
+    leagueStatus.periodEnded,
+    leagueStatus.isReady,
+    leagueStatus.seasonId,
+    leagueStatus.seasonName,
+    leagueInviteMessage,
+    loc,
+    navigate,
+  ]);
+
   const getTitle = (key: string, fallback: string) => {
     const val = t(key);
     return val && val !== key ? val : fallback;
@@ -331,9 +463,11 @@ export function OSDesktopView({ navigate, onOpenSpotlight }: OSDesktopViewProps)
     {
       id: "course",
       title: getTitle("courses", getTitle("courseStudioNav", "Courses")),
-      icon: BookOpen,
+      icon: CoursesIcon,
+      fullBleedIcon: true,
+      fullBleedBg: "bg-white ring-1 ring-black/10 dark:ring-white/15",
       action: () => navigate("course"),
-      gradient: "from-emerald-500 to-teal-700",
+      gradient: "from-white to-zinc-100",
     },
     {
       id: "exams",
@@ -361,8 +495,9 @@ export function OSDesktopView({ navigate, onOpenSpotlight }: OSDesktopViewProps)
       title: "Agora",
       icon: AgoraIcon,
       fullBleedIcon: true,
+      fullBleedBg: "bg-[#1E3B56]",
       action: () => navigate("classmates"),
-      gradient: "from-[#121D36] to-[#0D1528]",
+      gradient: "from-[#1E3B56] to-[#12263A]",
       counterBadge:
         pendingFriendRequests > 0
           ? pendingFriendRequests > 99
@@ -386,10 +521,12 @@ export function OSDesktopView({ navigate, onOpenSpotlight }: OSDesktopViewProps)
     },
     {
       id: "results",
-      title: getTitle("resultsAnalytics", "Performance"),
-      icon: BarChart3,
+      title: getTitle("resultsAnalytics", "Results"),
+      icon: ResultsIcon,
+      fullBleedIcon: true,
+      fullBleedBg: "bg-[#2D6846]",
       action: () => navigate("results"),
-      gradient: "from-rose-500 to-red-700",
+      gradient: "from-[#2D6846] to-[#1D472E]",
     },
     {
       id: "settings",
@@ -419,14 +556,14 @@ export function OSDesktopView({ navigate, onOpenSpotlight }: OSDesktopViewProps)
     user?.email?.split("@")[0] ||
     loc("Umunyeshuri", "Étudiant", "Student");
 
-  return (
-    <OSContextMenu navigate={navigate} onOpenSpotlight={onOpenSpotlight}>
+  const desktopBody = (
+    <>
       <div className="relative w-full h-full min-h-0 flex-1 overflow-y-auto select-none">
         <OSWallpaper />
 
         {/* Slow-Connection OS Welcome Boot Overlay (skipped automatically when loading is fast) */}
         <AnimatePresence>
-          {showWelcome && !bootComplete && (
+          {isActive && showWelcome && !bootComplete && (
             <motion.div
               key="navo-os-welcome-loader"
               initial={{ opacity: 0 }}
@@ -607,7 +744,9 @@ export function OSDesktopView({ navigate, onOpenSpotlight }: OSDesktopViewProps)
                       <div
                         className={`w-14 h-14 rounded-2xl ${
                           "fullBleedIcon" in app && app.fullBleedIcon
-                            ? "bg-[#121D36]"
+                            ? "fullBleedBg" in app && app.fullBleedBg
+                              ? app.fullBleedBg
+                              : "bg-[#1E3B56]"
                             : `bg-gradient-to-br ${app.gradient}`
                         } text-white flex items-center justify-center shadow-lg group-hover:shadow-xl transition-all relative overflow-hidden`}
                       >
@@ -748,6 +887,87 @@ export function OSDesktopView({ navigate, onOpenSpotlight }: OSDesktopViewProps)
               </div>
             )}
 
+            {/* Navo League Invitation Banner (when ON and active period) */}
+            {leagueStatus.loaded &&
+              leagueStatus.enabled &&
+              !leagueStatus.periodEnded &&
+              !leagueBannerDismissed && (
+                <div
+                  className={`${
+                    isCenteredLayout ? "w-full max-w-xl" : "w-full sm:max-w-md"
+                  } rounded-2xl border border-amber-500/35 bg-card/90 dark:bg-zinc-900/85 backdrop-blur-xl p-4 space-y-3 shadow-sm`}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-start gap-3 min-w-0">
+                      <div className="w-9 h-9 rounded-xl bg-amber-500/15 text-amber-500 flex items-center justify-center shrink-0">
+                        <Trophy className="h-4 w-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-foreground truncate">
+                          {leagueStatus.isReady
+                            ? loc(
+                                `Injira muri ${leagueStatus.seasonName}`,
+                                `Participer à ${leagueStatus.seasonName}`,
+                                `Enter ${leagueStatus.seasonName}`
+                              )
+                            : loc(
+                                `Injira muri ${leagueStatus.seasonName}`,
+                                `Rejoignez ${leagueStatus.seasonName}`,
+                                `Join ${leagueStatus.seasonName}`
+                              )}
+                        </p>
+                        <p className="text-[11px] text-muted-foreground mt-0.5 leading-relaxed">
+                          {leagueInviteMessage}
+                        </p>
+                        <p className="text-[10px] font-mono text-amber-600 dark:text-amber-400 mt-1.5 tabular-nums">
+                          {leagueStatus.qualificationMonths === 1
+                            ? loc("Igihe cy'ukwezi 1", "Période de 1 mois", "1-month period")
+                            : loc(
+                                `Igihe cy'amezi ${leagueStatus.qualificationMonths}`,
+                                `Période de ${leagueStatus.qualificationMonths} mois`,
+                                `${leagueStatus.qualificationMonths}-month period`
+                              )}
+                          {leagueStatus.periodEndAt
+                            ? ` · ${loc("Birangira", "Fin le", "Ends")} ${new Date(
+                                leagueStatus.periodEndAt
+                              ).toLocaleDateString()}`
+                            : ""}
+                          {` · ${leagueStatus.coursesPassed}/${leagueStatus.requiredCourses} ${loc(
+                            "amasomo",
+                            "cours",
+                            "courses"
+                          )}`}
+                        </p>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={dismissLeagueBanner}
+                      aria-label={loc("Funga", "Fermer", "Dismiss")}
+                      className="p-1 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer shrink-0"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => navigate("navo-league")}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold transition-colors cursor-pointer"
+                    >
+                      <span>
+                        {leagueStatus.isReady
+                          ? loc("Injira mu Irushanwa", "Entrer", "Enter Navo League")
+                          : loc("Injira muri Navo League", "Rejoindre", "Join Navo League")}
+                      </span>
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              )}
+
             {/* Admin-Configured Waruziko? / Did You Know? Widget */}
             <div className={isCenteredLayout ? "w-full max-w-xl" : "w-full sm:max-w-md"}>
               <DidYouKnowWidget />
@@ -763,6 +983,16 @@ export function OSDesktopView({ navigate, onOpenSpotlight }: OSDesktopViewProps)
         onSaved={(savedPhone) => setPhoneNumber(savedPhone)}
         onSkip={(permanent) => dismissPhonePrompt(permanent)}
       />
-    </OSContextMenu>
+    </>
   );
+
+  if (withContextMenu) {
+    return (
+      <OSContextMenu navigate={navigate} onOpenSpotlight={onOpenSpotlight}>
+        {desktopBody}
+      </OSContextMenu>
+    );
+  }
+
+  return desktopBody;
 }

@@ -11,6 +11,9 @@ import {
   type DidYouKnowTip,
   type EmojiAnimationPreset,
 } from "@/lib/navo-features";
+import { spaCache } from "@/lib/spa-cache";
+
+const TIPS_CACHE_KEY = "navo_did_you_know_tips_v1";
 
 function AnimatedTipEmoji({
   emoji,
@@ -50,8 +53,12 @@ function AnimatedTipEmoji({
 export function DidYouKnowWidget() {
   const { user } = useAuth();
   const { language } = useLanguage();
-  const [tips, setTips] = useState<DidYouKnowTip[]>([]);
-  const [loaded, setLoaded] = useState(false);
+  const [tips, setTips] = useState<DidYouKnowTip[]>(
+    () => spaCache.get<DidYouKnowTip[]>(TIPS_CACHE_KEY) || []
+  );
+  const [loaded, setLoaded] = useState<boolean>(
+    () => spaCache.get<DidYouKnowTip[]>(TIPS_CACHE_KEY) !== null
+  );
   const [activeIndex, setActiveIndex] = useState(0);
   const [widgetClosed, setWidgetClosed] = useState(false);
   const [popoutOpen, setPopoutOpen] = useState(false);
@@ -66,10 +73,19 @@ export function DidYouKnowWidget() {
   const fetchActiveTips = useCallback(
     async (isInitial: boolean) => {
       try {
+        if (isInitial && !spaCache.isStale(TIPS_CACHE_KEY, 60_000)) {
+          const cached = spaCache.get<DidYouKnowTip[]>(TIPS_CACHE_KEY);
+          if (cached) {
+            setTips(cached);
+            setLoaded(true);
+            return;
+          }
+        }
         lastFetchedAtRef.current = Date.now();
         const res = await fetch("/api/did-you-know", { cache: "no-store" });
         const data = await res.json();
         const list = Array.isArray(data?.tips) ? (data.tips as DidYouKnowTip[]) : [];
+        spaCache.set(TIPS_CACHE_KEY, list);
         setTips(list);
         setLoaded(true);
 
@@ -106,7 +122,7 @@ export function DidYouKnowWidget() {
 
     const handleRefreshIfStale = () => {
       if (document.visibilityState === "hidden") return;
-      if (Date.now() - lastFetchedAtRef.current > 15_000) {
+      if (Date.now() - lastFetchedAtRef.current > 30_000) {
         void fetchActiveTips(false);
       }
     };

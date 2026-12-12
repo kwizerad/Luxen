@@ -2907,7 +2907,7 @@ const fr: Record<string, string> = {
   "examCenter": "Centre d'Examen",
   "instantStart": "Démarre immédiatement",
   "groupChallenge": "Défi en Groupe",
-  "resultsAnalytics": "Performance",
+  "resultsAnalytics": "Résultats",
   "systemPreferences": "Préférences",
   "trafficSignsCatalog": "Panneaux",
   "examsPausedByAdmin": "Examens Temporairement Indisponibles",

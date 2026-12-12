@@ -102,7 +102,7 @@ export async function GET(
     if (attemptIds.length > 0) {
       const { data: attempts } = await adminClient
         .from("exam_attempts")
-        .select("id, user_id, correct_answers, total_questions, duration_seconds, score_percentage, answers, status, completed_at")
+        .select("*")
         .in("id", attemptIds);
       for (const a of attempts || []) {
         attemptMap[a.id] = a;
@@ -115,7 +115,7 @@ export async function GET(
         try {
           const { data: fallbackAttempts } = await adminClient
             .from("exam_attempts")
-            .select("id, user_id, correct_answers, total_questions, duration_seconds, score_percentage, answers, status, completed_at")
+            .select("*")
             .eq("user_id", p.user_id)
             .eq("category_id", challenge.category_id)
             .gte("created_at", new Date(new Date(challenge.created_at).getTime() - 60000).toISOString())
@@ -218,6 +218,13 @@ export async function GET(
           trend_diff: trendDiff,
           average_score: averageScore,
           total_attempts: totalAttempts,
+          category_name: attempt?.category_name || challenge.category_name || null,
+          exam_language:
+            attempt?.exam_language ||
+            attempt?.category_name ||
+            challenge.language ||
+            storedChallengeLang ||
+            null,
         };
       })
       .sort((a, b) => {

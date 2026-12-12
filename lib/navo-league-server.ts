@@ -1,10 +1,12 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { CACHE_KEYS, invalidateCache } from "@/lib/server-cache";
+import { CACHE_KEYS, getCached, invalidateCache } from "@/lib/server-cache";
 import { getExternalAdminClient, isExternalModuleId } from "@/lib/supabase/external";
 import {
   DEFAULT_NAVO_LEAGUE_CONFIG,
   computeReadinessPercent,
+  getCurrentKigaliMonthStartIso,
   getDisplayInitials,
+  getParticipationPeriodState,
   getScheduleState,
   sortLeaderboardEntries,
   type NavoLeagueAdminStudentRow,
@@ -14,12 +16,14 @@ import {
   type NavoLeagueConfig,
   type NavoLeagueLeaderboardEntry,
   type NavoLeagueManualUnlock,
+  type NavoLeaguePeriodState,
   type NavoLeagueQualification,
 } from "@/lib/navo-league";
 import {
   computeStudyDaysMap,
   readStudyLedger,
   recordStudyActivity,
+  toKigaliDateKey,
   type StudyLedgerStore,
 } from "@/lib/study-ledger";
 import {
@@ -101,7 +105,14 @@ export async function readNavoLeagueConfig(
     CONFIG_KEY,
     {}
   );
-  return {
+  const rawStartValid =
+    typeof raw.periodStartAt === "string" &&
+    !Number.isNaN(new Date(raw.periodStartAt).getTime());
+  const periodStartAt = rawStartValid
+    ? new Date(raw.periodStartAt as string).toISOString()
+    : getCurrentKigaliMonthStartIso();
+
+  const normalized: NavoLeagueConfig = {
     enabled: typeof raw.enabled === "boolean" ? raw.enabled : DEFAULT_NAVO_LEAGUE_CONFIG.enabled,
     seasonId:
       typeof raw.seasonId === "string" && raw.seasonId.trim()
@@ -119,6 +130,20 @@ export async function readNavoLeagueConfig(
       365,
       Math.max(1, Number(raw.requiredDays) || DEFAULT_NAVO_LEAGUE_CONFIG.requiredDays)
     ),
+    qualificationMonths: Math.min(
+      24,
+      Math.max(
+        1,
+        Math.round(
+          Number(raw.qualificationMonths) || DEFAULT_NAVO_LEAGUE_CONFIG.qualificationMonths
+        )
+      )
+    ),
+    periodStartAt,
+    customMessage:
+      typeof raw.customMessage === "string" && raw.customMessage.trim()
+        ? raw.customMessage.trim().slice(0, 320)
+        : null,
     scheduledAt:
       typeof raw.scheduledAt === "string" && !Number.isNaN(new Date(raw.scheduledAt).getTime())
         ? new Date(raw.scheduledAt).toISOString()
@@ -137,6 +162,18 @@ export async function readNavoLeagueConfig(
     ),
     updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : DEFAULT_NAVO_LEAGUE_CONFIG.updatedAt,
   };
+
+  // Persist initial periodStartAt once so the 1-month window stays anchored across month boundaries
+  if (!rawStartValid) {
+    await writeSystemJson(
+      adminSupabase,
+      CONFIG_KEY,
+      normalized,
+      "Navo League qualification thresholds, schedule, and competition settings"
+    ).catch(() => {});
+  }
+
+  return normalized;
 }
 
 export async function saveNavoLeagueConfig(
@@ -158,6 +195,26 @@ export async function saveNavoLeagueConfig(
     }
   }
 
+  let nextPeriodStartAt = current.periodStartAt || getCurrentKigaliMonthStartIso();
+  if (patch.periodStartAt !== undefined) {
+    if (!patch.periodStartAt) {
+      nextPeriodStartAt = getCurrentKigaliMonthStartIso();
+    } else {
+      const parsedStart = new Date(patch.periodStartAt);
+      if (Number.isNaN(parsedStart.getTime())) {
+        throw new Error("Invalid qualification period start date");
+      }
+      nextPeriodStartAt = parsedStart.toISOString();
+    }
+  }
+
+  const nextCustomMessage =
+    patch.customMessage !== undefined
+      ? typeof patch.customMessage === "string" && patch.customMessage.trim()
+        ? patch.customMessage.trim().slice(0, 320)
+        : null
+      : current.customMessage;
+
   const next: NavoLeagueConfig = {
     enabled: typeof patch.enabled === "boolean" ? patch.enabled : current.enabled,
     seasonId:
@@ -176,6 +233,12 @@ export async function saveNavoLeagueConfig(
       patch.requiredDays !== undefined
         ? Math.min(365, Math.max(1, Math.round(Number(patch.requiredDays) || 6)))
         : current.requiredDays,
+    qualificationMonths:
+      patch.qualificationMonths !== undefined
+        ? Math.min(24, Math.max(1, Math.round(Number(patch.qualificationMonths) || 1)))
+        : current.qualificationMonths,
+    periodStartAt: nextPeriodStartAt,
+    customMessage: nextCustomMessage,
     scheduledAt: nextScheduledAt,
     questionCount:
       patch.questionCount !== undefined
@@ -286,6 +349,7 @@ export async function resetNavoLeagueSeason(
   return saveNavoLeagueConfig(adminSupabase, {
     seasonId: nextSeasonId,
     seasonName: newSeasonName?.trim() || `Navo League Season ${nextNum}`,
+    periodStartAt: new Date().toISOString(),
   });
 }
 
@@ -309,7 +373,8 @@ interface CurriculumSnapshot {
 async function loadCurriculumSnapshot(
   adminSupabase: SupabaseClient
 ): Promise<CurriculumSnapshot> {
-  const [extPubRes, modulesRes, lessonsRes, examSettingsRes, examQuestionsRes] =
+  return getCached("navo:curriculum_snapshot", 20_000, async () => {
+    const [extPubRes, modulesRes, lessonsRes, examSettingsRes, examQuestionsRes] =
     await Promise.allSettled([
       adminSupabase
         .from("system_config")
@@ -442,15 +507,17 @@ async function loadCurriculumSnapshot(
     };
   });
 
-  return {
-    isExternalPublished,
-    extChapters,
-    internalModules,
-  };
+    return {
+      isExternalPublished,
+      extChapters,
+      internalModules,
+    };
+  });
 }
 
 export interface ComputedNavoUserData {
   config: NavoLeagueConfig;
+  period: NavoLeaguePeriodState;
   studyDaysMap: Map<string, Set<string>>;
   passedCoursesMap: Map<string, number>;
   unlocks: Record<string, NavoLeagueManualUnlock>;
@@ -493,27 +560,53 @@ export async function computePlatformQualificationData(
       .select("user_id, module_id, passed, score_percentage, completed_at, started_at, created_at"),
   ]);
 
+  const nowMs = Date.now();
+  const period = getParticipationPeriodState(config, nowMs);
+  const effectiveEndMs = Math.min(nowMs, period.periodEndMs);
+  const startDayKey = toKigaliDateKey(period.periodStartMs) || "0000-00-00";
+  const endDayKey = toKigaliDateKey(effectiveEndMs) || "9999-12-31";
+
+  const isTsInPeriod = (ts?: string | number | null): boolean => {
+    if (!ts) return false;
+    const ms = new Date(ts).getTime();
+    if (!Number.isFinite(ms)) return false;
+    return ms >= period.periodStartMs && ms <= effectiveEndMs;
+  };
+
   const lessonRows = Array.isArray(lessonProgRes.data) ? lessonProgRes.data : [];
   const moduleRows = Array.isArray(moduleProgRes.data) ? moduleProgRes.data : [];
   const examRows = Array.isArray(examAttRes.data) ? examAttRes.data : [];
   const modExamRows = Array.isArray(modExamAttRes.data) ? modExamAttRes.data : [];
 
-  const studyDaysMap = await computeStudyDaysMap(adminSupabase, ledger, {
-    lessonProgressRows: lessonRows,
-    moduleProgressRows: moduleRows,
-    examAttemptsRows: examRows,
-    moduleExamAttemptsRows: modExamRows,
-  });
+  const studyDaysMap = await computeStudyDaysMap(
+    adminSupabase,
+    ledger,
+    {
+      lessonProgressRows: lessonRows,
+      moduleProgressRows: moduleRows,
+      examAttemptsRows: examRows,
+      moduleExamAttemptsRows: modExamRows,
+    },
+    {
+      startMs: period.periodStartMs,
+      endMs: effectiveEndMs,
+      startDayKey,
+      endDayKey,
+    }
+  );
 
-  const completedLessonsByUser = new Map<string, Set<string>>();
+  // Track all completed lessons & their latest completion timestamp per user
+  const completedLessonsByUser = new Map<string, Map<string, number>>();
   for (const row of lessonRows) {
     if (!row.user_id || !row.completed || !row.lesson_id) continue;
-    let set = completedLessonsByUser.get(row.user_id);
-    if (!set) {
-      set = new Set<string>();
-      completedLessonsByUser.set(row.user_id, set);
+    const tsRaw = row.completed_at || row.updated_at || row.created_at;
+    const tsMs = tsRaw ? new Date(tsRaw).getTime() : NaN;
+    let map = completedLessonsByUser.get(row.user_id);
+    if (!map) {
+      map = new Map<string, number>();
+      completedLessonsByUser.set(row.user_id, map);
     }
-    set.add(String(row.lesson_id));
+    map.set(String(row.lesson_id), Number.isFinite(tsMs) ? tsMs : 0);
   }
 
   const passedModuleIdsByUser = new Map<string, Set<string>>();
@@ -531,6 +624,7 @@ export async function computePlatformQualificationData(
 
   for (const mp of moduleRows) {
     if (!mp.user_id || !mp.module_id) continue;
+    if (!isTsInPeriod(mp.completed_at || mp.updated_at)) continue;
     const modMeta = moduleMetaMap.get(String(mp.module_id));
     if (mp.exam_passed) {
       addPassedModule(mp.user_id, String(mp.module_id));
@@ -545,16 +639,23 @@ export async function computePlatformQualificationData(
 
   for (const att of modExamRows) {
     if (!att.user_id || !att.module_id) continue;
+    if (!isTsInPeriod(att.completed_at || att.started_at || att.created_at)) continue;
     if (att.passed || Number(att.score_percentage || 0) >= 70) {
       addPassedModule(att.user_id, String(att.module_id));
     }
   }
 
-  for (const [uid, doneLessonSet] of completedLessonsByUser.entries()) {
+  for (const [uid, doneLessonMap] of completedLessonsByUser.entries()) {
     for (const mod of curriculum.internalModules) {
       if (!mod.hasExam && mod.lessonIds.length > 0) {
-        if (mod.lessonIds.every((lid) => doneLessonSet.has(lid))) {
-          addPassedModule(uid, mod.id);
+        if (mod.lessonIds.every((lid) => doneLessonMap.has(lid))) {
+          const latestLessonMs = mod.lessonIds.reduce(
+            (max, lid) => Math.max(max, doneLessonMap.get(lid) || 0),
+            0
+          );
+          if (latestLessonMs >= period.periodStartMs && latestLessonMs <= effectiveEndMs) {
+            addPassedModule(uid, mod.id);
+          }
         }
       }
     }
@@ -562,7 +663,7 @@ export async function computePlatformQualificationData(
 
   for (const [uid, record] of Object.entries(ledger as StudyLedgerStore)) {
     for (const [modId, passInfo] of Object.entries(record.extPassedModules || {})) {
-      if (passInfo?.passed) {
+      if (passInfo?.passed && isTsInPeriod(passInfo.passedAt)) {
         addPassedModule(uid, modId);
       }
     }
@@ -570,7 +671,15 @@ export async function computePlatformQualificationData(
       if (!extCh.hasExam && extCh.lessonIds.length > 0) {
         const allDone = extCh.lessonIds.every((lid) => record.extLessons?.[lid]?.completed);
         if (allDone) {
-          addPassedModule(uid, extCh.id);
+          const latestExtMs = extCh.lessonIds.reduce((max, lid) => {
+            const ms = record.extLessons?.[lid]?.updatedAt
+              ? new Date(record.extLessons[lid].updatedAt).getTime()
+              : 0;
+            return Number.isFinite(ms) ? Math.max(max, ms) : max;
+          }, 0);
+          if (latestExtMs >= period.periodStartMs && latestExtMs <= effectiveEndMs) {
+            addPassedModule(uid, extCh.id);
+          }
         }
       }
     }
@@ -585,6 +694,7 @@ export async function computePlatformQualificationData(
 
   return {
     config,
+    period,
     studyDaysMap,
     passedCoursesMap,
     unlocks,
@@ -641,10 +751,12 @@ export async function getStudentNavoLeagueOverview(
   userId: string
 ) {
   const config = await readNavoLeagueConfig(adminSupabase);
+  const period = getParticipationPeriodState(config);
   if (!config.enabled) {
     return {
       disabled: true,
       config,
+      period,
       serverNow: new Date().toISOString(),
       schedule: getScheduleState(config.scheduledAt),
       qualification: {
@@ -729,6 +841,7 @@ export async function getStudentNavoLeagueOverview(
 
   return {
     config: data.config,
+    period: data.period,
     serverNow: new Date().toISOString(),
     schedule: getScheduleState(data.config.scheduledAt),
     qualification,
@@ -787,6 +900,7 @@ export async function getAdminNavoLeagueWorkspace(adminSupabase: SupabaseClient)
 
   return {
     config: data.config,
+    period: data.period,
     serverNow: new Date().toISOString(),
     schedule: getScheduleState(data.config.scheduledAt),
     students,
@@ -948,6 +1062,10 @@ export async function startNavoLeagueExamSession(
     throw new Error("Navo League competition is currently paused by Admin");
   }
 
+  if (data.period.isEnded) {
+    throw new Error("Participation for this Navo League month period has ended.");
+  }
+
   const schedule = getScheduleState(data.config.scheduledAt);
   if (schedule.hasSchedule && !schedule.isOpen) {
     throw new Error("Navo League competition has not opened yet. Please wait for the countdown.");
@@ -1023,6 +1141,12 @@ export async function submitNavoLeagueExamSession(
     durationSeconds?: number;
   }
 ) {
+  const config = await readNavoLeagueConfig(adminSupabase);
+  const period = getParticipationPeriodState(config);
+  if (period.isEnded) {
+    throw new Error("Participation for this Navo League month period has ended.");
+  }
+
   const sessions = await readSystemJson<Record<string, StoredQuizSession>>(
     adminSupabase,
     SESSIONS_KEY,

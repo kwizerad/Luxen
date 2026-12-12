@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { authFetch } from "@/lib/e2e-crypto";
 
 const STORAGE_KEY = "navo_league_student_enabled_v1";
+const FRESH_TTL_MS = 15_000;
 
 export interface NavoLeagueStudentStatus {
   enabled: boolean;
@@ -16,7 +17,14 @@ export interface NavoLeagueStudentStatus {
   studyDays: number;
   requiredDays: number;
   scheduledAt: string | null;
+  seasonId: string;
   seasonName: string;
+  customMessage: string | null;
+  qualificationMonths: number;
+  periodStartAt: string | null;
+  periodEndAt: string | null;
+  periodEnded: boolean;
+  attemptsCount: number;
 }
 
 const DEFAULT_STATUS: NavoLeagueStudentStatus = {
@@ -30,44 +38,87 @@ const DEFAULT_STATUS: NavoLeagueStudentStatus = {
   studyDays: 0,
   requiredDays: 6,
   scheduledAt: null,
+  seasonId: "season-1",
   seasonName: "Navo League",
+  customMessage: null,
+  qualificationMonths: 1,
+  periodStartAt: null,
+  periodEndAt: null,
+  periodEnded: false,
+  attemptsCount: 0,
 };
 
-export function useNavoLeagueStudentStatus(userId?: string | null) {
-  const [settledForKey, setSettledForKey] = useState<string | null>(null);
-  const [status, setStatus] = useState<NavoLeagueStudentStatus>(() => {
-    if (typeof window === "undefined") return DEFAULT_STATUS;
-    try {
-      const cached = sessionStorage.getItem(STORAGE_KEY);
-      if (cached === "true") {
-        return { ...DEFAULT_STATUS, enabled: true };
-      }
-      if (cached === "false") {
-        return { ...DEFAULT_STATUS, enabled: false };
-      }
-    } catch {
-      // ignore
-    }
-    return DEFAULT_STATUS;
-  });
+function readInitialEnabled(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return sessionStorage.getItem(STORAGE_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
 
+type Listener = () => void;
+const listeners = new Set<Listener>();
+
+let storeUserKey: string | null = null;
+let settledForKey: string | null = null;
+let sharedStatus: NavoLeagueStudentStatus = {
+  ...DEFAULT_STATUS,
+  enabled: readInitialEnabled(),
+};
+let inFlightPromise: Promise<void> | null = null;
+let lastFetchedAt = 0;
+
+function emitStoreChange() {
+  listeners.forEach((fn) => fn());
+}
+
+async function fetchLeagueStatusShared(userId?: string | null, force = false): Promise<void> {
   const targetKey = userId || "__guest__";
+  const now = Date.now();
 
-  const refresh = useCallback(async () => {
-    if (!userId) {
-      setStatus({ ...DEFAULT_STATUS, loaded: true, enabled: false });
-      setSettledForKey("__guest__");
-      return;
-    }
+  if (
+    !force &&
+    settledForKey === targetKey &&
+    now - lastFetchedAt < FRESH_TTL_MS
+  ) {
+    return;
+  }
+
+  if (!force && inFlightPromise && storeUserKey === targetKey) {
+    return inFlightPromise;
+  }
+
+  storeUserKey = targetKey;
+
+  if (!userId) {
+    sharedStatus = { ...DEFAULT_STATUS, loaded: true, enabled: false };
+    settledForKey = "__guest__";
+    lastFetchedAt = now;
+    emitStoreChange();
+    return;
+  }
+
+  inFlightPromise = (async () => {
     try {
       const res = await authFetch("/api/navo-league", { cache: "no-store" });
       if (!res.ok) {
-        setStatus((prev) => ({ ...prev, loaded: true }));
+        if (storeUserKey === targetKey) {
+          sharedStatus = { ...sharedStatus, loaded: true };
+          settledForKey = targetKey;
+          lastFetchedAt = Date.now();
+          emitStoreChange();
+        }
         return;
       }
       const json = await res.json().catch(() => null);
       if (!json) {
-        setStatus((prev) => ({ ...prev, loaded: true }));
+        if (storeUserKey === targetKey) {
+          sharedStatus = { ...sharedStatus, loaded: true };
+          settledForKey = targetKey;
+          lastFetchedAt = Date.now();
+          emitStoreChange();
+        }
         return;
       }
 
@@ -79,48 +130,95 @@ export function useNavoLeagueStudentStatus(userId?: string | null) {
       }
 
       const q = json.qualification;
-      setStatus({
-        enabled: isEnabled,
-        loaded: true,
-        readinessPercent: Number(q?.readinessPercent ?? 0),
-        isReady: Boolean(q?.isQualified || q?.adminUnlocked),
-        adminUnlocked: Boolean(q?.adminUnlocked),
-        coursesPassed: Number(q?.coursesPassed ?? 0),
-        requiredCourses: Number(q?.requiredCourses ?? json.config?.requiredCourses ?? 6),
-        studyDays: Number(q?.studyDays ?? 0),
-        requiredDays: Number(q?.requiredDays ?? json.config?.requiredDays ?? 6),
-        scheduledAt: json.config?.scheduledAt ?? null,
-        seasonName: json.config?.seasonName || "Navo League",
-      });
+      const p = json.period;
+      if (storeUserKey === targetKey) {
+        sharedStatus = {
+          enabled: isEnabled,
+          loaded: true,
+          readinessPercent: Number(q?.readinessPercent ?? 0),
+          isReady: Boolean(q?.isQualified || q?.adminUnlocked),
+          adminUnlocked: Boolean(q?.adminUnlocked),
+          coursesPassed: Number(q?.coursesPassed ?? 0),
+          requiredCourses: Number(q?.requiredCourses ?? json.config?.requiredCourses ?? 6),
+          studyDays: Number(q?.studyDays ?? 0),
+          requiredDays: Number(q?.requiredDays ?? json.config?.requiredDays ?? 6),
+          scheduledAt: json.config?.scheduledAt ?? null,
+          seasonId: String(json.config?.seasonId || "season-1"),
+          seasonName: json.config?.seasonName || "Navo League",
+          customMessage:
+            typeof json.config?.customMessage === "string" && json.config.customMessage.trim()
+              ? json.config.customMessage.trim()
+              : null,
+          qualificationMonths: Number(
+            p?.qualificationMonths ?? json.config?.qualificationMonths ?? 1
+          ),
+          periodStartAt: p?.periodStartAt ?? json.config?.periodStartAt ?? null,
+          periodEndAt: p?.periodEndAt ?? null,
+          periodEnded: Boolean(p?.isEnded),
+          attemptsCount: Number(q?.attemptsCount ?? 0),
+        };
+        settledForKey = targetKey;
+        lastFetchedAt = Date.now();
+        emitStoreChange();
+      }
     } catch {
-      setStatus((prev) => ({ ...prev, loaded: true }));
+      if (storeUserKey === targetKey) {
+        sharedStatus = { ...sharedStatus, loaded: true };
+        settledForKey = targetKey;
+        lastFetchedAt = Date.now();
+        emitStoreChange();
+      }
     } finally {
-      setSettledForKey(userId);
+      inFlightPromise = null;
     }
-  }, [userId]);
+  })();
+
+  return inFlightPromise;
+}
+
+let globalListenersBound = false;
+function bindGlobalLeagueListeners() {
+  if (globalListenersBound || typeof window === "undefined") return;
+  globalListenersBound = true;
+
+  const forceRefresh = () => {
+    const activeUid = storeUserKey && storeUserKey !== "__guest__" ? storeUserKey : null;
+    void fetchLeagueStatusShared(activeUid, true);
+  };
+
+  window.addEventListener("navo-study-updated", forceRefresh);
+  window.addEventListener("navo-league-config-updated", forceRefresh);
+  window.addEventListener("system-config-updated", forceRefresh);
+}
+
+export function useNavoLeagueStudentStatus(userId?: string | null) {
+  const targetKey = userId || "__guest__";
+  const [, setTick] = useState(0);
 
   useEffect(() => {
-    void refresh();
-    if (typeof window === "undefined") return;
+    bindGlobalLeagueListeners();
+    const listener = () => setTick((t) => t + 1);
+    listeners.add(listener);
 
-    const handleRefresh = () => void refresh();
-    window.addEventListener("navo-study-updated", handleRefresh);
-    window.addEventListener("navo-league-config-updated", handleRefresh);
-    window.addEventListener("system-config-updated", handleRefresh);
-    window.addEventListener("focus", handleRefresh);
+    void fetchLeagueStatusShared(userId);
 
     return () => {
-      window.removeEventListener("navo-study-updated", handleRefresh);
-      window.removeEventListener("navo-league-config-updated", handleRefresh);
-      window.removeEventListener("system-config-updated", handleRefresh);
-      window.removeEventListener("focus", handleRefresh);
+      listeners.delete(listener);
     };
-  }, [refresh]);
+  }, [userId]);
 
-  const effectiveStatus: NavoLeagueStudentStatus = {
-    ...status,
-    loaded: status.loaded && settledForKey === targetKey,
-  };
+  const refresh = useCallback(
+    () => fetchLeagueStatusShared(userId, true),
+    [userId]
+  );
+
+  const effectiveStatus: NavoLeagueStudentStatus =
+    settledForKey === targetKey
+      ? sharedStatus
+      : {
+          ...sharedStatus,
+          loaded: false,
+        };
 
   return { status: effectiveStatus, refresh };
 }

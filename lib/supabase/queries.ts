@@ -638,8 +638,7 @@ export async function deleteExamQuestion(id: string) {
 // EXAM ATTEMPTS QUERIES
 // ============================================================================
 
-const EXAM_ATTEMPT_COLUMNS =
-  "id, user_id, category_id, category_name, started_at, completed_at, duration_seconds, total_questions, correct_answers, score_percentage, answers, status, created_at, updated_at";
+const EXAM_ATTEMPT_COLUMNS = "*";
 
 export async function getExamAttempts(userId?: string, attemptId?: string) {
   const supabase = createClient();
@@ -2755,6 +2754,7 @@ export async function createModuleExamAttempt(
     module_id: string | null;
     module_title: string | null;
     exam_type: "module" | "midterm" | "final";
+    exam_language?: string | null;
     total_questions: number;
     correct_answers: number;
     score_percentage: number;
@@ -2775,6 +2775,7 @@ export async function createModuleExamAttempt(
 
   const hasAnsweredAny = (attemptData.answers || []).some((ans) => Boolean(ans.selected_answer));
   const answersToPersist: ModuleExamAnswer[] = hasAnsweredAny ? attemptData.answers : [];
+  const resolvedExamLang = normalizeCanonicalExamLanguage(attemptData.exam_language);
 
   if (isExternalModuleId(attemptData.module_id)) {
     // Also save local progress so module completion unlocks next module immediately
@@ -2796,8 +2797,10 @@ export async function createModuleExamAttempt(
 
     const { ok, data: json } = await secureApiPost("/api/external-courses/exam", {
       action: "submit_module_exam",
+      language: resolvedExamLang,
       attemptData: {
         ...attemptData,
+        exam_language: resolvedExamLang,
         answers: answersToPersist,
       },
     });
@@ -2818,7 +2821,10 @@ export async function createModuleExamAttempt(
           window.dispatchEvent(new CustomEvent("navo-study-updated"));
         } catch {}
       }
-      return json.attempt as ModuleExamAttempt;
+      return {
+        ...json.attempt,
+        exam_language: (json.attempt as ModuleExamAttempt).exam_language || resolvedExamLang,
+      } as ModuleExamAttempt;
     }
   }
 
@@ -2830,6 +2836,7 @@ export async function createModuleExamAttempt(
     module_id: attemptData.module_id,
     module_title: attemptData.module_title,
     exam_type: attemptData.exam_type,
+    exam_language: resolvedExamLang,
     started_at: new Date(Date.now() - attemptData.duration_seconds * 1000).toISOString(),
     completed_at: nowIso,
     duration_seconds: attemptData.duration_seconds,

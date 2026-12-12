@@ -107,6 +107,19 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   useActivityTracker();
   useLoginRecorder();
 
+  // Allow opening Spotlight from nested components such as OSContextMenu
+  useEffect(() => {
+    const handleOpenSpotlight = () => {
+      if (!isExamActive) {
+        setIsSpotlightOpen(true);
+      }
+    };
+    window.addEventListener("navo:open-spotlight", handleOpenSpotlight);
+    return () => {
+      window.removeEventListener("navo:open-spotlight", handleOpenSpotlight);
+    };
+  }, [isExamActive]);
+
   // Allow guest and student preview access without redirecting to old landing page
   const isExamInProgress = isExamActive;
 

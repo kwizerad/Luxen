@@ -201,7 +201,7 @@ export function OSSystemBar({ activeView, navigate, onOpenSpotlight }: OSSystemB
       case "chat":
         return "Agora";
       case "results":
-        return t("resultsAnalytics") || "Performance";
+        return t("resultsAnalytics") || "Results";
       case "settings":
         return t("systemPreferences") || "Preferences";
       default:
@@ -345,7 +345,7 @@ export function OSSystemBar({ activeView, navigate, onOpenSpotlight }: OSSystemB
                   onClick={() => navigate("results")}
                   className="px-2.5 py-1.5 rounded-lg text-xs cursor-pointer hover:bg-accent hover:text-accent-foreground dark:hover:bg-white/10 dark:hover:text-white"
                 >
-                  {loc("Reba Amateka y'Amanota", "Consulter les relevés", "View Performance Transcripts")}
+                  {loc("Reba Amateka y'Amanota", "Consulter les relevés", "View Results Transcripts")}
                 </DropdownMenuItem>
                 <DropdownMenuSeparator className="bg-border/60 dark:bg-white/10" />
                 <DropdownMenuItem
@@ -822,7 +822,7 @@ export function OSSystemBar({ activeView, navigate, onOpenSpotlight }: OSSystemB
               onClick={() => navigate("results")}
               className="px-2.5 py-1.5 rounded-lg text-xs cursor-pointer hover:bg-accent hover:text-accent-foreground dark:hover:bg-white/10 dark:hover:text-white"
             >
-              {t("myReports") || "My Performance & Reports"}
+              {t("myReports") || "My Results & Reports"}
             </DropdownMenuItem>
             <DropdownMenuItem
               onClick={() => navigate("settings")}

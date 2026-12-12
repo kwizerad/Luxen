@@ -166,6 +166,10 @@ export function AdminContactsView() {
         await loadContacts(false);
       }
 
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("navo-contacts-updated"));
+      }
+
       toast.success(editingContact ? "Contact updated" : "Contact added");
       setFormOpen(false);
     } catch (err) {
@@ -192,6 +196,9 @@ export function AdminContactsView() {
         setContacts(json.contacts);
       } else {
         setContacts((prev) => prev.filter((c) => c.id !== deleteTarget.id));
+      }
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("navo-contacts-updated"));
       }
       toast.success("Contact deleted");
       setDeleteTarget(null);

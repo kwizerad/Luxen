@@ -37,7 +37,7 @@ export function useServiceVisibilityManager() {
     return DEFAULT_SERVICES_CONFIG;
   });
 
-  const [loading, setLoading] = useState<boolean>(true);
+  const [loading, setLoading] = useState<boolean>(() => !getSyncServicesConfig());
 
   const refreshConfig = useCallback(async () => {
     try {

@@ -32,12 +32,14 @@ import { useAuth } from "@/lib/auth-context";
 import { useLanguage } from "@/lib/language-context";
 import { authFetch } from "@/lib/e2e-crypto";
 import {
+  getParticipationPeriodState,
   getScheduleState,
   type NavoLeagueAttemptResult,
   type NavoLeagueCandidatePublic,
   type NavoLeagueClientQuestion,
   type NavoLeagueConfig,
   type NavoLeagueLeaderboardEntry,
+  type NavoLeaguePeriodState,
   type NavoLeagueQualification,
 } from "@/lib/navo-league";
 
@@ -48,6 +50,7 @@ interface NavoLeagueViewProps {
 interface NavoLeagueOverviewResponse {
   disabled?: boolean;
   config: NavoLeagueConfig;
+  period?: NavoLeaguePeriodState;
   serverNow: string;
   schedule: ReturnType<typeof getScheduleState>;
   qualification: NavoLeagueQualification;
@@ -430,6 +433,13 @@ export function NavoLeagueView({ navigate }: NavoLeagueViewProps) {
     () => getScheduleState(overview?.config?.scheduledAt, adjustedNowMs),
     [overview?.config?.scheduledAt, adjustedNowMs]
   );
+  const livePeriod = useMemo(
+    () =>
+      overview?.config
+        ? getParticipationPeriodState(overview.config, adjustedNowMs)
+        : overview?.period || null,
+    [overview?.config, overview?.period, adjustedNowMs]
+  );
 
   const countdown = useMemo(
     () => formatCountdown(liveSchedule.msRemaining),
@@ -660,8 +670,12 @@ export function NavoLeagueView({ navigate }: NavoLeagueViewProps) {
   const attempts = overview?.attempts || [];
 
   const isPaused = config ? !config.enabled : false;
+  const isPeriodEnded = Boolean(livePeriod?.isEnded);
   const canEnterExam = Boolean(
-    config?.enabled && qual?.isQualified && (!liveSchedule.hasSchedule || liveSchedule.isOpen)
+    config?.enabled &&
+      !isPeriodEnded &&
+      qual?.isQualified &&
+      (!liveSchedule.hasSchedule || liveSchedule.isOpen)
   );
 
   const myCoursePct = qual
@@ -705,7 +719,7 @@ export function NavoLeagueView({ navigate }: NavoLeagueViewProps) {
               <span className="text-muted-foreground/50 text-xs" aria-hidden="true">·</span>
               <span
                 className={`text-xs font-semibold ${
-                  isPaused
+                  isPaused || isPeriodEnded
                     ? "text-rose-600 dark:text-rose-400"
                     : liveSchedule.hasSchedule && !liveSchedule.isOpen
                     ? "text-amber-600 dark:text-amber-400"
@@ -714,6 +728,8 @@ export function NavoLeagueView({ navigate }: NavoLeagueViewProps) {
               >
                 {isPaused
                   ? loc("Byahagaritswe", "En pause", "Paused")
+                  : isPeriodEnded
+                  ? loc("Kwitabira Byararangiye", "Participation Terminée", "Participation Ended")
                   : liveSchedule.hasSchedule && !liveSchedule.isOpen
                   ? loc("Igihe kirimo kubarwa", "Compte à rebours", "Countdown Active")
                   : loc("Irushanwa Rirafunguye", "Compétition Ouverte", "Competition Open")}
@@ -721,15 +737,51 @@ export function NavoLeagueView({ navigate }: NavoLeagueViewProps) {
             </div>
 
             <p className="text-xs text-muted-foreground leading-relaxed max-w-2xl">
-              {loc(
-                `Irushanwa ry'abanyeshuri batsinze nibura amasomo ${qual?.requiredCourses ?? 6} kandi bize nibura iminsi ${qual?.requiredDays ?? 6}. Amasomo adafite ikizamini abarwa iyo urangije ibyigwa byayo.`,
-                `Compétition ouverte aux étudiants ayant réussi au moins ${qual?.requiredCourses ?? 6} cours et étudié au moins ${qual?.requiredDays ?? 6} jours. Les cours sans examen comptent une fois terminés.`,
-                `Qualify by passing at least ${qual?.requiredCourses ?? 6} courses and studying ${qual?.requiredDays ?? 6} days (courses without exams auto-pass once lessons finish).`
-              )}
+              {config?.customMessage?.trim()
+                ? config.customMessage.trim()
+                : loc(
+                    `Irushanwa ry'abanyeshuri batsinze nibura amasomo ${qual?.requiredCourses ?? 6} kandi bize nibura iminsi ${qual?.requiredDays ?? 6}. Amasomo adafite ikizamini abarwa iyo urangije ibyigwa byayo.`,
+                    `Compétition ouverte aux étudiants ayant réussi au moins ${qual?.requiredCourses ?? 6} cours et étudié au moins ${qual?.requiredDays ?? 6} jours. Les cours sans examen comptent une fois terminés.`,
+                    `Qualify by passing at least ${qual?.requiredCourses ?? 6} courses and studying ${qual?.requiredDays ?? 6} days (courses without exams auto-pass once lessons finish).`
+                  )}
             </p>
 
-            {/* Countdown or Exam Specification Inline Line */}
-            {!isPaused && liveSchedule.hasSchedule && !liveSchedule.isOpen ? (
+            {/* Qualification Period & Countdown / Exam Specification */}
+            {livePeriod && (
+              <div className="pt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground tabular-nums">
+                <Calendar className="h-3.5 w-3.5 text-amber-500 shrink-0" />
+                <span>
+                  {livePeriod.qualificationMonths === 1
+                    ? loc("Igihe cy'ukwezi 1", "Fenêtre de 1 mois", "1-month period")
+                    : loc(
+                        `Igihe cy'amezi ${livePeriod.qualificationMonths}`,
+                        `Fenêtre de ${livePeriod.qualificationMonths} mois`,
+                        `${livePeriod.qualificationMonths}-month period`
+                      )}{" "}
+                  ·{" "}
+                  {isPeriodEnded
+                    ? `${loc("Byarangiye ku wa", "Terminé le", "Ended on")} ${new Date(
+                        livePeriod.periodEndAt
+                      ).toLocaleDateString()}`
+                    : `${loc("Birangira ku wa", "Se termine le", "Ends on")} ${new Date(
+                        livePeriod.periodEndAt
+                      ).toLocaleDateString()}`}
+                </span>
+              </div>
+            )}
+
+            {isPeriodEnded ? (
+              <div className="pt-0.5 flex items-center gap-1.5 text-xs text-rose-600 dark:text-rose-400 font-medium">
+                <Lock className="h-3.5 w-3.5 shrink-0" />
+                <span>
+                  {loc(
+                    "Igihe cy'amezi y'iki cyiciro cyarangiye; kwitabira byarahagaritswe.",
+                    "La période de participation de ce cycle est terminée.",
+                    "The participation period for this cycle has ended."
+                  )}
+                </span>
+              </div>
+            ) : !isPaused && liveSchedule.hasSchedule && !liveSchedule.isOpen ? (
               <div className="pt-1 flex flex-wrap items-center gap-3 text-xs">
                 <span className="inline-flex items-center gap-1.5 text-amber-600 dark:text-amber-400 font-semibold">
                   <Calendar className="h-3.5 w-3.5" />
@@ -806,6 +858,11 @@ export function NavoLeagueView({ navigate }: NavoLeagueViewProps) {
                   ? loc("Subiramo Ikizamini", "Repasser", "Retake Exam")
                   : loc("Injira mu Kizamini", "Entrer", "Enter Exam")}
               </span>
+            </Button>
+          ) : isPeriodEnded ? (
+            <Button type="button" variant="outline" disabled className="h-9 px-3.5 rounded-lg gap-1.5 text-xs">
+              <Lock className="h-3.5 w-3.5" />
+              <span>{loc("Byararangiye", "Terminé", "Period Ended")}</span>
             </Button>
           ) : !qual?.isQualified ? (
             <Button

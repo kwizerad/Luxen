@@ -29,7 +29,7 @@ import { useAuth } from "@/lib/auth-context";
 import { canViewUserAvatar } from "@/lib/avatar-helper";
 import { ExamReview } from "@/components/exam-review";
 import { createClient } from "@/lib/supabase/client";
-import { getExamResultLanguageName } from "@/lib/exam-settings";
+import { getExamLanguageBadgeMeta, getExamResultLanguageName } from "@/lib/exam-settings";
 import { cn } from "@/lib/utils";
 import type { ExamAttempt, ExamQuestion } from "@/lib/database.types";
 
@@ -328,6 +328,20 @@ export function GroupExamResults({
           <div className="flex items-center gap-2 text-xs text-muted-foreground tabular-nums flex-wrap">
             <Trophy className="h-3.5 w-3.5 text-amber-500 shrink-0" />
             <span className="font-semibold text-foreground">{resultLangName}</span>
+            {(() => {
+              const badgeMeta = getExamLanguageBadgeMeta({
+                exam_language: examResult.exam_language,
+                language: challengeInfo?.language,
+                category_name: examResult.category_name || challengeInfo?.category_name,
+              });
+              return badgeMeta.isExplicit && badgeMeta.label ? (
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border border-primary/30 bg-primary/10 text-primary text-[10px] font-mono font-semibold">
+                  <span>{badgeMeta.code}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{badgeMeta.label}</span>
+                </span>
+              ) : null;
+            })()}
             <span aria-hidden="true">·</span>
             <span>{t("groupExamResults") || "Group Exam Results"}</span>
             <span aria-hidden="true">·</span>

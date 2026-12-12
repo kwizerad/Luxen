@@ -920,33 +920,50 @@ export async function POST(req: NextRequest) {
             }
           }
 
-          const { data: inserted, error: insertErr } = await adminSb
+          const insertPayload: Record<string, any> = {
+            user_id: userId,
+            category_id: validDbCategoryId,
+            category_name: examLanguage,
+            exam_language: examLanguage,
+            started_at: startedAtIso,
+            completed_at: attemptData.status === "abandoned" ? null : now,
+            duration_seconds: Math.max(0, Number(attemptData.duration_seconds) || 0),
+            total_questions: totalQuestions,
+            correct_answers: correctAnswers,
+            score_percentage: scorePercentage,
+            answers: gradedAnswers,
+            status: attemptData.status || "completed",
+            submission_reason: attemptData.submission_reason || "manual",
+            violation_summary: attemptData.violation_summary || null,
+            soft_deleted: false,
+          };
+
+          let { data: inserted, error: insertErr } = await adminSb
             .from("exam_attempts")
-            .insert({
-              user_id: userId,
-              category_id: validDbCategoryId,
-              category_name: examLanguage,
-              started_at: startedAtIso,
-              completed_at: attemptData.status === "abandoned" ? null : now,
-              duration_seconds: Math.max(0, Number(attemptData.duration_seconds) || 0),
-              total_questions: totalQuestions,
-              correct_answers: correctAnswers,
-              score_percentage: scorePercentage,
-              answers: gradedAnswers,
-              status: attemptData.status || "completed",
-              submission_reason: attemptData.submission_reason || "manual",
-              violation_summary: attemptData.violation_summary || null,
-              soft_deleted: false,
-            })
+            .insert(insertPayload)
             .select()
             .single();
+
+          if (
+            insertErr &&
+            (insertErr.code === "42703" || /exam_language/i.test(insertErr.message || ""))
+          ) {
+            const { exam_language: _dropLang, ...fallbackPayload } = insertPayload;
+            const retry = await adminSb
+              .from("exam_attempts")
+              .insert(fallbackPayload)
+              .select()
+              .single();
+            inserted = retry.data;
+            insertErr = retry.error;
+          }
 
           if (!insertErr && inserted) {
             return secureJsonResponse({
               success: true,
               attempt: {
                 ...inserted,
-                exam_language: examLanguage,
+                exam_language: (inserted as any).exam_language || examLanguage,
               },
               questionDetails,
               should_save: true,
@@ -1162,12 +1179,15 @@ export async function POST(req: NextRequest) {
         }).catch(() => {});
       }
 
+      const resolvedModuleLang = normalizeExamLanguage(attemptData?.exam_language || language);
+
       const browserModAttempt = {
         id: `browser-mod-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
         user_id: isValidUser ? userId : "guest",
         module_id: attemptData?.module_id,
         module_title: attemptData?.module_title || (isExtMod ? `External Module (${attemptData?.module_id})` : null),
         exam_type: attemptData?.exam_type || "module",
+        exam_language: resolvedModuleLang,
         started_at: new Date(Date.now() - (Number(attemptData?.duration_seconds) || 0) * 1000).toISOString(),
         completed_at: now,
         duration_seconds: Number(attemptData?.duration_seconds) || 0,

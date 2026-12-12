@@ -152,7 +152,6 @@ function enrichBrowserRecordsLanguage(
   records: BrowserExamRecord[]
 ): BrowserExamRecord[] {
   return records.map((rec) => {
-    if (rec.attempt.is_module) return rec;
     const explicit = resolveExplicitExamLanguage(rec.attempt);
     const inferred = inferCanonicalLanguageFromQuestions(rec.questions);
 
@@ -168,11 +167,13 @@ function enrichBrowserRecordsLanguage(
       attempt: {
         ...rec.attempt,
         exam_language: resolvedLang,
-        category_name: getExamResultLanguageName({
-          exam_language: resolvedLang,
-          category_name: rec.attempt.category_name,
-          is_module: rec.attempt.is_module,
-        }),
+        category_name: rec.attempt.is_module
+          ? rec.attempt.category_name || rec.attempt.module_title || "Module Exam"
+          : getExamResultLanguageName({
+              exam_language: resolvedLang,
+              category_name: rec.attempt.category_name,
+              is_module: rec.attempt.is_module,
+            }),
       },
     };
   });
