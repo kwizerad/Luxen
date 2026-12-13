@@ -1,33 +1,41 @@
 "use client";
 
 import React from "react";
+import { useThemeConfig } from "@/lib/theme-config";
 
 interface OSWallpaperProps {
   className?: string;
 }
 
 export function OSWallpaper({ className = "" }: OSWallpaperProps) {
+  const { config } = useThemeConfig();
+  const effectsEnabled = config.backgroundEnabled !== false;
+
   return (
     <div
       aria-hidden="true"
-      className={`fixed inset-0 h-full w-full pointer-events-none -z-10 overflow-hidden select-none transition-colors duration-500 ${className}`}
+      className={`fixed inset-0 h-full w-full pointer-events-none -z-20 overflow-hidden select-none transition-colors duration-500 ${className}`}
     >
       {/* Classic Navo OS Base Canvas */}
       <div className="absolute inset-0 bg-[#EEF3F6] dark:bg-[#050811] transition-colors duration-500" />
 
-      {/* Light Mode Ambient Glow */}
-      <div className="absolute inset-0 block dark:hidden">
-        <div className="absolute inset-0 bg-[radial-gradient(ellipse_115%_85%_at_16%_10%,rgba(16,185,129,0.16),transparent_60%)]" />
-        <div className="absolute inset-0 bg-[radial-gradient(ellipse_95%_75%_at_85%_18%,rgba(14,165,233,0.14),transparent_58%)]" />
-        <div className="absolute inset-0 bg-[radial-gradient(ellipse_100%_70%_at_50%_95%,rgba(16,185,129,0.10),transparent_65%)]" />
-      </div>
+      {effectsEnabled && (
+        <>
+          {/* Light Mode Ambient Glow */}
+          <div className="absolute inset-0 block dark:hidden">
+            <div className="absolute inset-0 bg-[radial-gradient(ellipse_115%_85%_at_16%_10%,rgba(16,185,129,0.16),transparent_60%)]" />
+            <div className="absolute inset-0 bg-[radial-gradient(ellipse_95%_75%_at_85%_18%,rgba(14,165,233,0.14),transparent_58%)]" />
+            <div className="absolute inset-0 bg-[radial-gradient(ellipse_100%_70%_at_50%_95%,rgba(16,185,129,0.10),transparent_65%)]" />
+          </div>
 
-      {/* Dark Mode Deep Obsidian & Emerald Horizon */}
-      <div className="absolute inset-0 hidden dark:block">
-        <div className="absolute inset-0 bg-[radial-gradient(ellipse_95%_70%_at_18%_8%,rgba(16,185,129,0.16),transparent_62%)]" />
-        <div className="absolute inset-0 bg-[radial-gradient(ellipse_85%_65%_at_85%_18%,rgba(6,182,212,0.12),transparent_60%)]" />
-        <div className="absolute inset-0 bg-[radial-gradient(ellipse_90%_60%_at_50%_98%,rgba(16,185,129,0.08),transparent_65%)]" />
-      </div>
+          {/* Dark Mode Deep Obsidian & Emerald Horizon */}
+          <div className="absolute inset-0 hidden dark:block">
+            <div className="absolute inset-0 bg-[radial-gradient(ellipse_95%_70%_at_18%_8%,rgba(16,185,129,0.16),transparent_62%)]" />
+            <div className="absolute inset-0 bg-[radial-gradient(ellipse_85%_65%_at_85%_18%,rgba(6,182,212,0.12),transparent_60%)]" />
+            <div className="absolute inset-0 bg-[radial-gradient(ellipse_90%_60%_at_50%_98%,rgba(16,185,129,0.08),transparent_65%)]" />
+          </div>
+        </>
+      )}
     </div>
   );
 }

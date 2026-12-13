@@ -21,7 +21,12 @@ import {
   Trophy,
   Phone,
 } from "lucide-react";
-import { AgoraIcon, CoursesIcon, ResultsIcon } from "@/components/ui/agora-icon";
+import {
+  AgoraIcon,
+  CoursesIcon,
+  ResultsIcon,
+  ExamCenterIcon,
+} from "@/components/ui/agora-icon";
 
 const AgoraWindowGlyph = ({ className }: { className?: string }) => (
   <AgoraIcon variant="glyph" className={className} />
@@ -31,6 +36,9 @@ const CoursesWindowGlyph = ({ className }: { className?: string }) => (
 );
 const ResultsWindowGlyph = ({ className }: { className?: string }) => (
   <ResultsIcon variant="glyph" className={className} />
+);
+const ExamCenterWindowGlyph = ({ className }: { className?: string }) => (
+  <ExamCenterIcon variant="glyph" className={className} />
 );
 
 import nextDynamic from "next/dynamic";
@@ -103,7 +111,8 @@ export default function DashboardPage() {
           <OSWindow
             title={loc("Ikigo cy'Ibizamini", "Centre d'Examen", "Exam Center")}
             subtitle={loc("Ibizamini by'Imyitozo Gifite Igihe", "Examens pratiques chronométrés", "Official Timed Practice & Quizzes")}
-            icon={FileText}
+            icon={ExamCenterWindowGlyph}
+            fullBleedIcon
             onMinimize={() => navigate("home")}
             onClose={() => {
               if (

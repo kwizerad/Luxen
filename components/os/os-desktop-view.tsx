@@ -3,8 +3,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
-  Compass,
-  FileText,
   Car,
   Settings,
   Phone,
@@ -16,11 +14,17 @@ import {
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth-context";
 import { useLanguage } from "@/lib/language-context";
+import { useThemeConfig } from "@/lib/theme-config";
 import { createClient } from "@/lib/supabase/client";
 import { getDashboardData, type ContinueLearningData } from "@/app/dashboard/actions/course";
 import { getDefaultNavoLeagueInviteMessage } from "@/lib/navo-league";
-import { OSWallpaper } from "./os-wallpaper";
-import { AgoraIcon, CoursesIcon, ResultsIcon } from "@/components/ui/agora-icon";
+import {
+  AgoraIcon,
+  CoursesIcon,
+  ResultsIcon,
+  ExamCenterIcon,
+  RoadSignsIcon,
+} from "@/components/ui/agora-icon";
 import { OSContextMenu } from "./os-context-menu";
 import { DidYouKnowWidget } from "./did-you-know-widget";
 import { StudentPhoneModal } from "@/components/student-phone-modal";
@@ -30,6 +34,7 @@ import { useNavoLeagueStudentStatus } from "@/hooks/use-navo-league-enabled";
 import { useDesktopIconAlignment } from "@/hooks/use-desktop-alignment";
 
 import { spaCache } from "@/lib/spa-cache";
+import { preloadOSAppModules, preloadOSViewChunk } from "./os-view-preload";
 
 interface OSDesktopViewProps {
   navigate: (view: string, params?: Record<string, string>) => void;
@@ -43,28 +48,8 @@ const WELCOME_MIN_VISIBLE_MS = 950;
 const WELCOME_MAX_WAIT_MS = 9000;
 
 // In-memory per-runtime boot tracking:
-// Page reloads always verify readiness & preload app modules; intra-session returns to #home are instant.
+// Page reloads verify lightweight readiness without blocking on all app chunks; intra-session returns to #home are instant.
 const bootedDesktopInMemory = new Set<string>();
-let appModulesPreloaded = false;
-let appModulesPromise: Promise<void> | null = null;
-
-function preloadOSAppModules(): Promise<void> {
-  if (appModulesPreloaded) return Promise.resolve();
-  if (!appModulesPromise) {
-    appModulesPromise = Promise.allSettled([
-      import("@/components/spa-views/course-view"),
-      import("@/components/spa-views/services-view"),
-      import("@/components/spa-views/exam-history-view"),
-      import("@/components/spa-views/phone-view"),
-      import("@/components/spa-views/navo-league-view"),
-      import("@/components/spa-views/classmates-view"),
-      import("@/components/spa-views/settings-view"),
-    ]).then(() => {
-      appModulesPreloaded = true;
-    });
-  }
-  return appModulesPromise;
-}
 
 export function OSDesktopView({
   navigate,
@@ -74,7 +59,9 @@ export function OSDesktopView({
 }: OSDesktopViewProps) {
   const { user, loading: authLoading } = useAuth();
   const { t, language } = useLanguage();
+  const { config: themeConfig } = useThemeConfig();
   const prefersReducedMotion = useReducedMotion();
+  const disableAnimations = Boolean(prefersReducedMotion) || themeConfig.backgroundEnabled === false;
   const isRw = language === "Kinyarwanda" || language === "rw";
   const isFr = language === "French" || language === "fr";
   const loc = useCallback(
@@ -97,7 +84,6 @@ export function OSDesktopView({
   const [dashboardLoaded, setDashboardLoaded] = useState<boolean>(() =>
     spaCache.get<ContinueLearningData>(continueCacheKey) !== null
   );
-  const [appModulesLoaded, setAppModulesLoaded] = useState<boolean>(appModulesPreloaded);
   const [phoneNumber, setPhoneNumber] = useState<string | null>(() =>
     phoneCacheKey ? spaCache.get<string>(phoneCacheKey) : null
   );
@@ -121,17 +107,25 @@ export function OSDesktopView({
   bootCompleteRef.current = bootComplete;
 
   useEffect(() => {
-    let active = true;
-    if (appModulesPreloaded) {
-      setAppModulesLoaded(true);
-      return;
-    }
-    void preloadOSAppModules().then(() => {
-      if (active) setAppModulesLoaded(true);
-    });
-    return () => {
-      active = false;
+    if (typeof window === "undefined") return;
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
     };
+    if (typeof win.requestIdleCallback === "function") {
+      const id = win.requestIdleCallback(() => {
+        void preloadOSAppModules();
+      }, { timeout: 1500 });
+      return () => {
+        if (typeof win.cancelIdleCallback === "function") {
+          win.cancelIdleCallback(id);
+        }
+      };
+    }
+    const timer = setTimeout(() => {
+      void preloadOSAppModules();
+    }, 300);
+    return () => clearTimeout(timer);
   }, []);
 
   useEffect(() => {
@@ -148,7 +142,6 @@ export function OSDesktopView({
     !authLoading &&
     !servicesLoading &&
     dashboardLoaded &&
-    appModulesLoaded &&
     (user?.id ? leagueStatus.loaded && phoneChecked : true);
 
   const bootStepChecks = [
@@ -156,12 +149,11 @@ export function OSDesktopView({
     !servicesLoading,
     dashboardLoaded,
     user?.id ? leagueStatus.loaded && phoneChecked : !authLoading,
-    appModulesLoaded,
   ];
   const completedStepsCount = bootStepChecks.filter(Boolean).length;
   const bootPercent = isDataReady
     ? 100
-    : Math.max(8, Math.round((completedStepsCount / bootStepChecks.length) * 100));
+    : Math.max(10, Math.round((completedStepsCount / bootStepChecks.length) * 100));
 
   const bootStatusText = authLoading
     ? loc("Guhuza konti yawe...", "Connexion à votre compte...", "Connecting your account...")
@@ -176,12 +168,6 @@ export function OSDesktopView({
         "Guhuza Navo League n'amajyambere...",
         "Synchronisation de Navo League...",
         "Syncing Navo League readiness..."
-      )
-    : !appModulesLoaded
-    ? loc(
-        "Gutegura porogaramu zo kuri desktop...",
-        "Préparation des applications...",
-        "Preparing desktop apps..."
       )
     : loc("Byose biriteguye!", "Tout est prêt !", "Ready!");
 
@@ -472,9 +458,11 @@ export function OSDesktopView({
     {
       id: "exams",
       title: getTitle("examCenter", "Exams"),
-      icon: FileText,
+      icon: ExamCenterIcon,
+      fullBleedIcon: true,
+      fullBleedBg: "bg-[#E6EEF5] ring-1 ring-black/10 dark:ring-white/15",
       action: () => navigate("exams"),
-      gradient: "from-amber-500 to-orange-700",
+      gradient: "from-sky-50 to-slate-200",
     },
     {
       id: "navo-league",
@@ -508,9 +496,11 @@ export function OSDesktopView({
     {
       id: "signs",
       title: getTitle("trafficSignsCatalog", "Road Signs"),
-      icon: Compass,
+      icon: RoadSignsIcon,
+      fullBleedIcon: true,
+      fullBleedBg: "bg-[#12729D]",
       action: () => navigate("course", { module: "signs" }),
-      gradient: "from-blue-500 to-indigo-700",
+      gradient: "from-[#178AB3] to-[#0E6A94]",
     },
     {
       id: "services",
@@ -559,8 +549,6 @@ export function OSDesktopView({
   const desktopBody = (
     <>
       <div className="relative w-full h-full min-h-0 flex-1 overflow-y-auto select-none">
-        <OSWallpaper />
-
         {/* Slow-Connection OS Welcome Boot Overlay (skipped automatically when loading is fast) */}
         <AnimatePresence>
           {isActive && showWelcome && !bootComplete && (
@@ -568,8 +556,8 @@ export function OSDesktopView({
               key="navo-os-welcome-loader"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
-              exit={{ opacity: 0, scale: prefersReducedMotion ? 1 : 1.03 }}
-              transition={{ duration: 0.38, ease: "easeOut" }}
+              exit={{ opacity: 0, scale: disableAnimations ? 1 : 1.03 }}
+              transition={{ duration: disableAnimations ? 0.1 : 0.38, ease: "easeOut" }}
               role="status"
               aria-live="polite"
               aria-label={loc("Murakaza neza kuri Navo OS", "Bienvenue sur Navo OS", "Welcome to Navo OS")}
@@ -579,7 +567,7 @@ export function OSDesktopView({
               <div
                 aria-hidden="true"
                 className={`pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_68%_50%_at_50%_40%,rgba(0,184,107,0.20),transparent_70%),radial-gradient(ellipse_50%_40%_at_50%_62%,rgba(45,212,191,0.12),transparent_72%)] ${
-                  prefersReducedMotion ? "" : "animate-pulse"
+                  disableAnimations ? "" : "animate-pulse"
                 }`}
                 style={{ animationDuration: "3.2s" }}
               />
@@ -589,14 +577,14 @@ export function OSDesktopView({
               />
 
               <motion.div
-                initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: 18, scale: 0.96 }}
+                initial={disableAnimations ? { opacity: 1 } : { opacity: 0, y: 18, scale: 0.96 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
-                transition={{ duration: 0.42, ease: "easeOut" }}
+                transition={{ duration: disableAnimations ? 0 : 0.42, ease: "easeOut" }}
                 className="relative z-10 flex flex-col items-center w-full max-w-sm"
               >
                 {/* Dramatic Orbital Crest */}
                 <div className="relative mb-8 flex items-center justify-center">
-                  {!prefersReducedMotion && (
+                  {!disableAnimations && (
                     <>
                       <div
                         aria-hidden="true"
@@ -635,9 +623,9 @@ export function OSDesktopView({
                       className="h-full rounded-full bg-gradient-to-r from-[#00B86B] via-emerald-400 to-teal-300 relative overflow-hidden"
                       initial={{ width: "8%" }}
                       animate={{ width: `${bootPercent}%` }}
-                      transition={{ duration: 0.35, ease: "easeOut" }}
+                      transition={{ duration: disableAnimations ? 0 : 0.35, ease: "easeOut" }}
                     >
-                      {!prefersReducedMotion && (
+                      {!disableAnimations && (
                         <motion.span
                           aria-hidden="true"
                           className="absolute inset-y-0 w-1/2 bg-gradient-to-r from-transparent via-white/45 to-transparent"
@@ -700,15 +688,24 @@ export function OSDesktopView({
                   className={`relative flex flex-col items-center ${
                     isCourseApp && isCourseHovered ? "z-30" : "z-10"
                   }`}
-                  onMouseEnter={isCourseApp ? () => setIsCourseHovered(true) : undefined}
+                  onMouseEnter={() => {
+                    preloadOSViewChunk(app.id);
+                    if (isCourseApp) setIsCourseHovered(true);
+                  }}
                   onMouseLeave={isCourseApp ? () => setIsCourseHovered(false) : undefined}
-                  onFocus={isCourseApp ? () => setIsCourseHovered(true) : undefined}
+                  onFocus={() => {
+                    preloadOSViewChunk(app.id);
+                    if (isCourseApp) setIsCourseHovered(true);
+                  }}
                   onBlur={isCourseApp ? () => setIsCourseHovered(false) : undefined}
+                  onTouchStart={() => {
+                    preloadOSViewChunk(app.id);
+                  }}
                 >
                   <motion.button
                     type="button"
-                    whileHover={{ y: -2, scale: 1.04 }}
-                    whileTap={{ scale: 0.94 }}
+                    whileHover={disableAnimations ? undefined : { y: -2, scale: 1.04 }}
+                    whileTap={disableAnimations ? undefined : { scale: 0.94 }}
                     onClick={app.action}
                     aria-label={
                       shouldShakeCourse && continueData
@@ -723,7 +720,7 @@ export function OSDesktopView({
                     <motion.div
                       className="relative mb-1.5"
                       animate={
-                        shouldShakeCourse && !isCourseHovered && !prefersReducedMotion
+                        shouldShakeCourse && !isCourseHovered && !disableAnimations
                           ? {
                               rotate: [0, -7, 7, -6, 6, -3, 3, 0],
                               scale: [1, 1.03, 1.03, 1.02, 1.02, 1, 1, 1],
@@ -731,14 +728,14 @@ export function OSDesktopView({
                           : { rotate: 0, scale: 1 }
                       }
                       transition={
-                        shouldShakeCourse && !isCourseHovered && !prefersReducedMotion
+                        shouldShakeCourse && !isCourseHovered && !disableAnimations
                           ? {
                               duration: 0.72,
                               repeat: Infinity,
                               repeatDelay: 3.2,
                               ease: "easeInOut",
                             }
-                          : { duration: 0.2 }
+                          : { duration: disableAnimations ? 0 : 0.2 }
                       }
                     >
                       <div
@@ -791,10 +788,10 @@ export function OSDesktopView({
                     {shouldShakeCourse && isCourseHovered && continueData && (
                       <motion.div
                         role="tooltip"
-                        initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: -6, scale: 0.96 }}
+                        initial={disableAnimations ? { opacity: 1 } : { opacity: 0, x: -6, scale: 0.96 }}
                         animate={{ opacity: 1, x: 0, scale: 1 }}
-                        exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: -4, scale: 0.97 }}
-                        transition={{ duration: 0.16, ease: "easeOut" }}
+                        exit={disableAnimations ? { opacity: 0 } : { opacity: 0, x: -4, scale: 0.97 }}
+                        transition={{ duration: disableAnimations ? 0 : 0.16, ease: "easeOut" }}
                         className="pointer-events-none absolute top-full left-0 mt-2 sm:top-0 sm:left-full sm:mt-0 sm:ml-3 w-64 max-w-[calc(100vw-2rem)] rounded-2xl border border-emerald-500/35 bg-card/95 dark:bg-zinc-900/95 backdrop-blur-xl shadow-2xl p-3 text-left z-40"
                       >
                         <div className="flex items-start gap-2.5">

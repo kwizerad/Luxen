@@ -293,6 +293,11 @@ export function OSExamLauncher({
                         <img
                           src={track.flagSrc}
                           alt={`${track.label} flag`}
+                          width={320}
+                          height={213}
+                          loading="eager"
+                          decoding="async"
+                          fetchPriority="high"
                           referrerPolicy="no-referrer"
                           onError={() =>
                             setFailedFlags((prev) => ({

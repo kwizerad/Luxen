@@ -1,4 +1,4 @@
-const CACHE_NAME = "navo-lite-v2";
+const CACHE_NAME = "navo-lite-v4";
 const OFFLINE_URL = "/offline";
 
 const PRECACHE_URLS = [
@@ -7,6 +7,14 @@ const PRECACHE_URLS = [
   "/icons/icon-192x192.png",
   "/icons/icon-512x512.png",
   "/icons/apple-touch-icon.png",
+  "/assets/aistudio/agora-icon-160.webp",
+  "/assets/aistudio/courses-icon-160.webp",
+  "/assets/aistudio/results-icon-160.webp",
+  "/assets/aistudio/exam-center-icon-160.webp",
+  "/assets/aistudio/road-signs-icon-160.webp",
+  "/assets/aistudio/Flag_of_Rwanda_4b2b50d1.svg",
+  "/assets/aistudio/Flag_of_the_United_Kingdom__3-5_.svg_d8e9d47e.webp",
+  "/assets/aistudio/Flag_of_France__1974_2020__241dac7d.svg",
 ];
 
 self.addEventListener("install", (event) => {
@@ -72,10 +80,13 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Static assets: cache first, then network
+  // Static assets, OS icons, flags & sign images: cache first, then network
   if (
     url.pathname.startsWith("/_next/static/") ||
+    url.pathname.startsWith("/_next/image") ||
     url.pathname.startsWith("/icons/") ||
+    url.pathname.startsWith("/assets/") ||
+    url.pathname.startsWith("/images/") ||
     url.pathname.startsWith("/manifest.json")
   ) {
     event.respondWith(

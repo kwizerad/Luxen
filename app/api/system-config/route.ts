@@ -127,6 +127,7 @@ export async function POST(request: NextRequest) {
     if (error) throw error;
 
     invalidateCache(CACHE_KEYS.SYSTEM_CONFIG_ALL);
+    invalidateCache("system_config:branding_meta");
     invalidateCachePrefix("exam_categories:");
 
     return NextResponse.json({

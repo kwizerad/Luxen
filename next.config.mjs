@@ -26,8 +26,8 @@ const nextConfig = {
   compress: true,
   poweredByHeader: false,
   onDemandEntries: {
-    maxInactiveAge: 1000 * 60 * 30,
-    pagesBufferLength: 16,
+    maxInactiveAge: 1000 * 60 * 3,
+    pagesBufferLength: 4,
   },
   experimental: {
     webpackBuildWorker: false,
@@ -52,6 +52,25 @@ const nextConfig = {
         source: '/api/:path*',
         headers: [
           { key: 'Cache-Control', value: 'private, no-cache, no-store, must-revalidate' },
+        ],
+      },
+      {
+        // Cache static icons, road signs, and app artwork aggressively in browser/CDN cache
+        source: '/assets/:path*',
+        headers: [
+          { key: 'Cache-Control', value: 'public, max-age=31536000, stale-while-revalidate=86400' },
+        ],
+      },
+      {
+        source: '/images/:path*',
+        headers: [
+          { key: 'Cache-Control', value: 'public, max-age=31536000, stale-while-revalidate=86400' },
+        ],
+      },
+      {
+        source: '/icons/:path*',
+        headers: [
+          { key: 'Cache-Control', value: 'public, max-age=31536000, stale-while-revalidate=86400' },
         ],
       },
     ];

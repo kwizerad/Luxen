@@ -14,8 +14,8 @@ export function GlobalClickSpark() {
   const { config } = useThemeConfig();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const sparksRef = useRef<Spark[]>([]);
-  const startTimeRef = useRef<number | null>(null);
   const enabledRef = useRef(true);
+  const rafIdRef = useRef<number | null>(null);
 
   const sparkColor = "#FFFFFF";
   const sparkSize = 12;
@@ -33,26 +33,32 @@ export function GlobalClickSpark() {
   }, [config.clickSparkEnabled]);
 
   useEffect(() => {
+    if (
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches
+    ) {
+      return;
+    }
+
     const canvas = canvasRef.current;
     if (!canvas) return;
 
+    let sizeDirty = true;
     const resizeCanvas = () => {
-      canvas.width = window.innerWidth;
-      canvas.height = window.innerHeight;
+      sizeDirty = true;
     };
-
-    resizeCanvas();
-    window.addEventListener("resize", resizeCanvas);
+    window.addEventListener("resize", resizeCanvas, { passive: true });
 
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    let animationId: number;
-
     const draw = (timestamp: number) => {
-      if (!startTimeRef.current) {
-        startTimeRef.current = timestamp;
+      if (sizeDirty) {
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+        sizeDirty = false;
       }
+
       ctx.clearRect(0, 0, canvas.width, canvas.height);
 
       sparksRef.current = sparksRef.current.filter((spark: Spark) => {
@@ -80,10 +86,12 @@ export function GlobalClickSpark() {
         return true;
       });
 
-      animationId = requestAnimationFrame(draw);
+      if (sparksRef.current.length > 0) {
+        rafIdRef.current = requestAnimationFrame(draw);
+      } else {
+        rafIdRef.current = null;
+      }
     };
-
-    animationId = requestAnimationFrame(draw);
 
     const handleClick = (e: MouseEvent) => {
       if (!enabledRef.current) return;
@@ -95,12 +103,18 @@ export function GlobalClickSpark() {
         startTime: now,
       }));
       sparksRef.current.push(...newSparks);
+      if (rafIdRef.current === null) {
+        rafIdRef.current = requestAnimationFrame(draw);
+      }
     };
 
     document.addEventListener("click", handleClick, { passive: true });
 
     return () => {
-      cancelAnimationFrame(animationId);
+      if (rafIdRef.current !== null) {
+        cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = null;
+      }
       window.removeEventListener("resize", resizeCanvas);
       document.removeEventListener("click", handleClick);
     };
@@ -125,4 +139,3 @@ export function GlobalClickSpark() {
     />
   );
 }
-

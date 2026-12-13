@@ -12,7 +12,13 @@ import {
   Languages,
   Phone,
 } from "lucide-react";
-import { AgoraIcon, CoursesIcon, ResultsIcon } from "@/components/ui/agora-icon";
+import {
+  AgoraIcon,
+  CoursesIcon,
+  ResultsIcon,
+  ExamCenterIcon,
+  RoadSignsIcon,
+} from "@/components/ui/agora-icon";
 import { useAuth } from "@/lib/auth-context";
 import { useNavoLeagueStudentStatus } from "@/hooks/use-navo-league-enabled";
 import { useLanguage } from "@/lib/language-context";
@@ -25,6 +31,12 @@ const CoursesGlyph = ({ className }: { className?: string }) => (
 );
 const ResultsGlyph = ({ className }: { className?: string }) => (
   <ResultsIcon variant="glyph" className={className} />
+);
+const ExamCenterGlyph = ({ className }: { className?: string }) => (
+  <ExamCenterIcon variant="glyph" className={className} />
+);
+const RoadSignsGlyph = ({ className }: { className?: string }) => (
+  <RoadSignsIcon variant="glyph" className={className} />
 );
 
 interface SpotlightItem {
@@ -128,7 +140,8 @@ export function OSSpotlight({ isOpen, onClose, navigate }: OSSpotlightProps) {
       id: "app-exams",
       title: t("examCenter") || loc("Ikigo cy'Ibizamini", "Centre d'Examen", "Exam Center & Mock Tests"),
       category: appsLabel as SpotlightItem["category"],
-      icon: FileText,
+      icon: ExamCenterGlyph,
+      fullBleedIcon: true,
       action: () => {
         navigate("exams");
         onClose();
@@ -140,7 +153,8 @@ export function OSSpotlight({ isOpen, onClose, navigate }: OSSpotlightProps) {
       id: "app-signs",
       title: t("trafficSignsCatalog") || loc("Ibyapa by'Umuhanda", "Panneaux & Code", "Road Signs & Traffic Regulations"),
       category: coursesCatLabel as SpotlightItem["category"],
-      icon: Compass,
+      icon: RoadSignsGlyph,
+      fullBleedIcon: true,
       action: () => {
         navigate("course", { module: "signs" });
         onClose();

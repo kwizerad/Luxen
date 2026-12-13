@@ -1,6 +1,7 @@
 "use client";
 
 import React, { createContext, useContext, useState, useEffect, useRef } from "react";
+import { getCachedSystemConfigValue, invalidateServicesConfigCache } from "./feature-flags";
 
 interface ThemeConfig {
   light: {
@@ -113,128 +114,113 @@ export function ThemeConfigProvider({ children }: { children: React.ReactNode })
   useEffect(() => {
     if (loadedRef.current) return;
     loadedRef.current = true;
+    if (typeof window === "undefined") return;
 
-    // Load theme config from API first, then localStorage as fallback
-    const loadThemeConfig = async () => {
-      if (typeof window === "undefined") return;
+    let active = true;
 
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (saved) {
       try {
-        // API reads session from cookies; no need for explicit auth header
-        const response = await fetch('/api/system-config/theme_config');
-
-        if (response.ok) {
-          const data = await response.json();
-          if (data.value) {
-            const dbConfig = JSON.parse(data.value);
-            setConfig(dbConfig);
-            applyThemeConfig(dbConfig);
-            try {
-              localStorage.setItem(STORAGE_KEY, JSON.stringify(dbConfig));
-            } catch {}
-            console.log("Theme config loaded from API:", dbConfig);
-            setMounted(true);
-            return;
-          }
+        const parsed = JSON.parse(saved);
+        let configToUse = parsed;
+        if (parsed.primaryColor && !parsed.light) {
+          configToUse = {
+            light: {
+              primaryColor: parsed.primaryColor,
+              hoverBorderColor: parsed.hoverBorderColor || parsed.primaryColor,
+            },
+            dark: {
+              primaryColor: parsed.primaryColor,
+              hoverBorderColor: parsed.hoverBorderColor || parsed.primaryColor,
+            },
+            glowIntensity: parsed.glowIntensity || 30,
+          };
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(configToUse));
         }
-      } catch (error) {
-        console.log("Could not load theme from API, using localStorage:", error);
-      }
-
-      // Fallback to localStorage
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        try {
-          const parsed = JSON.parse(saved);
-
-          // Migrate old format to new format if needed
-          let configToUse = parsed;
-          if (parsed.primaryColor && !parsed.light) {
-            // Old format detected - migrate to new format
-            configToUse = {
-              light: {
-                primaryColor: parsed.primaryColor,
-                hoverBorderColor: parsed.hoverBorderColor || parsed.primaryColor,
-              },
-              dark: {
-                primaryColor: parsed.primaryColor,
-                hoverBorderColor: parsed.hoverBorderColor || parsed.primaryColor,
-              },
-              glowIntensity: parsed.glowIntensity || 30,
-            };
-            // Save migrated config to localStorage
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(configToUse));
-            console.log("Migrated old theme config to new format:", configToUse);
-          }
-
-          setConfig(configToUse);
-          applyThemeConfig(configToUse);
-          console.log("Theme config loaded from localStorage:", configToUse);
-        } catch (e) {
-          console.error("Failed to parse theme config:", e);
-          applyThemeConfig(defaultConfig);
-        }
-      } else {
-        console.log("No saved theme config, using default");
+        const mergedLocal: ThemeConfig = {
+          ...defaultConfig,
+          ...configToUse,
+          light: { ...defaultConfig.light, ...(configToUse.light || {}) },
+          dark: { ...defaultConfig.dark, ...(configToUse.dark || {}) },
+        };
+        setConfig(mergedLocal);
+        applyThemeConfig(mergedLocal);
+      } catch {
         applyThemeConfig(defaultConfig);
       }
-      setMounted(true);
+    } else {
+      applyThemeConfig(defaultConfig);
+    }
+    setMounted(true);
 
-      // Listen for theme changes and re-apply colors
-      const observer = new MutationObserver((mutations) => {
-        mutations.forEach((mutation) => {
-          if (mutation.attributeName === 'class') {
-            // Re-apply theme colors when theme changes
+    const loadThemeConfig = async () => {
+      try {
+        const rawValue = await getCachedSystemConfigValue("theme_config");
+        if (!active || !rawValue) return;
+        const parsedDb = JSON.parse(rawValue);
+        const dbConfig: ThemeConfig = {
+          ...defaultConfig,
+          ...parsedDb,
+          light: { ...defaultConfig.light, ...(parsedDb?.light || {}) },
+          dark: { ...defaultConfig.dark, ...(parsedDb?.dark || {}) },
+        };
+        setConfig(dbConfig);
+        applyThemeConfig(dbConfig);
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(dbConfig));
+        } catch {}
+      } catch {
+        // Ignore network errors; localStorage/default already applied synchronously
+      }
+    };
+    void loadThemeConfig();
+
+    const observer = new MutationObserver((mutations) => {
+      mutations.forEach((mutation) => {
+        if (mutation.attributeName === 'class') {
+          try {
             const currentConfig = JSON.parse(localStorage.getItem(STORAGE_KEY) || JSON.stringify(defaultConfig));
             applyThemeConfig(currentConfig);
-          }
-        });
-      });
-      observer.observe(document.documentElement, { attributes: true });
-
-      const handleStorageChange = (e: StorageEvent) => {
-        if (e.key === STORAGE_KEY && e.newValue) {
-          try {
-            const newConfig = JSON.parse(e.newValue);
-            setConfig(newConfig);
-            applyThemeConfig(newConfig);
           } catch {}
         }
-      };
+      });
+    });
+    observer.observe(document.documentElement, { attributes: true });
 
-      const handleCustomThemeChange = (e: any) => {
-        if (e.detail) {
-          setConfig(e.detail);
-          applyThemeConfig(e.detail);
-        }
-      };
-
-      window.addEventListener("storage", handleStorageChange);
-      window.addEventListener("theme-config-change", handleCustomThemeChange);
-
-      return () => {
-        observer.disconnect();
-        window.removeEventListener("storage", handleStorageChange);
-        window.removeEventListener("theme-config-change", handleCustomThemeChange);
-      };
+    const handleStorageChange = (e: StorageEvent) => {
+      if (e.key === STORAGE_KEY && e.newValue) {
+        try {
+          const newConfig = JSON.parse(e.newValue);
+          setConfig(newConfig);
+          applyThemeConfig(newConfig);
+        } catch {}
+      }
     };
 
-    loadThemeConfig();
+    const handleCustomThemeChange = (e: any) => {
+      if (e.detail) {
+        setConfig(e.detail);
+        applyThemeConfig(e.detail);
+      }
+    };
+
+    window.addEventListener("storage", handleStorageChange);
+    window.addEventListener("theme-config-change", handleCustomThemeChange);
+
+    return () => {
+      active = false;
+      observer.disconnect();
+      window.removeEventListener("storage", handleStorageChange);
+      window.removeEventListener("theme-config-change", handleCustomThemeChange);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const applyThemeConfig = (themeConfig: ThemeConfig) => {
     const root = document.documentElement;
     const isDark = root.classList.contains('dark');
-    
-    console.log("Applying theme config:", themeConfig);
-    console.log("Current theme mode:", isDark ? "dark" : "light");
-    
-    // Get the appropriate theme colors based on current mode
     const themeColors = isDark ? themeConfig.dark : themeConfig.light;
-    console.log("Theme colors being applied:", themeColors);
-    
-    // Convert hex to HSL for primary color
     const hsl = hexToHSL(themeColors.primaryColor);
-    console.log("HSL conversion result:", hsl);
     
     if (hsl) {
       // Set primary and related colors
@@ -290,10 +276,6 @@ export function ThemeConfigProvider({ children }: { children: React.ReactNode })
       root.style.setProperty("--chart-3", `${(hsl.h + 10) % 360} ${Math.max(0, hsl.s - 10)}% ${hsl.l}%`);
       root.style.setProperty("--chart-4", `${(hsl.h - 10 + 360) % 360} ${Math.max(0, hsl.s - 10)}% ${hsl.l}%`);
       root.style.setProperty("--chart-5", `${(hsl.h + 20) % 360} ${Math.max(0, hsl.s - 15)}% ${hsl.l}%`);
-      
-      console.log("CSS variables set successfully");
-    } else {
-      console.error("Failed to convert hex to HSL for color:", themeColors.primaryColor);
     }
     
     // Apply hover border color
@@ -308,8 +290,6 @@ export function ThemeConfigProvider({ children }: { children: React.ReactNode })
       themeConfig.light?.primaryColor,
       themeConfig.dark?.primaryColor
     );
-    
-    console.log("Theme config applied successfully");
   };
 
   const hexToHSL = (hex: string) => {
@@ -354,7 +334,10 @@ export function ThemeConfigProvider({ children }: { children: React.ReactNode })
       });
 
       if (response.ok) {
-        console.log("Theme config saved to database via API");
+        invalidateServicesConfigCache();
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("system-config-updated"));
+        }
       } else {
         console.error("Failed to save theme to database via API:", await response.text());
       }

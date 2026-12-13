@@ -52,6 +52,22 @@ async function fetchAllConfigRowsDeduplicated(): Promise<Array<{ key: string; va
   return inFlightConfigPromise;
 }
 
+export async function getCachedSystemConfigRows(
+  force = false
+): Promise<Array<{ key: string; value: string }>> {
+  if (force) {
+    cachedConfigRows = null;
+    cachedConfigRowsAt = 0;
+  }
+  return (await fetchAllConfigRowsDeduplicated()) || [];
+}
+
+export async function getCachedSystemConfigValue(key: string): Promise<string | null> {
+  const rows = await fetchAllConfigRowsDeduplicated();
+  const entry = rows?.find((r) => r.key === key);
+  return entry ? String(entry.value) : null;
+}
+
 // Read from session storage if available
 if (typeof window !== "undefined") {
   try {

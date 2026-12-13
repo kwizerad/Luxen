@@ -400,11 +400,14 @@ async function loadPublishedExternalCourse(language: string): Promise<CourseWith
 }
 
 export async function loadCourseByLanguage(
-  language: string
+  language: string,
+  preResolvedUserId?: string
 ): Promise<LoadCourseResult> {
   const supabase = await createClient();
-  const [authRes, sequentialUnlockEnabled] = await Promise.all([
-    supabase.auth.getUser(),
+  const [userId, sequentialUnlockEnabled] = await Promise.all([
+    preResolvedUserId
+      ? Promise.resolve(preResolvedUserId)
+      : supabase.auth.getUser().then((res) => res.data.user?.id || null),
     getCached("course:sequential_unlock_flag", 30_000, async () => {
       try {
         const adminSb = createAdminClient();
@@ -420,9 +423,8 @@ export async function loadCourseByLanguage(
       return true;
     }),
   ]);
-  const user = authRes.data.user;
 
-  if (!user) {
+  if (!userId) {
     return { course: null, sequentialUnlockEnabled };
   }
 
@@ -433,93 +435,103 @@ export async function loadCourseByLanguage(
     return { course: extCourse, sequentialUnlockEnabled };
   }
 
-  let { data: courseData, error: courseError } = await supabase
-    .from("course_languages")
-    .select("*")
-    .eq("language", language)
-    .is("deleted_at", null)
-    .order("order_index", { ascending: true })
-    .limit(1)
-    .maybeSingle();
-
-  if (!courseData) {
-    const { data: fallbackCourse } = await supabase
-      .from("course_languages")
-      .select("*")
-      .eq("status", "published")
-      .is("deleted_at", null)
-      .order("order_index", { ascending: true })
-      .limit(1)
-      .maybeSingle();
-    if (fallbackCourse) {
-      courseData = fallbackCourse;
-      courseError = null;
-    }
-  }
-
-  if (courseError || !courseData) {
-    console.error("Failed to load course:", courseError);
-    return { course: null, sequentialUnlockEnabled };
-  }
-
-  const { data: modulesData, error: modulesError } = await supabase
-    .from("course_modules")
-    .select("*, lessons:course_lessons(*)")
-    .eq("language_id", courseData.id)
-    .is("deleted_at", null)
-    .order("order_index", { ascending: true });
-
-  if (modulesError || !modulesData) {
-    console.error("Failed to load modules:", modulesError);
-    return { course: { ...courseData, modules: [] } as CourseWithModules, sequentialUnlockEnabled };
-  }
-
-  const typedModules = modulesData as Array<CourseModule & { lessons: CourseLesson[] }>;
-  const moduleIds = typedModules.map((m) => m.id);
-
-  const examSettingsMap = new Map<string, ModuleExamSettings>();
-  const questionCountByModule = new Map<string, number>();
-  if (moduleIds.length > 0) {
-    const [{ data: examSettings }, { data: examQuestionRows }] = await Promise.all([
-      supabase
-        .from("module_exam_settings")
+  const course = await getCached<CourseWithModules | null>(
+    `course:internal:${language}`,
+    20_000,
+    async () => {
+      const adminSb = createAdminClient();
+      let { data: courseData, error: courseError } = await adminSb
+        .from("course_languages")
         .select("*")
-        .in("module_id", moduleIds)
-        .is("deleted_at", null),
-      supabase
-        .from("module_exam_questions")
-        .select("id, module_id")
-        .in("module_id", moduleIds)
-        .is("deleted_at", null),
-    ]);
-    for (const qRow of examQuestionRows || []) {
-      if (qRow.module_id) {
-        questionCountByModule.set(
-          qRow.module_id,
-          (questionCountByModule.get(qRow.module_id) || 0) + 1
-        );
-      }
-    }
-    (examSettings || []).forEach((es: ModuleExamSettings) => {
-      if (es.status !== "draft" && (questionCountByModule.get(es.module_id) || 0) > 0) {
-        examSettingsMap.set(es.module_id, es);
-      }
-    });
-  }
+        .eq("language", language)
+        .neq("status", "draft")
+        .is("deleted_at", null)
+        .order("order_index", { ascending: true })
+        .limit(1)
+        .maybeSingle();
 
-  const modules: ModuleWithLessons[] = typedModules.map((module) => {
-    const lessons = (module.lessons || [])
-      .filter((lesson) => !lesson.deleted_at)
-      .sort((a, b) => a.order_index - b.order_index);
-    return {
-      ...module,
-      lessons,
-      examSettings: examSettingsMap.get(module.id) || null,
-    };
-  });
+      if (!courseData) {
+        const { data: fallbackCourse } = await adminSb
+          .from("course_languages")
+          .select("*")
+          .eq("status", "published")
+          .is("deleted_at", null)
+          .order("order_index", { ascending: true })
+          .limit(1)
+          .maybeSingle();
+        if (fallbackCourse) {
+          courseData = fallbackCourse;
+          courseError = null;
+        }
+      }
+
+      if (courseError || !courseData) {
+        console.error("Failed to load course:", courseError);
+        return null;
+      }
+
+      const { data: modulesData, error: modulesError } = await adminSb
+        .from("course_modules")
+        .select("*, lessons:course_lessons(*)")
+        .eq("language_id", courseData.id)
+        .is("deleted_at", null)
+        .order("order_index", { ascending: true });
+
+      if (modulesError || !modulesData) {
+        console.error("Failed to load modules:", modulesError);
+        return { ...courseData, modules: [] } as CourseWithModules;
+      }
+
+      const typedModules = modulesData as Array<CourseModule & { lessons: CourseLesson[] }>;
+      const moduleIds = typedModules.map((m) => m.id);
+
+      const examSettingsMap = new Map<string, ModuleExamSettings>();
+      const questionCountByModule = new Map<string, number>();
+      if (moduleIds.length > 0) {
+        const [{ data: examSettings }, { data: examQuestionRows }] = await Promise.all([
+          adminSb
+            .from("module_exam_settings")
+            .select("*")
+            .in("module_id", moduleIds)
+            .is("deleted_at", null),
+          adminSb
+            .from("module_exam_questions")
+            .select("id, module_id")
+            .in("module_id", moduleIds)
+            .is("deleted_at", null),
+        ]);
+        for (const qRow of examQuestionRows || []) {
+          if (qRow.module_id) {
+            questionCountByModule.set(
+              qRow.module_id,
+              (questionCountByModule.get(qRow.module_id) || 0) + 1
+            );
+          }
+        }
+        (examSettings || []).forEach((es: ModuleExamSettings) => {
+          if (es.status !== "draft" && (questionCountByModule.get(es.module_id) || 0) > 0) {
+            examSettingsMap.set(es.module_id, es);
+          }
+        });
+      }
+
+      const modules: ModuleWithLessons[] = typedModules.map((module) => {
+        const lessons = (module.lessons || [])
+          .filter((lesson) => !lesson.deleted_at)
+          .sort((a, b) => a.order_index - b.order_index);
+        return {
+          ...module,
+          lessons,
+          examSettings: examSettingsMap.get(module.id) || null,
+        };
+      });
+
+      return { ...courseData, modules } as CourseWithModules;
+    }
+  );
 
   return {
-    course: { ...courseData, modules } as CourseWithModules,
+    course,
     sequentialUnlockEnabled,
   };
 }
@@ -578,54 +590,66 @@ async function resolveLearningLanguage(
   user: { id: string },
   interfaceLanguage?: string
 ): Promise<LearningLanguage | null> {
-  const adminSb = createAdminClient();
+  // Fetch cached enabled languages & external course publish status
+  const { disabledLanguages, isExternalCoursePublished } = await getCached(
+    "course:lang_configs",
+    30_000,
+    async () => {
+      const adminSb = createAdminClient();
+      const { data: langConfigs } = await adminSb
+        .from("system_config")
+        .select("key, value")
+        .in("key", [
+          "learning_language_english_enabled",
+          "learning_language_french_enabled",
+          "learning_language_kinyarwanda_enabled",
+          "external_course_published",
+        ]);
 
-  // Fetch enabled languages & external course publish status from system_config using admin client
-  const { data: langConfigs } = await adminSb
-    .from("system_config")
-    .select("key, value")
-    .in("key", [
-      "learning_language_english_enabled",
-      "learning_language_french_enabled",
-      "learning_language_kinyarwanda_enabled",
-      "external_course_published",
-    ]);
-
-  const disabledLanguages = new Set<string>();
-  let isExternalCoursePublished = false;
-  for (const row of langConfigs || []) {
-    if (row.key === "external_course_published" && String(row.value).toLowerCase() === "true") {
-      isExternalCoursePublished = true;
-    } else if (row.value === "false") {
-      const match = row.key.match(/^learning_language_(.+)_enabled$/);
-      if (match) {
-        // Capitalize first letter to match LEARNING_LANGUAGES format
-        const lang = match[1].charAt(0).toUpperCase() + match[1].slice(1);
-        disabledLanguages.add(lang);
+      const disabled = new Set<string>();
+      let externalPublished = false;
+      for (const row of langConfigs || []) {
+        if (row.key === "external_course_published" && String(row.value).toLowerCase() === "true") {
+          externalPublished = true;
+        } else if (row.value === "false") {
+          const match = row.key.match(/^learning_language_(.+)_enabled$/);
+          if (match) {
+            const lang = match[1].charAt(0).toUpperCase() + match[1].slice(1);
+            disabled.add(lang);
+          }
+        }
       }
+      return {
+        disabledLanguages: Array.from(disabled),
+        isExternalCoursePublished: externalPublished,
+      };
     }
-  }
+  );
 
-  const isLanguageEnabled = (lang: string): boolean =>
-    !disabledLanguages.has(lang);
+  const disabledSet = new Set(disabledLanguages);
+  const isLanguageEnabled = (lang: string): boolean => !disabledSet.has(lang);
 
   const normalizedInterface = normalizeLearningLanguage(interfaceLanguage);
   if (normalizedInterface && isLanguageEnabled(normalizedInterface)) {
     return normalizedInterface;
   }
 
-  // Fetch user profile and all published courses in parallel
-  const [profileResult, coursesResult] = await Promise.all([
+  // Fetch user profile (uncached per-user) and cached published courses in parallel
+  const [profileResult, publishedLanguagesList] = await Promise.all([
     supabase
       .from("user_profiles")
       .select("learning_language")
       .eq("id", user.id)
       .maybeSingle(),
-    supabase
-      .from("course_languages")
-      .select("language")
-      .eq("status", "published")
-      .is("deleted_at", null),
+    getCached("course:published_languages", 30_000, async () => {
+      const adminSb = createAdminClient();
+      const { data } = await adminSb
+        .from("course_languages")
+        .select("language")
+        .eq("status", "published")
+        .is("deleted_at", null);
+      return (data || []).map((c: { language: string }) => c.language);
+    }),
   ]);
 
   const saved = normalizeLearningLanguage(profileResult.data?.learning_language);
@@ -634,9 +658,7 @@ async function resolveLearningLanguage(
   }
 
   // Find the first matching enabled learning language from published courses
-  const publishedLanguages = new Set(
-    (coursesResult.data || []).map((c: { language: string }) => c.language)
-  );
+  const publishedLanguages = new Set(publishedLanguagesList);
   for (const lang of LEARNING_LANGUAGES) {
     if (isLanguageEnabled(lang) && publishedLanguages.has(lang)) {
       return lang;
@@ -695,8 +717,8 @@ export async function getDashboardData(
     };
   }
 
-  // Single course fetch — shared by both continue-learning and stats
-  const { course } = await loadCourseByLanguage(effectiveLanguage);
+  // Single course fetch — shared by both continue-learning and stats (pass user.id to skip duplicate getUser)
+  const { course } = await loadCourseByLanguage(effectiveLanguage, user.id);
   if (!course || course.modules.length === 0) {
     return {
       continueLearning: null,

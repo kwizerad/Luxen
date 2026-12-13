@@ -16,6 +16,7 @@ import { LoginForm } from "@/components/login-form";
 import { SignUpForm } from "@/components/sign-up-form";
 import { useAuth } from "@/lib/auth-context";
 import { claimPendingGuestExamIfAny } from "@/lib/guest-exam-client";
+import { getCachedSystemConfigValue } from "@/lib/feature-flags";
 import { toast } from "sonner";
 
 export default function Home() {
@@ -40,16 +41,8 @@ export default function Home() {
     let active = true;
     const fetchFreeExamFlag = async () => {
       try {
-        const res = await fetch("/api/system-config?key=guest_free_exam_enabled", {
-          cache: "no-store",
-        });
-        if (!res.ok) {
-          if (active) setGuestFreeExamEnabled(true);
-          return;
-        }
-        const json = await res.json();
-        const rawVal = json?.config?.value;
-        const enabled = rawVal === undefined || rawVal === null ? true : String(rawVal).toLowerCase() !== "false";
+        const rawVal = await getCachedSystemConfigValue("guest_free_exam_enabled");
+        const enabled = rawVal === null ? true : String(rawVal).toLowerCase() !== "false";
         if (active) setGuestFreeExamEnabled(enabled);
       } catch {
         if (active) setGuestFreeExamEnabled(true);
@@ -61,7 +54,6 @@ export default function Home() {
       void fetchFreeExamFlag();
     };
     window.addEventListener("system-config-updated", handleRefresh);
-    window.addEventListener("focus", handleRefresh);
     const handleStorage = (e: StorageEvent) => {
       if (e.key === "luxen_guest_free_exam_updated") {
         void fetchFreeExamFlag();
@@ -71,7 +63,6 @@ export default function Home() {
     return () => {
       active = false;
       window.removeEventListener("system-config-updated", handleRefresh);
-      window.removeEventListener("focus", handleRefresh);
       window.removeEventListener("storage", handleStorage);
     };
   }, []);
@@ -83,13 +74,13 @@ export default function Home() {
   useEffect(() => {
     const updateTime = () => {
       const now = new Date();
-      setTimeStr(
-        now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
-      );
-      setDateStr(formatLocalizedDate(now, language));
+      const nextTime = now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+      const nextDate = formatLocalizedDate(now, language);
+      setTimeStr((prev) => (prev === nextTime ? prev : nextTime));
+      setDateStr((prev) => (prev === nextDate ? prev : nextDate));
     };
     updateTime();
-    const interval = setInterval(updateTime, 1000);
+    const interval = setInterval(updateTime, 15000);
     return () => clearInterval(interval);
   }, [language]);
 
@@ -357,6 +348,10 @@ export default function Home() {
             <img
               src="/assets/aistudio/Flag_of_Rwanda_4b2b50d1.svg"
               alt="Rwanda"
+              width={16}
+              height={12}
+              loading="eager"
+              decoding="async"
               referrerPolicy="no-referrer"
               className="w-4 h-3 rounded-[2px] object-cover shrink-0 border border-black/10 dark:border-white/15"
             />
@@ -375,6 +370,10 @@ export default function Home() {
             <img
               src="/assets/aistudio/Flag_of_the_United_Kingdom__3-5_.svg_d8e9d47e.webp"
               alt="United Kingdom"
+              width={16}
+              height={12}
+              loading="eager"
+              decoding="async"
               referrerPolicy="no-referrer"
               className="w-4 h-3 rounded-[2px] object-cover shrink-0 border border-black/10 dark:border-white/15"
             />
@@ -393,6 +392,10 @@ export default function Home() {
             <img
               src="/assets/aistudio/Flag_of_France__1974_2020__241dac7d.svg"
               alt="France"
+              width={16}
+              height={12}
+              loading="eager"
+              decoding="async"
               referrerPolicy="no-referrer"
               className="w-4 h-3 rounded-[2px] object-cover shrink-0 border border-black/10 dark:border-white/15"
             />

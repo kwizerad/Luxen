@@ -4,7 +4,6 @@ import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Compass,
-  FileText,
   Car,
   Settings,
   Sparkles,
@@ -13,10 +12,17 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { useLanguage } from "@/lib/language-context";
-import { AgoraIcon, CoursesIcon, ResultsIcon } from "@/components/ui/agora-icon";
+import { useThemeConfig } from "@/lib/theme-config";
+import {
+  AgoraIcon,
+  CoursesIcon,
+  ResultsIcon,
+  ExamCenterIcon,
+} from "@/components/ui/agora-icon";
 import { useServiceVisibilityManager } from "@/hooks/useServiceVisibilityManager";
 import { usePendingFriendRequests } from "@/hooks/usePendingFriendRequests";
 import { useNavoLeagueStudentStatus } from "@/hooks/use-navo-league-enabled";
+import { preloadOSViewChunk } from "./os-view-preload";
 
 export interface OSDockProps {
   activeView: string;
@@ -38,6 +44,8 @@ interface DockItem {
 export function OSDock({ activeView, navigate, onOpenSpotlight }: OSDockProps) {
   const { user } = useAuth();
   const { t, language } = useLanguage();
+  const { config: themeConfig } = useThemeConfig();
+  const animationsEnabled = themeConfig.backgroundEnabled !== false;
   const isRw = language === "Kinyarwanda" || language === "rw";
   const isFr = language === "French" || language === "fr";
   const loc = (rw: string, fr: string, en: string) => (isRw ? rw : isFr ? fr : en);
@@ -108,8 +116,10 @@ export function OSDock({ activeView, navigate, onOpenSpotlight }: OSDockProps) {
       id: "exams",
       view: "exams",
       title: getLabel("examCenter", "Exams"),
-      icon: FileText,
-      color: "from-amber-500 to-orange-600",
+      icon: ExamCenterIcon,
+      color: "from-sky-50 to-slate-200",
+      fullBleedIcon: true,
+      fullBleedBg: "bg-[#E6EEF5] ring-1 ring-black/10 dark:ring-white/15",
     },
     {
       id: "navo-league",
@@ -220,10 +230,10 @@ export function OSDock({ activeView, navigate, onOpenSpotlight }: OSDockProps) {
               <AnimatePresence>
                 {hoveredId === item.id && (
                   <motion.div
-                    initial={{ opacity: 0, y: 6, scale: 0.94 }}
+                    initial={animationsEnabled ? { opacity: 0, y: 6, scale: 0.94 } : { opacity: 1, y: -4, scale: 1 }}
                     animate={{ opacity: 1, y: -4, scale: 1 }}
-                    exit={{ opacity: 0, y: 4, scale: 0.94 }}
-                    transition={{ duration: 0.12 }}
+                    exit={animationsEnabled ? { opacity: 0, y: 4, scale: 0.94 } : { opacity: 0 }}
+                    transition={{ duration: animationsEnabled ? 0.12 : 0 }}
                     className="hidden sm:block absolute -top-9 px-2.5 py-1 rounded-lg bg-popover dark:bg-zinc-900 text-popover-foreground dark:text-white text-[11px] font-medium border border-border/70 dark:border-white/15 whitespace-nowrap pointer-events-none shadow-lg"
                   >
                     {item.title}
@@ -234,10 +244,17 @@ export function OSDock({ activeView, navigate, onOpenSpotlight }: OSDockProps) {
               <button
                 type="button"
                 aria-label={item.title}
+                onMouseEnter={() => preloadOSViewChunk(item.view)}
+                onFocus={() => preloadOSViewChunk(item.view)}
+                onTouchStart={() => preloadOSViewChunk(item.view)}
                 onClick={(e) => handleNavClick(item, e)}
                 className={`relative w-10 h-10 sm:w-11 sm:h-11 rounded-xl flex items-center justify-center ${
                   item.fullBleedIcon ? `${item.fullBleedBg || "bg-[#1E3B56]"} overflow-hidden` : `bg-gradient-to-br ${item.color}`
-                } text-white shadow-md transition-transform duration-150 hover:-translate-y-1 hover:scale-105 active:scale-95 cursor-pointer`}
+                } text-white shadow-md ${
+                  animationsEnabled
+                    ? "transition-transform duration-150 hover:-translate-y-1 hover:scale-105 active:scale-95"
+                    : ""
+                } cursor-pointer`}
               >
                 {item.fullBleedIcon ? (
                   <Icon className="w-full h-full" />
@@ -271,10 +288,10 @@ export function OSDock({ activeView, navigate, onOpenSpotlight }: OSDockProps) {
           <AnimatePresence>
             {hoveredId === "spotlight" && (
               <motion.div
-                initial={{ opacity: 0, y: 6, scale: 0.94 }}
+                initial={animationsEnabled ? { opacity: 0, y: 6, scale: 0.94 } : { opacity: 1, y: -4, scale: 1 }}
                 animate={{ opacity: 1, y: -4, scale: 1 }}
-                exit={{ opacity: 0, y: 4, scale: 0.94 }}
-                transition={{ duration: 0.12 }}
+                exit={animationsEnabled ? { opacity: 0, y: 4, scale: 0.94 } : { opacity: 0 }}
+                transition={{ duration: animationsEnabled ? 0.12 : 0 }}
                 className="hidden sm:block absolute -top-9 px-2.5 py-1 rounded-lg bg-popover dark:bg-zinc-900 text-popover-foreground dark:text-white text-[11px] font-medium border border-border/70 dark:border-white/15 whitespace-nowrap pointer-events-none shadow-lg"
               >
                 {t("spotlightSearch") || "Spotlight Search"} (⌘K)
@@ -286,7 +303,11 @@ export function OSDock({ activeView, navigate, onOpenSpotlight }: OSDockProps) {
             type="button"
             onClick={onOpenSpotlight}
             aria-label={t("spotlightSearch") || "Spotlight Search"}
-            className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-muted/80 hover:bg-muted dark:bg-white/10 dark:hover:bg-white/18 border border-border/60 dark:border-white/10 flex items-center justify-center text-amber-500 shadow-md transition-transform duration-150 hover:-translate-y-1 hover:scale-105 active:scale-95 cursor-pointer"
+            className={`w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-muted/80 hover:bg-muted dark:bg-white/10 dark:hover:bg-white/18 border border-border/60 dark:border-white/10 flex items-center justify-center text-amber-500 shadow-md ${
+              animationsEnabled
+                ? "transition-transform duration-150 hover:-translate-y-1 hover:scale-105 active:scale-95"
+                : ""
+            } cursor-pointer`}
           >
             <Sparkles className="w-5 h-5" />
           </button>

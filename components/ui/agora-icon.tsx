@@ -20,8 +20,13 @@ export function AgoraIcon({
       } ${className}`}
     >
       <img
-        src="/assets/aistudio/Gemini_Generated_Image_owwfqcowwfqcowwf_37fd5879.jpeg"
+        src="/assets/aistudio/agora-icon-160.webp"
         alt="Agora"
+        width={64}
+        height={64}
+        loading="eager"
+        decoding="sync"
+        fetchPriority="high"
         draggable={false}
         className="w-full h-full object-cover object-center scale-[1.40] pointer-events-none select-none"
       />
@@ -41,8 +46,13 @@ export function CoursesIcon({
       } ${className}`}
     >
       <img
-        src="/assets/aistudio/Gemini_Generated_Image_4oyncb4oyncb4oyn_2d44c498.jpeg"
+        src="/assets/aistudio/courses-icon-160.webp"
         alt="Courses"
+        width={64}
+        height={64}
+        loading="eager"
+        decoding="sync"
+        fetchPriority="high"
         draggable={false}
         className="w-full h-full object-cover object-center scale-[1.60] pointer-events-none select-none"
       />
@@ -62,10 +72,67 @@ export function ResultsIcon({
       } ${className}`}
     >
       <img
-        src="/assets/aistudio/Gemini_Generated_Image_vgp90bvgp90bvgp9_bcbb455f.jpeg"
+        src="/assets/aistudio/results-icon-160.webp"
         alt="Results"
+        width={64}
+        height={64}
+        loading="eager"
+        decoding="sync"
+        fetchPriority="high"
         draggable={false}
         className="w-full h-full object-cover object-center scale-[1.48] pointer-events-none select-none"
+      />
+    </span>
+  );
+}
+
+export function ExamCenterIcon({
+  className = "w-6 h-6",
+  variant = "app",
+}: AppIconProps) {
+  const isGlyph = variant === "glyph";
+  return (
+    <span
+      className={`relative inline-flex items-center justify-center overflow-hidden bg-[#E6EEF5] select-none ${
+        isGlyph ? "rounded-md ring-1 ring-black/10 dark:ring-white/15" : ""
+      } ${className}`}
+    >
+      <img
+        src="/assets/aistudio/exam-center-icon-160.webp"
+        alt="Exam Center"
+        width={64}
+        height={64}
+        loading="eager"
+        decoding="sync"
+        fetchPriority="high"
+        draggable={false}
+        className="w-full h-full object-cover object-center scale-[1.12] pointer-events-none select-none"
+      />
+    </span>
+  );
+}
+
+export function RoadSignsIcon({
+  className = "w-6 h-6",
+  variant = "app",
+}: AppIconProps) {
+  const isGlyph = variant === "glyph";
+  return (
+    <span
+      className={`relative inline-flex items-center justify-center overflow-hidden bg-[#12729D] select-none ${
+        isGlyph ? "rounded-md" : ""
+      } ${className}`}
+    >
+      <img
+        src="/assets/aistudio/road-signs-icon-160.webp"
+        alt="Road Signs"
+        width={64}
+        height={64}
+        loading="eager"
+        decoding="sync"
+        fetchPriority="high"
+        draggable={false}
+        className="w-full h-full object-cover object-center scale-[1.15] pointer-events-none select-none"
       />
     </span>
   );

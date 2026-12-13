@@ -2,6 +2,7 @@
 
 import React, { createContext, useContext, useState, useEffect, ReactNode } from "react";
 import { DEFAULT_ADMIN_EMAIL } from "./server-config";
+import { getCachedSystemConfigValue } from "./feature-flags";
 
 interface BrandingConfig {
   systemName: string;
@@ -56,26 +57,21 @@ export function BrandingConfigProvider({ children }: { children: ReactNode }) {
       // ignore parse errors
     }
 
-    // 2. Load latest branding config from database (updates state & localStorage)
+    // 2. Load latest branding config from shared deduplicated system-config cache
     const loadBrandingConfig = async () => {
       try {
-        const response = await fetch('/api/system-config/branding_config');
-
-        if (response.ok) {
-          const data = await response.json();
-          if (data.value) {
-            const parsed = JSON.parse(data.value);
-            const dbConfig: BrandingConfig = {
-              systemName: parsed.systemName || defaultConfig.systemName,
-              logoUrl: parsed.logoUrl || null,
-              logoText: parsed.logoText || defaultConfig.logoText,
-              adminEmail: parsed.adminEmail || defaultConfig.adminEmail,
-            };
-            setConfig(dbConfig);
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(dbConfig));
-            window.dispatchEvent(new StorageEvent("storage", { key: STORAGE_KEY }));
-            return;
-          }
+        const rawValue = await getCachedSystemConfigValue("branding_config");
+        if (rawValue) {
+          const parsed = JSON.parse(rawValue);
+          const dbConfig: BrandingConfig = {
+            systemName: parsed.systemName || defaultConfig.systemName,
+            logoUrl: parsed.logoUrl || null,
+            logoText: parsed.logoText || defaultConfig.logoText,
+            adminEmail: parsed.adminEmail || defaultConfig.adminEmail,
+          };
+          setConfig(dbConfig);
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(dbConfig));
+          window.dispatchEvent(new StorageEvent("storage", { key: STORAGE_KEY }));
         }
       } catch {
         // ignore — we already have localStorage or default

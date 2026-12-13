@@ -5,6 +5,7 @@ import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { Lightbulb, X } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { useLanguage } from "@/lib/language-context";
+import { useThemeConfig } from "@/lib/theme-config";
 import {
   getWaruzikoHeading,
   sanitizeSafeImageUrl,
@@ -23,9 +24,10 @@ function AnimatedTipEmoji({
   preset: EmojiAnimationPreset;
 }) {
   const prefersReduced = useReducedMotion();
+  const { config } = useThemeConfig();
 
   if (!emoji) return null;
-  if (prefersReduced || preset === "none") {
+  if (prefersReduced || config.backgroundEnabled === false || preset === "none") {
     return <span className="text-2xl sm:text-3xl leading-none select-none">{emoji}</span>;
   }
 

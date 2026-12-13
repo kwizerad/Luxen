@@ -24,6 +24,7 @@ import { NetworkStatus } from "@/components/network-status";
 import { SystemWatermark } from "@/components/system-watermark";
 import { MetaDescriptionManager } from "@/components/meta-description-manager";
 import { getSystemName } from "@/lib/server-config";
+import { getCached } from "@/lib/server-cache";
 import { createAdminClient } from "@/lib/supabase/admin";
 import "sonner/dist/styles.css";
 import "./globals.css";
@@ -41,17 +42,19 @@ export async function generateMetadata(): Promise<Metadata> {
   let configuredSystemName = getSystemName();
 
   try {
-    const adminSupabase = createAdminClient();
-    const queryPromise = adminSupabase
-      .from("system_config")
-      .select("value")
-      .eq("key", "branding_config")
-      .single();
-    const timeoutPromise = new Promise<{ data: null }>((resolve) =>
-      setTimeout(() => resolve({ data: null }), 1200)
-    );
-    const result = await Promise.race([queryPromise, timeoutPromise]);
-    const brandData = result?.data;
+    const brandData = await getCached("system_config:branding_meta", 120_000, async () => {
+      const adminSupabase = createAdminClient();
+      const queryPromise = adminSupabase
+        .from("system_config")
+        .select("value")
+        .eq("key", "branding_config")
+        .single();
+      const timeoutPromise = new Promise<{ data: null }>((resolve) =>
+        setTimeout(() => resolve({ data: null }), 1200)
+      );
+      const result = await Promise.race([queryPromise, timeoutPromise]);
+      return result?.data ?? null;
+    });
 
     if (brandData?.value) {
       const parsed = JSON.parse(brandData.value);
@@ -214,6 +217,11 @@ export default async function RootLayout({
   return (
     <html lang={initialLangCode} suppressHydrationWarning className={inter.variable}>
       <head>
+        <link rel="preload" as="image" type="image/webp" href="/assets/aistudio/courses-icon-160.webp" />
+        <link rel="preload" as="image" type="image/webp" href="/assets/aistudio/agora-icon-160.webp" />
+        <link rel="preload" as="image" type="image/webp" href="/assets/aistudio/results-icon-160.webp" />
+        <link rel="preload" as="image" type="image/webp" href="/assets/aistudio/exam-center-icon-160.webp" />
+        <link rel="preload" as="image" type="image/webp" href="/assets/aistudio/road-signs-icon-160.webp" />
         <script src="https://accounts.google.com/gsi/client" async defer></script>
       </head>
       <body suppressHydrationWarning className={`${inter.className} antialiased min-h-[100dvh]`}>

@@ -17,7 +17,7 @@ import {
   AlignLeft,
   AlignCenter,
 } from "lucide-react";
-import { AgoraIcon, CoursesIcon, ResultsIcon } from "@/components/ui/agora-icon";
+import { AgoraIcon, CoursesIcon, ResultsIcon, ExamCenterIcon } from "@/components/ui/agora-icon";
 import { useAuth } from "@/lib/auth-context";
 import { useNavoLeagueStudentStatus } from "@/hooks/use-navo-league-enabled";
 import { useDesktopIconAlignment } from "@/hooks/use-desktop-alignment";
@@ -282,7 +282,7 @@ export function OSContextMenu({ children, navigate, onOpenSpotlight }: OSContext
                 }}
                 className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-xs hover:bg-accent hover:text-accent-foreground dark:hover:bg-white/10 dark:hover:text-white transition-colors cursor-pointer text-left"
               >
-                <FileText className="w-3.5 h-3.5 text-amber-500" />
+                <ExamCenterIcon variant="glyph" className="w-4 h-4 shrink-0" />
                 <span>{t("examCenter") || loc("Ikigo cy'Ibizamini", "Centre d'Examen", "Exams Center")}</span>
               </button>
 

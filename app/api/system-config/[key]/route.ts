@@ -3,7 +3,7 @@ import { getAuthUserFromRequest } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isAdmin } from "@/lib/permissions";
 
-import { CACHE_KEYS, invalidateCache, invalidateCachePrefix } from "@/lib/server-cache";
+import { CACHE_KEYS, getCached, invalidateCache, invalidateCachePrefix } from "@/lib/server-cache";
 
 // GET system config value by key (all authenticated users can read; public configs can be read anonymously)
 export async function GET(
@@ -48,23 +48,26 @@ export async function GET(
       }
     }
 
-    // Use admin client to bypass RLS for reading
-    const adminSupabase = createAdminClient();
-    const { data, error } = await adminSupabase
-      .from("system_config")
-      .select("value")
-      .eq("key", key)
-      .single();
+    // Serve from shared in-memory TTL cache to avoid repeated DB roundtrips on startup
+    const allRows = await getCached(CACHE_KEYS.SYSTEM_CONFIG_ALL, 60_000, async () => {
+      const adminSupabase = createAdminClient();
+      const { data, error } = await adminSupabase
+        .from("system_config")
+        .select("*")
+        .order("key");
+      if (error) throw error;
+      return data || [];
+    });
 
-    if (error) {
-      // If key doesn't exist, return null
-      if (error.code === 'PGRST116') {
-        return NextResponse.json({ value: null });
-      }
-      throw error;
-    }
+    const found = (allRows as Array<{ key: string; value: string }>).find(
+      (row) => row.key === key
+    );
 
-    return NextResponse.json({ value: data.value });
+    const headers = isPublic
+      ? { "Cache-Control": "public, max-age=30, stale-while-revalidate=60" }
+      : { "Cache-Control": "no-store" };
+
+    return NextResponse.json({ value: found ? found.value : null }, { headers });
   } catch (error: any) {
     console.error("Error fetching system config:", error);
     return NextResponse.json(
@@ -124,6 +127,7 @@ export async function PUT(
     if (error) throw error;
 
     invalidateCache(CACHE_KEYS.SYSTEM_CONFIG_ALL);
+    invalidateCache("system_config:branding_meta");
     invalidateCachePrefix("exam_categories:");
 
     return NextResponse.json({ success: true, data });

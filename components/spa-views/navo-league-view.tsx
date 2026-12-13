@@ -31,6 +31,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { useAuth } from "@/lib/auth-context";
 import { useLanguage } from "@/lib/language-context";
 import { authFetch } from "@/lib/e2e-crypto";
+import { SmartImage, preloadImages } from "@/components/smart-image";
 import {
   getParticipationPeriodState,
   getScheduleState,
@@ -401,6 +402,12 @@ export function NavoLeagueView({ navigate }: NavoLeagueViewProps) {
       setCurrentIdx(0);
       setExamStartedClientMs(Date.now());
       setExamSecondsLeft((json.durationMinutes || 20) * 60);
+      preloadImages(
+        json.questions
+          .map((item: NavoLeagueClientQuestion) => item.image_url)
+          .filter((u: unknown): u is string => typeof u === "string" && u.length > 0)
+      );
+
       setActiveSession({
         sessionId: json.sessionId,
         seasonId: json.seasonId,
@@ -566,12 +573,12 @@ export function NavoLeagueView({ navigate }: NavoLeagueViewProps) {
                   {q.question}
                 </h2>
                 {q.image_url && (
-                  <div className="rounded-xl overflow-hidden border border-border bg-muted/30 max-w-md">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
+                  <div className="rounded-xl overflow-hidden border border-border bg-muted/30 max-w-md p-2">
+                    <SmartImage
                       src={q.image_url}
                       alt={`Question ${currentIdx + 1}`}
-                      className="w-full max-h-60 object-contain mx-auto"
+                      priority
+                      className="w-full max-h-60 mx-auto"
                     />
                   </div>
                 )}

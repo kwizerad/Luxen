@@ -6,6 +6,7 @@ import en from "./translations/en";
 import rw from "./translations/rw";
 import fr from "./translations/fr";
 import { createClient } from "./supabase/client";
+import { getCachedSystemConfigRows } from "./feature-flags";
 
 type Language = string;
 
@@ -171,15 +172,14 @@ export function LanguageProvider({
   // Kinyarwanda is the primary landing language and is always kept enabled.
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const supabase = createClient();
-    const configKeys = ALL_LANGUAGES.map((l) => `interface_language_${l.configKey}_enabled`);
+    const configKeys = new Set(
+      ALL_LANGUAGES.map((l) => `interface_language_${l.configKey}_enabled`)
+    );
 
-    const fetchEnabled = async () => {
+    const fetchEnabled = async (force = false) => {
       try {
-        const { data } = await supabase
-          .from("system_config")
-          .select("key, value")
-          .in("key", configKeys);
+        const allRows = await getCachedSystemConfigRows(force);
+        const data = allRows.filter((r) => configKeys.has(r.key));
 
         const disabledSet = new Set<string>();
         for (const row of data || []) {
@@ -212,9 +212,12 @@ export function LanguageProvider({
       }
     };
 
-    void fetchEnabled();
-    window.addEventListener("system-config-updated", fetchEnabled);
-    return () => window.removeEventListener("system-config-updated", fetchEnabled);
+    const onConfigUpdated = () => {
+      void fetchEnabled(true);
+    };
+    void fetchEnabled(false);
+    window.addEventListener("system-config-updated", onConfigUpdated);
+    return () => window.removeEventListener("system-config-updated", onConfigUpdated);
   }, [applyLanguage, readCachedUserLanguage]);
 
   useEffect(() => {

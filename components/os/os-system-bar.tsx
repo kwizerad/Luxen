@@ -147,27 +147,25 @@ export function OSSystemBar({ activeView, navigate, onOpenSpotlight }: OSSystemB
     }
   }, []);
 
-  // Live Kigali Rwanda Clock (GMT+2) and localized date
+  // Live Kigali Rwanda Clock (GMT+2) and localized date (minute granularity — no 1Hz re-renders)
   useEffect(() => {
     const updateTime = () => {
       const now = new Date();
-      setTimeStr(
-        now.toLocaleTimeString("en-US", {
-          timeZone: "Africa/Kigali",
-          hour: "numeric",
-          minute: "2-digit",
-        })
-      );
-      setDateStr(
-        formatLocalizedDate(now, language, {
-          weekday: "short",
-          month: "short",
-          day: "numeric",
-        })
-      );
+      const nextTime = now.toLocaleTimeString("en-US", {
+        timeZone: "Africa/Kigali",
+        hour: "numeric",
+        minute: "2-digit",
+      });
+      const nextDate = formatLocalizedDate(now, language, {
+        weekday: "short",
+        month: "short",
+        day: "numeric",
+      });
+      setTimeStr((prev) => (prev === nextTime ? prev : nextTime));
+      setDateStr((prev) => (prev === nextDate ? prev : nextDate));
     };
     updateTime();
-    const interval = setInterval(updateTime, 1000);
+    const interval = setInterval(updateTime, 15000);
     return () => clearInterval(interval);
   }, [language]);
 
@@ -545,6 +543,10 @@ export function OSSystemBar({ activeView, navigate, onOpenSpotlight }: OSSystemB
               <img
                 src={langFlagSrc}
                 alt={langCode}
+                width={16}
+                height={12}
+                loading="eager"
+                decoding="async"
                 className="w-4 h-3 rounded-[2px] object-cover shrink-0 border border-border/30"
               />
               <span className="font-semibold">{langCode}</span>
@@ -566,6 +568,9 @@ export function OSSystemBar({ activeView, navigate, onOpenSpotlight }: OSSystemB
                 <img
                   src="/assets/aistudio/Flag_of_Rwanda_4b2b50d1.svg"
                   alt="RW"
+                  width={16}
+                  height={12}
+                  decoding="async"
                   className="w-4 h-3 rounded-[2px] object-cover shrink-0 border border-border/30"
                 />
                 <span>Ikinyarwanda</span>
@@ -581,6 +586,9 @@ export function OSSystemBar({ activeView, navigate, onOpenSpotlight }: OSSystemB
                   <img
                     src="/assets/aistudio/Flag_of_the_United_Kingdom__3-5_.svg_d8e9d47e.webp"
                     alt="EN"
+                    width={16}
+                    height={12}
+                    decoding="async"
                     className="w-4 h-3 rounded-[2px] object-cover shrink-0 border border-border/30"
                   />
                   <span>English</span>
@@ -597,6 +605,9 @@ export function OSSystemBar({ activeView, navigate, onOpenSpotlight }: OSSystemB
                   <img
                     src="/assets/aistudio/Flag_of_France__1974_2020__241dac7d.svg"
                     alt="FR"
+                    width={16}
+                    height={12}
+                    decoding="async"
                     className="w-4 h-3 rounded-[2px] object-cover shrink-0 border border-border/30"
                   />
                   <span>Français</span>
