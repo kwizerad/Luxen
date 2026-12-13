@@ -1022,6 +1022,18 @@ export function CourseView({ navigate, params }: CourseViewProps) {
     }
   }, [viewMode, effectiveCourse, flatList, currentItemIndex]);
 
+  // Preload Road Signs / Module Explorer thumbnails at 384px WebP for fast grid rendering
+  useEffect(() => {
+    if (viewMode !== "module-lessons" || !currentModule?.lessons?.length) return;
+    const thumbUrls = currentModule.lessons
+      .slice(0, 20)
+      .map((l) => getLessonThumbnail(l))
+      .filter((u): u is string => Boolean(u && u.startsWith("http")));
+    if (thumbUrls.length > 0) {
+      preloadImages(thumbUrls, 384);
+    }
+  }, [viewMode, currentModule]);
+
   // Focus Detection: Pause timer if window/tab loses focus, resume on refocus
   useEffect(() => {
     const handleFocus = () => setIsFocusActive(true);
@@ -2796,7 +2808,7 @@ export function CourseView({ navigate, params }: CourseViewProps) {
         </div>
 
         {/* Explorer Files Grid */}
-        <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-4">
+        <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-6 space-y-4">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
             <span className="font-medium flex items-center gap-1.5">
               <FolderOpen className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
@@ -2807,7 +2819,7 @@ export function CourseView({ navigate, params }: CourseViewProps) {
             </span>
           </div>
 
-          <div className="grid grid-cols-1 min-[360px]:grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2.5 sm:gap-3">
             {currentModule.lessons.map((lesson, lessonIdx) => {
               const isUnlocked = isLessonUnlocked(currentModule.id, lessonIdx);
               const isComplete = isLessonCompleted(lesson.id);
@@ -2835,7 +2847,7 @@ export function CourseView({ navigate, params }: CourseViewProps) {
                     }
                   }}
                   className={cn(
-                    "group relative flex flex-col items-center text-center rounded-xl border p-3.5 transition-colors select-none",
+                    "group relative flex flex-col items-center text-center rounded-xl border p-3 sm:p-3.5 transition-colors select-none",
                     isUnlocked
                       ? "border-border/80 dark:border-white/10 bg-card/60 dark:bg-white/[0.02] hover:bg-muted/40 dark:hover:bg-white/[0.05] hover:border-emerald-500/50 cursor-pointer"
                       : "border-border/50 dark:border-white/5 bg-muted/25 dark:bg-white/[0.01] opacity-55 cursor-not-allowed"
@@ -2857,6 +2869,7 @@ export function CourseView({ navigate, params }: CourseViewProps) {
                         src={thumbUrl}
                         alt={lesson.title}
                         width={160}
+                        priority={lessonIdx < 8}
                         className="w-full h-full object-contain"
                       />
                     </div>

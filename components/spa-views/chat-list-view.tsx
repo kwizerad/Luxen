@@ -64,7 +64,14 @@ export function ChatListView({ navigate, embedded = false }: ChatListViewProps) 
                 className="flex w-full items-center gap-3 rounded-2xl border bg-card p-4 text-left hover:border-primary transition-colors"
               >
                 {conv.other_party?.avatar_url ? (
-                  <img src={conv.other_party.avatar_url} alt="" className="h-12 w-12 rounded-full object-cover" />
+                  <img
+                    src={conv.other_party.avatar_url}
+                    alt=""
+                    loading="lazy"
+                    decoding="async"
+                    referrerPolicy="no-referrer"
+                    className="h-12 w-12 rounded-full object-cover"
+                  />
                 ) : (
                   <div className="flex h-12 w-12 items-center justify-center rounded-full bg-primary/10 text-primary font-bold">
                     {(conv.other_party?.full_name || conv.other_party?.username || "?")[0].toUpperCase()}

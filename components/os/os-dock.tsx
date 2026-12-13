@@ -4,13 +4,9 @@ import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Compass,
-  Car,
   Settings,
   Sparkles,
-  Phone,
-  Trophy,
 } from "lucide-react";
-import { useAuth } from "@/lib/auth-context";
 import { useLanguage } from "@/lib/language-context";
 import { useThemeConfig } from "@/lib/theme-config";
 import {
@@ -19,9 +15,8 @@ import {
   ResultsIcon,
   ExamCenterIcon,
 } from "@/components/ui/agora-icon";
-import { useServiceVisibilityManager } from "@/hooks/useServiceVisibilityManager";
 import { usePendingFriendRequests } from "@/hooks/usePendingFriendRequests";
-import { useNavoLeagueStudentStatus } from "@/hooks/use-navo-league-enabled";
+import { useUnreadMessages } from "@/hooks/useUnreadMessages";
 import { preloadOSViewChunk } from "./os-view-preload";
 
 export interface OSDockProps {
@@ -42,7 +37,6 @@ interface DockItem {
 }
 
 export function OSDock({ activeView, navigate, onOpenSpotlight }: OSDockProps) {
-  const { user } = useAuth();
   const { t, language } = useLanguage();
   const { config: themeConfig } = useThemeConfig();
   const animationsEnabled = themeConfig.backgroundEnabled !== false;
@@ -50,9 +44,8 @@ export function OSDock({ activeView, navigate, onOpenSpotlight }: OSDockProps) {
   const isFr = language === "French" || language === "fr";
   const loc = (rw: string, fr: string, en: string) => (isRw ? rw : isFr ? fr : en);
 
-  const { isServicesPageEnabled } = useServiceVisibilityManager();
   const pendingFriendRequests = usePendingFriendRequests();
-  const { status: leagueStatus } = useNavoLeagueStudentStatus(user?.id);
+  const unreadMessages = useUnreadMessages();
 
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [isExamActive, setIsExamActive] = useState<boolean>(false);
@@ -95,7 +88,10 @@ export function OSDock({ activeView, navigate, onOpenSpotlight }: OSDockProps) {
     return val && val !== key ? val : fallback;
   };
 
-  const allItems: DockItem[] = [
+  const totalAgoraAlerts = pendingFriendRequests + unreadMessages;
+
+  // Curated Dock apps: Desktop, Courses, Exam, Agora, Results, and Settings
+  const items: DockItem[] = [
     {
       id: "home",
       view: "home",
@@ -115,25 +111,11 @@ export function OSDock({ activeView, navigate, onOpenSpotlight }: OSDockProps) {
     {
       id: "exams",
       view: "exams",
-      title: getLabel("examCenter", "Exams"),
+      title: loc("Ibizamini", "Examen", "Exam"),
       icon: ExamCenterIcon,
       color: "from-sky-50 to-slate-200",
       fullBleedIcon: true,
       fullBleedBg: "bg-[#E6EEF5] ring-1 ring-black/10 dark:ring-white/15",
-    },
-    {
-      id: "navo-league",
-      view: "navo-league",
-      title: "Navo League",
-      icon: Trophy,
-      color: "from-amber-500 to-orange-600",
-    },
-    {
-      id: "phone",
-      view: "phone",
-      title: loc("Contact", "Contact", "Contact"),
-      icon: Phone,
-      color: "from-[#00B86B] to-teal-600",
     },
     {
       id: "agora",
@@ -144,18 +126,11 @@ export function OSDock({ activeView, navigate, onOpenSpotlight }: OSDockProps) {
       fullBleedIcon: true,
       fullBleedBg: "bg-[#1E3B56]",
       badge:
-        pendingFriendRequests > 0
-          ? pendingFriendRequests > 99
+        totalAgoraAlerts > 0
+          ? totalAgoraAlerts > 99
             ? "99+"
-            : pendingFriendRequests
+            : totalAgoraAlerts
           : undefined,
-    },
-    {
-      id: "services",
-      view: "services",
-      title: getLabel("services", "Services"),
-      icon: Car,
-      color: "from-purple-500 to-pink-600",
     },
     {
       id: "results",
@@ -169,18 +144,11 @@ export function OSDock({ activeView, navigate, onOpenSpotlight }: OSDockProps) {
     {
       id: "settings",
       view: "settings",
-      title: getLabel("systemPreferences", "Preferences"),
+      title: loc("Igenamiterere", "Paramètres", "Settings"),
       icon: Settings,
       color: "from-zinc-500 to-zinc-700",
     },
   ];
-
-  // Strictly hide Services & Navo League when toggled OFF by Admin
-  const items = allItems.filter((item) => {
-    if (item.id === "services" && !isServicesPageEnabled) return false;
-    if (item.id === "navo-league" && !leagueStatus.enabled) return false;
-    return true;
-  });
 
   const handleNavClick = (item: DockItem, e: React.MouseEvent) => {
     if (
@@ -195,7 +163,9 @@ export function OSDock({ activeView, navigate, onOpenSpotlight }: OSDockProps) {
       activeView === item.view ||
       (item.view === "exams" && activeView === "exam") ||
       (item.view === "course" &&
-        (activeView === "traffic-rules" || activeView === "terminal"));
+        (activeView === "traffic-rules" || activeView === "terminal")) ||
+      (item.view === "classmates" &&
+        (activeView === "chat" || activeView === "chat/conversation" || activeView === "classmates/group-results"));
     if (isActive && item.view !== "home") {
       navigate("home");
     } else {
@@ -218,7 +188,16 @@ export function OSDock({ activeView, navigate, onOpenSpotlight }: OSDockProps) {
             activeView === item.view ||
             (item.view === "exams" && activeView === "exam") ||
             (item.view === "course" &&
-              (activeView === "traffic-rules" || activeView === "terminal"));
+              (activeView === "traffic-rules" || activeView === "terminal")) ||
+            (item.view === "classmates" &&
+              (activeView === "chat" || activeView === "chat/conversation" || activeView === "classmates/group-results"));
+
+          const isCourseItem = item.id === "course";
+          const shouldShakeAgora =
+            item.id === "agora" &&
+            unreadMessages > 0 &&
+            hoveredId !== "agora" &&
+            animationsEnabled;
 
           return (
             <div
@@ -241,33 +220,71 @@ export function OSDock({ activeView, navigate, onOpenSpotlight }: OSDockProps) {
                 )}
               </AnimatePresence>
 
-              <button
+              <motion.button
                 type="button"
-                aria-label={item.title}
+                aria-label={
+                  item.id === "agora" && unreadMessages > 0
+                    ? `${item.title} — ${unreadMessages} ${loc("ubutumwa bushya", "nouveau(x) message(s)", "unread message(s)")}`
+                    : item.title
+                }
                 onMouseEnter={() => preloadOSViewChunk(item.view)}
                 onFocus={() => preloadOSViewChunk(item.view)}
                 onTouchStart={() => preloadOSViewChunk(item.view)}
                 onClick={(e) => handleNavClick(item, e)}
+                animate={
+                  shouldShakeAgora
+                    ? {
+                        rotate: [0, -8, 8, -7, 7, -4, 4, 0],
+                        scale: [1, 1.05, 1.05, 1.03, 1.03, 1, 1, 1],
+                      }
+                    : { rotate: 0, scale: 1 }
+                }
+                transition={
+                  shouldShakeAgora
+                    ? {
+                        duration: 0.72,
+                        repeat: Infinity,
+                        repeatDelay: 2.4,
+                        ease: "easeInOut",
+                      }
+                    : { duration: animationsEnabled ? 0.15 : 0 }
+                }
                 className={`relative w-10 h-10 sm:w-11 sm:h-11 rounded-xl flex items-center justify-center ${
-                  item.fullBleedIcon ? `${item.fullBleedBg || "bg-[#1E3B56]"} overflow-hidden` : `bg-gradient-to-br ${item.color}`
+                  item.fullBleedIcon ? `${item.fullBleedBg || "bg-[#1E3B56]"}` : `bg-gradient-to-br ${item.color}`
                 } text-white shadow-md ${
                   animationsEnabled
                     ? "transition-transform duration-150 hover:-translate-y-1 hover:scale-105 active:scale-95"
                     : ""
                 } cursor-pointer`}
               >
-                {item.fullBleedIcon ? (
-                  <Icon className="w-full h-full" />
-                ) : (
-                  <Icon className="w-5 h-5" />
+                <div className="w-full h-full rounded-xl overflow-hidden flex items-center justify-center">
+                  {item.fullBleedIcon ? (
+                    <Icon className="w-full h-full" />
+                  ) : (
+                    <Icon className="w-5 h-5" />
+                  )}
+                </div>
+
+                {/* Courses Active Green Dot Indicator (Top-Right Corner) */}
+                {isCourseItem && (
+                  <span
+                    title={loc("Birakora", "Actif", "Active")}
+                    aria-label={loc("Birakora", "Actif", "Active")}
+                    className="absolute -top-1 -right-1 z-20 flex h-3 w-3 items-center justify-center pointer-events-none"
+                  >
+                    {animationsEnabled && (
+                      <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75 animate-ping" />
+                    )}
+                    <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-500 ring-2 ring-background dark:ring-zinc-900 shadow-sm" />
+                  </span>
                 )}
 
                 {item.badge !== undefined && (
-                  <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 bg-rose-500 text-white rounded-full text-[9px] font-bold flex items-center justify-center border-2 border-background dark:border-zinc-900 tabular-nums">
+                  <span className="absolute -top-1.5 -right-1.5 z-20 min-w-[18px] h-[18px] px-1 bg-rose-500 text-white rounded-full text-[9px] font-bold flex items-center justify-center border-2 border-background dark:border-zinc-900 tabular-nums">
                     {item.badge}
                   </span>
                 )}
-              </button>
+              </motion.button>
 
               <span
                 className={`w-1.5 h-1.5 rounded-full mt-1 transition-all ${
@@ -278,10 +295,10 @@ export function OSDock({ activeView, navigate, onOpenSpotlight }: OSDockProps) {
           );
         })}
 
-        <div className="w-px h-8 bg-border/70 dark:bg-white/15 mx-0.5 shrink-0" />
+        <div className="hidden sm:block w-px h-8 bg-border/70 dark:bg-white/15 mx-0.5 shrink-0" />
 
         <div
-          className="relative flex flex-col items-center shrink-0"
+          className="hidden sm:flex relative flex-col items-center shrink-0"
           onMouseEnter={() => setHoveredId("spotlight")}
           onMouseLeave={() => setHoveredId(null)}
         >

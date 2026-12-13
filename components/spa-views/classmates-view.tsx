@@ -1734,6 +1734,7 @@ export function ClassmatesView({ navigate, params }: ClassmatesViewProps) {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ conversation_id: data.conversation.id }),
         });
+        window.dispatchEvent(new CustomEvent("chat-messages-updated"));
 
         if (!friend.is_admin_friend) {
           fetchChallenges(friend.id);
@@ -1780,7 +1781,9 @@ export function ClassmatesView({ navigate, params }: ClassmatesViewProps) {
               method: "PATCH",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ conversation_id: conversationId }),
-            });
+            }).then(() => {
+              window.dispatchEvent(new CustomEvent("chat-messages-updated"));
+            }).catch(() => {});
           }
         }
       )

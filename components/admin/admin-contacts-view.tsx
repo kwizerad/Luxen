@@ -277,16 +277,16 @@ export function AdminContactsView() {
   return (
     <div className="space-y-5">
       {/* Header Card */}
-      <div className="admin-card p-5 border border-[var(--admin-border)] flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="flex items-start gap-3.5">
-          <div className="w-11 h-11 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-500 flex items-center justify-center shrink-0">
+      <div className="admin-card p-4 sm:p-5 border border-[var(--admin-border)] flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="flex items-start gap-3 sm:gap-3.5 min-w-0">
+          <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-500 flex items-center justify-center shrink-0">
             <Phone className="h-5 w-5" />
           </div>
-          <div>
-            <h1 className="text-xl font-bold tracking-tight text-[var(--admin-text)]">
+          <div className="min-w-0">
+            <h1 className="text-lg sm:text-xl font-bold tracking-tight text-[var(--admin-text)]">
               Contact
             </h1>
-            <p className="text-xs text-[var(--admin-muted)] mt-0.5">
+            <p className="text-xs text-[var(--admin-muted)] mt-0.5 leading-relaxed">
               Manage platform contacts, instructor phone directory, and view student-submitted phone numbers.
             </p>
           </div>
@@ -300,7 +300,7 @@ export function AdminContactsView() {
             disabled={refreshing}
             className="rounded-xl bg-[var(--admin-input-bg)] border-[var(--admin-border)] text-[var(--admin-text)]"
           >
-            <RefreshCw className={`h-4 w-4 mr-2 ${refreshing ? "animate-spin" : ""}`} />
+            <RefreshCw className={`h-4 w-4 mr-1.5 sm:mr-2 ${refreshing ? "animate-spin" : ""}`} />
             Refresh
           </Button>
           <Button
@@ -314,7 +314,7 @@ export function AdminContactsView() {
             }
             className="rounded-xl bg-[var(--admin-input-bg)] border-[var(--admin-border)] text-[var(--admin-text)]"
           >
-            <Download className="h-4 w-4 mr-2" />
+            <Download className="h-4 w-4 mr-1.5 sm:mr-2" />
             Export CSV
           </Button>
           <Button
@@ -329,18 +329,18 @@ export function AdminContactsView() {
       </div>
 
       {/* Tabs + Search */}
-      <div className="admin-card p-4 border border-[var(--admin-border)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[var(--admin-input-bg)] border border-[var(--admin-border)] self-start">
+      <div className="admin-card p-3.5 sm:p-4 border border-[var(--admin-border)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[var(--admin-input-bg)] border border-[var(--admin-border)] self-start max-w-full">
           <button
             type="button"
             onClick={() => setActiveTab("directory")}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 ${
+            className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 ${
               activeTab === "directory"
                 ? "bg-[var(--admin-accent)] text-white shadow-xs"
                 : "text-[var(--admin-muted)] hover:text-[var(--admin-text)]"
             }`}
           >
-            <Phone className="h-3.5 w-3.5" />
+            <Phone className="h-3.5 w-3.5 shrink-0" />
             <span>Admin Contacts</span>
             <span className="tabular-nums opacity-80">({contacts.length})</span>
           </button>
@@ -348,14 +348,14 @@ export function AdminContactsView() {
           <button
             type="button"
             onClick={() => setActiveTab("students")}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 ${
+            className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 ${
               activeTab === "students"
                 ? "bg-[var(--admin-accent)] text-white shadow-xs"
                 : "text-[var(--admin-muted)] hover:text-[var(--admin-text)]"
             }`}
           >
-            <Users className="h-3.5 w-3.5" />
-            <span>Student Phone Numbers</span>
+            <Users className="h-3.5 w-3.5 shrink-0" />
+            <span>Student Numbers</span>
             <span className="tabular-nums opacity-80">({studentContacts.length})</span>
           </button>
         </div>
@@ -402,38 +402,24 @@ export function AdminContactsView() {
               )}
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-[var(--admin-border)] bg-[var(--admin-input-bg)]/60 text-[11px] font-bold uppercase tracking-wider text-[var(--admin-muted)]">
-                    <th className="py-3 px-4">Full Names</th>
-                    <th className="py-3 px-4">Phone Number</th>
-                    <th className="py-3 px-4">Email</th>
-                    <th className="py-3 px-4">Updated</th>
-                    <th className="py-3 px-4 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[var(--admin-border)] text-xs">
-                  {filteredDirectory.map((c) => (
-                    <tr
-                      key={c.id}
-                      className="hover:bg-[var(--admin-hover-bg)]/50 transition-colors"
-                    >
-                      <td className="py-3 px-4 font-semibold text-[var(--admin-text)]">
-                        {c.full_name}
-                      </td>
-                      <td className="py-3 px-4">
-                        <div className="inline-flex items-center gap-2 font-mono tabular-nums text-[var(--admin-text)]">
-                          <a
-                            href={`tel:${c.phone_number}`}
-                            className="hover:text-indigo-400 transition-colors"
-                          >
+            <>
+              {/* Mobile Cards (< md) */}
+              <div className="md:hidden divide-y divide-[var(--admin-border)]">
+                {filteredDirectory.map((c) => (
+                  <div key={c.id} className="p-3.5 space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-[var(--admin-text)] truncate">
+                          {c.full_name}
+                        </p>
+                        <div className="flex items-center gap-1.5 mt-0.5 font-mono text-xs text-emerald-500 tabular-nums">
+                          <a href={`tel:${c.phone_number}`} className="hover:underline truncate">
                             {c.phone_number}
                           </a>
                           <button
                             type="button"
                             onClick={() => handleCopyPhone(c.id, c.phone_number)}
-                            className="p-1 rounded-md text-[var(--admin-muted)] hover:text-[var(--admin-text)] hover:bg-[var(--admin-input-bg)]"
+                            className="p-1 rounded-md text-[var(--admin-muted)] hover:text-[var(--admin-text)]"
                             title="Copy phone number"
                           >
                             {copiedId === c.id ? (
@@ -443,49 +429,126 @@ export function AdminContactsView() {
                             )}
                           </button>
                         </div>
-                      </td>
-                      <td className="py-3 px-4 text-[var(--admin-muted)]">
-                        {c.email ? (
-                          <a
-                            href={`mailto:${c.email}`}
-                            className="inline-flex items-center gap-1.5 hover:text-indigo-400 transition-colors"
-                          >
-                            <Mail className="h-3.5 w-3.5" />
-                            {c.email}
-                          </a>
-                        ) : (
-                          <span>—</span>
-                        )}
-                      </td>
-                      <td className="py-3 px-4 text-[var(--admin-muted)] tabular-nums whitespace-nowrap">
-                        {c.updated_at ? new Date(c.updated_at).toLocaleDateString() : "—"}
-                      </td>
-                      <td className="py-3 px-4 text-right">
-                        <div className="inline-flex items-center gap-1.5">
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => openEditModal(c)}
-                            className="h-7 px-2.5 text-[11px] rounded-lg bg-[var(--admin-input-bg)] border-[var(--admin-border)]"
-                          >
-                            <Edit className="h-3 w-3 mr-1" />
-                            Edit
-                          </Button>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => setDeleteTarget(c)}
-                            className="h-7 px-2 text-[11px] rounded-lg border-rose-500/30 text-rose-500 hover:bg-rose-500/10"
-                          >
-                            <Trash2 className="h-3 w-3" />
-                          </Button>
-                        </div>
-                      </td>
+                      </div>
+                      <div className="inline-flex items-center gap-1.5 shrink-0">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => openEditModal(c)}
+                          className="h-7 px-2 text-[11px] rounded-lg bg-[var(--admin-input-bg)] border-[var(--admin-border)]"
+                        >
+                          <Edit className="h-3 w-3 mr-1" />
+                          Edit
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setDeleteTarget(c)}
+                          className="h-7 px-2 text-[11px] rounded-lg border-rose-500/30 text-rose-500 hover:bg-rose-500/10"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </Button>
+                      </div>
+                    </div>
+                    {c.email && (
+                      <a
+                        href={`mailto:${c.email}`}
+                        className="inline-flex items-center gap-1.5 text-xs text-[var(--admin-muted)] hover:text-indigo-400 truncate max-w-full"
+                      >
+                        <Mail className="h-3.5 w-3.5 shrink-0" />
+                        <span className="truncate">{c.email}</span>
+                      </a>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              {/* Desktop Table (>= md) */}
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-[var(--admin-border)] bg-[var(--admin-input-bg)]/60 text-[11px] font-bold uppercase tracking-wider text-[var(--admin-muted)]">
+                      <th className="py-3 px-4">Full Names</th>
+                      <th className="py-3 px-4">Phone Number</th>
+                      <th className="py-3 px-4">Email</th>
+                      <th className="py-3 px-4">Updated</th>
+                      <th className="py-3 px-4 text-right">Actions</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--admin-border)] text-xs">
+                    {filteredDirectory.map((c) => (
+                      <tr
+                        key={c.id}
+                        className="hover:bg-[var(--admin-hover-bg)]/50 transition-colors"
+                      >
+                        <td className="py-3 px-4 font-semibold text-[var(--admin-text)]">
+                          {c.full_name}
+                        </td>
+                        <td className="py-3 px-4">
+                          <div className="inline-flex items-center gap-2 font-mono tabular-nums text-[var(--admin-text)]">
+                            <a
+                              href={`tel:${c.phone_number}`}
+                              className="hover:text-indigo-400 transition-colors"
+                            >
+                              {c.phone_number}
+                            </a>
+                            <button
+                              type="button"
+                              onClick={() => handleCopyPhone(c.id, c.phone_number)}
+                              className="p-1 rounded-md text-[var(--admin-muted)] hover:text-[var(--admin-text)] hover:bg-[var(--admin-input-bg)]"
+                              title="Copy phone number"
+                            >
+                              {copiedId === c.id ? (
+                                <Check className="h-3.5 w-3.5 text-emerald-500" />
+                              ) : (
+                                <Copy className="h-3.5 w-3.5" />
+                              )}
+                            </button>
+                          </div>
+                        </td>
+                        <td className="py-3 px-4 text-[var(--admin-muted)]">
+                          {c.email ? (
+                            <a
+                              href={`mailto:${c.email}`}
+                              className="inline-flex items-center gap-1.5 hover:text-indigo-400 transition-colors"
+                            >
+                              <Mail className="h-3.5 w-3.5" />
+                              {c.email}
+                            </a>
+                          ) : (
+                            <span>—</span>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-[var(--admin-muted)] tabular-nums whitespace-nowrap">
+                          {c.updated_at ? new Date(c.updated_at).toLocaleDateString() : "—"}
+                        </td>
+                        <td className="py-3 px-4 text-right">
+                          <div className="inline-flex items-center gap-1.5">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => openEditModal(c)}
+                              className="h-7 px-2.5 text-[11px] rounded-lg bg-[var(--admin-input-bg)] border-[var(--admin-border)]"
+                            >
+                              <Edit className="h-3 w-3 mr-1" />
+                              Edit
+                            </Button>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => setDeleteTarget(c)}
+                              className="h-7 px-2 text-[11px] rounded-lg border-rose-500/30 text-rose-500 hover:bg-rose-500/10"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </Button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )
         ) : filteredStudents.length === 0 ? (
           <div className="p-12 text-center space-y-2">
@@ -499,77 +562,127 @@ export function AdminContactsView() {
             </p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-[var(--admin-border)] bg-[var(--admin-input-bg)]/60 text-[11px] font-bold uppercase tracking-wider text-[var(--admin-muted)]">
-                  <th className="py-3 px-4">Full Names</th>
-                  <th className="py-3 px-4">Phone Number</th>
-                  <th className="py-3 px-4">Email</th>
-                  <th className="py-3 px-4">Role</th>
-                  <th className="py-3 px-4">Updated</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--admin-border)] text-xs">
-                {filteredStudents.map((s) => (
-                  <tr
-                    key={s.id}
-                    className="hover:bg-[var(--admin-hover-bg)]/50 transition-colors"
-                  >
-                    <td className="py-3 px-4">
-                      <div className="font-semibold text-[var(--admin-text)]">{s.full_name}</div>
+          <>
+            {/* Mobile Student Cards (< md) */}
+            <div className="md:hidden divide-y divide-[var(--admin-border)]">
+              {filteredStudents.map((s) => (
+                <div key={s.id} className="p-3.5 space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-[var(--admin-text)] truncate">
+                        {s.full_name}
+                      </p>
                       {s.username && (
-                        <div className="text-[11px] text-[var(--admin-muted)]">@{s.username}</div>
+                        <p className="text-[11px] text-[var(--admin-muted)] truncate">@{s.username}</p>
                       )}
-                    </td>
-                    <td className="py-3 px-4">
-                      <div className="inline-flex items-center gap-2 font-mono tabular-nums text-[var(--admin-text)]">
-                        <a
-                          href={`tel:${s.phone_number}`}
-                          className="hover:text-indigo-400 transition-colors"
-                        >
-                          {s.phone_number}
-                        </a>
-                        <button
-                          type="button"
-                          onClick={() => handleCopyPhone(s.id, s.phone_number)}
-                          className="p-1 rounded-md text-[var(--admin-muted)] hover:text-[var(--admin-text)] hover:bg-[var(--admin-input-bg)]"
-                          title="Copy phone number"
-                        >
-                          {copiedId === s.id ? (
-                            <Check className="h-3.5 w-3.5 text-emerald-500" />
-                          ) : (
-                            <Copy className="h-3.5 w-3.5" />
-                          )}
-                        </button>
-                      </div>
-                    </td>
-                    <td className="py-3 px-4 text-[var(--admin-muted)]">
-                      {s.email ? (
-                        <a
-                          href={`mailto:${s.email}`}
-                          className="inline-flex items-center gap-1.5 hover:text-indigo-400 transition-colors"
-                        >
-                          <Mail className="h-3.5 w-3.5" />
-                          {s.email}
-                        </a>
+                    </div>
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold bg-[var(--admin-input-bg)] border border-[var(--admin-border)] text-[var(--admin-text)] shrink-0">
+                      {s.role}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 font-mono text-xs text-emerald-500 tabular-nums">
+                    <a href={`tel:${s.phone_number}`} className="hover:underline truncate">
+                      {s.phone_number}
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => handleCopyPhone(s.id, s.phone_number)}
+                      className="p-1 rounded-md text-[var(--admin-muted)] hover:text-[var(--admin-text)]"
+                      title="Copy phone number"
+                    >
+                      {copiedId === s.id ? (
+                        <Check className="h-3.5 w-3.5 text-emerald-500" />
                       ) : (
-                        <span>—</span>
+                        <Copy className="h-3.5 w-3.5" />
                       )}
-                    </td>
-                    <td className="py-3 px-4">
-                      <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold bg-[var(--admin-input-bg)] border border-[var(--admin-border)] text-[var(--admin-text)]">
-                        {s.role}
-                      </span>
-                    </td>
-                    <td className="py-3 px-4 text-[var(--admin-muted)] tabular-nums whitespace-nowrap">
-                      {s.updated_at ? new Date(s.updated_at).toLocaleDateString() : "—"}
-                    </td>
+                    </button>
+                  </div>
+                  {s.email && (
+                    <a
+                      href={`mailto:${s.email}`}
+                      className="inline-flex items-center gap-1.5 text-xs text-[var(--admin-muted)] hover:text-indigo-400 truncate max-w-full"
+                    >
+                      <Mail className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">{s.email}</span>
+                    </a>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            {/* Desktop Student Table (>= md) */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-[var(--admin-border)] bg-[var(--admin-input-bg)]/60 text-[11px] font-bold uppercase tracking-wider text-[var(--admin-muted)]">
+                    <th className="py-3 px-4">Full Names</th>
+                    <th className="py-3 px-4">Phone Number</th>
+                    <th className="py-3 px-4">Email</th>
+                    <th className="py-3 px-4">Role</th>
+                    <th className="py-3 px-4">Updated</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-[var(--admin-border)] text-xs">
+                  {filteredStudents.map((s) => (
+                    <tr
+                      key={s.id}
+                      className="hover:bg-[var(--admin-hover-bg)]/50 transition-colors"
+                    >
+                      <td className="py-3 px-4">
+                        <div className="font-semibold text-[var(--admin-text)]">{s.full_name}</div>
+                        {s.username && (
+                          <div className="text-[11px] text-[var(--admin-muted)]">@{s.username}</div>
+                        )}
+                      </td>
+                      <td className="py-3 px-4">
+                        <div className="inline-flex items-center gap-2 font-mono tabular-nums text-[var(--admin-text)]">
+                          <a
+                            href={`tel:${s.phone_number}`}
+                            className="hover:text-indigo-400 transition-colors"
+                          >
+                            {s.phone_number}
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyPhone(s.id, s.phone_number)}
+                            className="p-1 rounded-md text-[var(--admin-muted)] hover:text-[var(--admin-text)] hover:bg-[var(--admin-input-bg)]"
+                            title="Copy phone number"
+                          >
+                            {copiedId === s.id ? (
+                              <Check className="h-3.5 w-3.5 text-emerald-500" />
+                            ) : (
+                              <Copy className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                        </div>
+                      </td>
+                      <td className="py-3 px-4 text-[var(--admin-muted)]">
+                        {s.email ? (
+                          <a
+                            href={`mailto:${s.email}`}
+                            className="inline-flex items-center gap-1.5 hover:text-indigo-400 transition-colors"
+                          >
+                            <Mail className="h-3.5 w-3.5" />
+                            {s.email}
+                          </a>
+                        ) : (
+                          <span>—</span>
+                        )}
+                      </td>
+                      <td className="py-3 px-4">
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold bg-[var(--admin-input-bg)] border border-[var(--admin-border)] text-[var(--admin-text)]">
+                          {s.role}
+                        </span>
+                      </td>
+                      <td className="py-3 px-4 text-[var(--admin-muted)] tabular-nums whitespace-nowrap">
+                        {s.updated_at ? new Date(s.updated_at).toLocaleDateString() : "—"}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </div>
 

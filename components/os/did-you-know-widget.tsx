@@ -225,7 +225,7 @@ export function DidYouKnowWidget() {
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.2 }}
-              className="flex flex-row items-center gap-3.5"
+              className="flex flex-col min-[400px]:flex-row items-start min-[400px]:items-center gap-3 sm:gap-3.5"
             >
               {hasAssets && (
                 <div className="flex items-center gap-2.5 shrink-0">

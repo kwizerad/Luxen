@@ -30,8 +30,10 @@ import { DidYouKnowWidget } from "./did-you-know-widget";
 import { StudentPhoneModal } from "@/components/student-phone-modal";
 import { useServiceVisibilityManager } from "@/hooks/useServiceVisibilityManager";
 import { usePendingFriendRequests } from "@/hooks/usePendingFriendRequests";
+import { useUnreadMessages } from "@/hooks/useUnreadMessages";
 import { useNavoLeagueStudentStatus } from "@/hooks/use-navo-league-enabled";
 import { useDesktopIconAlignment } from "@/hooks/use-desktop-alignment";
+import { formatLocalizedDate } from "@/lib/date-utils";
 
 import { spaCache } from "@/lib/spa-cache";
 import { preloadOSAppModules, preloadOSViewChunk } from "./os-view-preload";
@@ -71,6 +73,7 @@ export function OSDesktopView({
 
   const { isServicesPageEnabled, loading: servicesLoading } = useServiceVisibilityManager();
   const pendingFriendRequests = usePendingFriendRequests();
+  const unreadMessages = useUnreadMessages();
   const { status: leagueStatus } = useNavoLeagueStudentStatus(user?.id);
   const { alignment } = useDesktopIconAlignment();
   const isCenteredLayout = alignment === "center";
@@ -94,8 +97,9 @@ export function OSDesktopView({
   const [phonePromptDismissed, setPhonePromptDismissed] = useState(false);
   const [leagueBannerDismissed, setLeagueBannerDismissed] = useState(false);
   const [isCourseHovered, setIsCourseHovered] = useState(false);
-  const [mobileTime, setMobileTime] = useState("12:00");
-  const [mobileDate, setMobileDate] = useState("");
+  const [isAgoraHovered, setIsAgoraHovered] = useState(false);
+  const [desktopTime, setDesktopTime] = useState("12:00");
+  const [desktopDate, setDesktopDate] = useState("");
 
   const bootKey = user?.id ? `user:${user.id}` : "guest";
   const [bootComplete, setBootComplete] = useState<boolean>(() =>
@@ -222,29 +226,31 @@ export function OSDesktopView({
     const updateClock = () => {
       try {
         const now = new Date();
-        setMobileTime(
+        setDesktopTime(
           now.toLocaleTimeString("en-GB", {
             timeZone: "Africa/Kigali",
             hour: "2-digit",
             minute: "2-digit",
           })
         );
-        setMobileDate(
-          now.toLocaleDateString(isRw ? "rw-RW" : isFr ? "fr-FR" : "en-US", {
-            timeZone: "Africa/Kigali",
+        const kigaliNow = new Date(
+          now.toLocaleString("en-US", { timeZone: "Africa/Kigali" })
+        );
+        setDesktopDate(
+          formatLocalizedDate(kigaliNow, language, {
             weekday: "long",
-            month: "short",
+            month: "long",
             day: "numeric",
           })
         );
       } catch {
-        setMobileTime("12:00");
+        setDesktopTime("12:00");
       }
     };
     updateClock();
-    const id = setInterval(updateClock, 30000);
+    const id = setInterval(updateClock, 15000);
     return () => clearInterval(id);
-  }, [isRw, isFr]);
+  }, [language]);
 
   useEffect(() => {
     if (authLoading && !user?.id) return;
@@ -487,10 +493,10 @@ export function OSDesktopView({
       action: () => navigate("classmates"),
       gradient: "from-[#1E3B56] to-[#12263A]",
       counterBadge:
-        pendingFriendRequests > 0
-          ? pendingFriendRequests > 99
+        pendingFriendRequests + unreadMessages > 0
+          ? pendingFriendRequests + unreadMessages > 99
             ? "99+"
-            : String(pendingFriendRequests)
+            : String(pendingFriendRequests + unreadMessages)
           : undefined,
     },
     {
@@ -658,28 +664,46 @@ export function OSDesktopView({
               : "px-3 sm:px-5 py-3 sm:py-4 justify-between"
           }`}
         >
-          {/* Mobile nPhone Lock/Home Clock Header (<640px) */}
-          <div className="sm:hidden text-center pt-1 space-y-0.5">
-            <div className="text-4xl font-light tracking-tight text-foreground tabular-nums">
-              {mobileTime}
-            </div>
-            {mobileDate && (
-              <div className="text-xs text-muted-foreground font-medium">{mobileDate}</div>
-            )}
-          </div>
-
-          {/* Desktop Icons Grid (Windows Left Columns OR Centered Launchpad) */}
+          {/* Desktop & nPhone Live Kigali Clock & Date */}
           <div
             className={
               isCenteredLayout
-                ? "w-full grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-4 sm:gap-7 justify-items-center py-2"
-                : "w-full grid grid-cols-3 gap-4 py-1 justify-items-center sm:w-auto sm:self-start sm:grid-flow-col sm:grid-rows-4 sm:auto-cols-[96px] sm:gap-x-3 sm:gap-y-4 sm:justify-start sm:justify-items-center sm:items-start"
+                ? "text-center pt-1 sm:pt-0 space-y-0.5 sm:space-y-1 pointer-events-none select-none"
+                : "text-center pt-1 sm:pt-0 sm:absolute sm:top-5 sm:right-6 sm:text-right space-y-0.5 sm:space-y-1 pointer-events-none select-none z-10"
+            }
+          >
+            <div
+              suppressHydrationWarning
+              className="text-4xl sm:text-5xl md:text-6xl font-light tracking-tight text-foreground tabular-nums drop-shadow-[0_2px_10px_rgba(255,255,255,0.45)] dark:drop-shadow-[0_2px_16px_rgba(0,0,0,0.65)]"
+            >
+              {desktopTime}
+            </div>
+            {desktopDate && (
+              <div
+                suppressHydrationWarning
+                className="text-xs sm:text-sm text-foreground/80 dark:text-zinc-200/90 font-medium drop-shadow-[0_1px_4px_rgba(255,255,255,0.5)] dark:drop-shadow-[0_1px_6px_rgba(0,0,0,0.8)]"
+              >
+                {desktopDate}
+              </div>
+            )}
+          </div>
+
+          {/* Desktop Icons Grid (Windows Left Columns OR Centered Launchpad; 4 apps per row on small devices) */}
+          <div
+            className={
+              isCenteredLayout
+                ? "w-full grid grid-cols-4 gap-x-1.5 gap-y-3 min-[380px]:gap-x-3 min-[380px]:gap-y-4 sm:grid-cols-4 md:grid-cols-5 sm:gap-7 justify-items-center py-2"
+                : "w-full grid grid-cols-4 gap-x-1.5 gap-y-3 min-[380px]:gap-x-3 min-[380px]:gap-y-4 py-1 justify-items-center sm:w-auto sm:self-start sm:grid-flow-col sm:grid-rows-4 sm:auto-cols-[96px] sm:gap-x-3 sm:gap-y-4 sm:justify-start sm:justify-items-center sm:items-start"
             }
           >
             {desktopIcons.map((app) => {
               const Icon = app.icon;
               const isCourseApp = app.id === "course";
+              const isAgoraApp = app.id === "agora";
               const shouldShakeCourse = isCourseApp && hasCourseSuggestion;
+              const shouldShakeAgora = isAgoraApp && unreadMessages > 0;
+              const isHovered = (isCourseApp && isCourseHovered) || (isAgoraApp && isAgoraHovered);
+              const shouldShake = (shouldShakeCourse || shouldShakeAgora) && !isHovered && !disableAnimations;
               const showRadialInstall = app.id === "navo-league" && showLeagueRadialOverlay;
 
               return (
@@ -691,13 +715,27 @@ export function OSDesktopView({
                   onMouseEnter={() => {
                     preloadOSViewChunk(app.id);
                     if (isCourseApp) setIsCourseHovered(true);
+                    if (isAgoraApp) setIsAgoraHovered(true);
                   }}
-                  onMouseLeave={isCourseApp ? () => setIsCourseHovered(false) : undefined}
+                  onMouseLeave={
+                    isCourseApp
+                      ? () => setIsCourseHovered(false)
+                      : isAgoraApp
+                      ? () => setIsAgoraHovered(false)
+                      : undefined
+                  }
                   onFocus={() => {
                     preloadOSViewChunk(app.id);
                     if (isCourseApp) setIsCourseHovered(true);
+                    if (isAgoraApp) setIsAgoraHovered(true);
                   }}
-                  onBlur={isCourseApp ? () => setIsCourseHovered(false) : undefined}
+                  onBlur={
+                    isCourseApp
+                      ? () => setIsCourseHovered(false)
+                      : isAgoraApp
+                      ? () => setIsAgoraHovered(false)
+                      : undefined
+                  }
                   onTouchStart={() => {
                     preloadOSViewChunk(app.id);
                   }}
@@ -713,14 +751,16 @@ export function OSDesktopView({
                             continueData.moduleTitle ||
                             loc("Komeza Isomo", "Reprendre", "Continue Learning")
                           }`
+                        : isAgoraApp && unreadMessages > 0
+                        ? `${app.title} — ${unreadMessages} ${loc("ubutumwa bushya", "nouveau(x) message(s)", "unread message(s)")}`
                         : app.title
                     }
-                    className="group flex flex-col items-center text-center w-20 sm:w-[88px] cursor-pointer rounded-xl py-1 px-1 hover:bg-black/5 dark:hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/60 transition-colors"
+                    className="group flex flex-col items-center text-center w-full max-w-[74px] min-[380px]:w-20 min-[380px]:max-w-none sm:w-[88px] cursor-pointer rounded-xl py-1 px-0.5 sm:px-1 hover:bg-black/5 dark:hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/60 transition-colors"
                   >
                     <motion.div
                       className="relative mb-1.5"
                       animate={
-                        shouldShakeCourse && !isCourseHovered && !disableAnimations
+                        shouldShake
                           ? {
                               rotate: [0, -7, 7, -6, 6, -3, 3, 0],
                               scale: [1, 1.03, 1.03, 1.02, 1.02, 1, 1, 1],
@@ -728,18 +768,18 @@ export function OSDesktopView({
                           : { rotate: 0, scale: 1 }
                       }
                       transition={
-                        shouldShakeCourse && !isCourseHovered && !disableAnimations
+                        shouldShake
                           ? {
                               duration: 0.72,
                               repeat: Infinity,
-                              repeatDelay: 3.2,
+                              repeatDelay: shouldShakeAgora ? 2.4 : 3.2,
                               ease: "easeInOut",
                             }
                           : { duration: disableAnimations ? 0 : 0.2 }
                       }
                     >
                       <div
-                        className={`w-14 h-14 rounded-2xl ${
+                        className={`w-12 h-12 min-[380px]:w-14 min-[380px]:h-14 rounded-2xl ${
                           "fullBleedIcon" in app && app.fullBleedIcon
                             ? "fullBleedBg" in app && app.fullBleedBg
                               ? app.fullBleedBg
@@ -750,7 +790,7 @@ export function OSDesktopView({
                         {"fullBleedIcon" in app && app.fullBleedIcon ? (
                           <Icon className="w-full h-full relative z-0" />
                         ) : (
-                          <Icon className="w-7 h-7 relative z-0" />
+                          <Icon className="w-6 h-6 min-[380px]:w-7 min-[380px]:h-7 relative z-0" />
                         )}
 
                         {/* iPhone app-downloading radial clock-sweep progress overlay */}
@@ -771,6 +811,20 @@ export function OSDesktopView({
                         )}
                       </div>
 
+                      {/* Courses Active Green Dot Indicator (Top-Right Corner) */}
+                      {isCourseApp && (
+                        <span
+                          title={loc("Birakora", "Actif", "Active")}
+                          aria-label={loc("Birakora", "Actif", "Active")}
+                          className="absolute -top-1 -right-1 z-20 flex h-3.5 w-3.5 items-center justify-center pointer-events-none"
+                        >
+                          {!disableAnimations && (
+                            <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75 animate-ping" />
+                          )}
+                          <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-500 ring-2 ring-background dark:ring-zinc-900 shadow-sm" />
+                        </span>
+                      )}
+
                       {"counterBadge" in app && app.counterBadge && (
                         <span className="absolute -top-1.5 -right-1.5 z-20 min-w-[20px] h-5 px-1.5 text-[10px] font-bold font-mono rounded-full bg-rose-500 text-white shadow-sm ring-2 ring-background flex items-center justify-center tabular-nums">
                           {app.counterBadge}
@@ -778,7 +832,7 @@ export function OSDesktopView({
                       )}
                     </motion.div>
 
-                    <span className="font-medium text-xs text-foreground tracking-tight leading-tight line-clamp-2 drop-shadow-[0_1px_1px_rgba(255,255,255,0.45)] dark:drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]">
+                    <span className="font-medium text-[11px] min-[380px]:text-xs text-foreground tracking-tight leading-tight line-clamp-2 drop-shadow-[0_1px_1px_rgba(255,255,255,0.45)] dark:drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]">
                       {app.title}
                     </span>
                   </motion.button>

@@ -294,7 +294,7 @@ export function OSSpotlight({ isOpen, onClose, navigate }: OSSpotlightProps) {
   return (
     <AnimatePresence>
       {isOpen && (
-        <div className="fixed inset-0 z-[120] flex items-start justify-center pt-[12vh] px-4">
+        <div className="fixed inset-0 z-[120] flex items-start justify-center pt-[6vh] sm:pt-[12vh] px-3 sm:px-4">
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -308,10 +308,10 @@ export function OSSpotlight({ isOpen, onClose, navigate }: OSSpotlightProps) {
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96, y: -12 }}
             transition={{ type: "spring", damping: 28, stiffness: 360 }}
-            className="relative w-full max-w-2xl bg-card/95 dark:bg-zinc-900/95 text-foreground dark:text-zinc-100 border border-border/70 dark:border-white/15 rounded-2xl shadow-none backdrop-blur-2xl overflow-hidden z-10 flex flex-col"
+            className="relative w-full max-w-[calc(100vw-1.5rem)] sm:max-w-2xl max-h-[calc(100dvh-2rem)] bg-card/95 dark:bg-zinc-900/95 text-foreground dark:text-zinc-100 border border-border/70 dark:border-white/15 rounded-2xl shadow-none backdrop-blur-2xl overflow-hidden z-10 flex flex-col"
           >
             {/* Search Input Bar */}
-            <div className="flex items-center gap-3 px-4 py-3.5 border-b border-border/60 dark:border-white/10">
+            <div className="flex items-center gap-2.5 sm:gap-3 px-3.5 sm:px-4 py-3 sm:py-3.5 border-b border-border/60 dark:border-white/10">
               <Search className="w-5 h-5 text-muted-foreground dark:text-zinc-400 shrink-0" />
               <input
                 autoFocus
@@ -324,24 +324,24 @@ export function OSSpotlight({ isOpen, onClose, navigate }: OSSpotlightProps) {
                   "Recherche Spotlight : Ouvrir applis, cours, règles...",
                   "Spotlight Search: Launch apps, search modules, rules..."
                 )}
-                className="w-full bg-transparent border-none outline-hidden text-base text-foreground dark:text-zinc-100 placeholder:text-muted-foreground font-sans"
+                className="w-full min-w-0 bg-transparent border-none outline-hidden text-sm sm:text-base text-foreground dark:text-zinc-100 placeholder:text-muted-foreground font-sans"
               />
               {query && (
                 <button
                   type="button"
                   onClick={() => setQuery("")}
-                  className="text-muted-foreground hover:text-foreground dark:text-zinc-400 dark:hover:text-white p-1 rounded-md"
+                  className="text-muted-foreground hover:text-foreground dark:text-zinc-400 dark:hover:text-white p-1 rounded-md shrink-0"
                 >
                   <X className="w-4 h-4" />
                 </button>
               )}
-              <span className="text-[11px] font-mono text-muted-foreground uppercase px-1.5 py-0.5 rounded border border-border/60 dark:border-white/10 bg-muted/50 dark:bg-white/5">
+              <span className="hidden sm:inline text-[11px] font-mono text-muted-foreground uppercase px-1.5 py-0.5 rounded border border-border/60 dark:border-white/10 bg-muted/50 dark:bg-white/5 shrink-0">
                 ESC
               </span>
             </div>
 
             {/* Results List */}
-            <div className="max-h-[380px] overflow-y-auto p-2 space-y-1">
+            <div className="max-h-[min(380px,54dvh)] overflow-y-auto p-2 space-y-1">
               {filteredItems.length === 0 ? (
                 <div className="py-12 text-center text-muted-foreground text-sm">
                   {loc(

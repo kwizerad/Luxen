@@ -1427,8 +1427,8 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
   if (selectedAttempt) {
     return (
       <div className="min-h-[calc(100vh-80px)] pb-24">
-        <div className="container mx-auto max-w-3xl px-4 py-8">
-          <div className="flex items-center justify-between gap-3 mb-6">
+        <div className="container mx-auto max-w-3xl px-0 sm:px-4 py-3 sm:py-6">
+          <div className="flex items-center justify-between gap-3 mb-4 sm:mb-6 px-3.5 sm:px-0">
             <button
               onClick={() => setSelectedAttempt(null)}
               className="inline-flex items-center gap-1.5 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
@@ -1507,7 +1507,7 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
                 </span>
               </button>
             )}
-            <div className="relative flex-1 sm:w-48">
+            <div className="relative flex-1 min-w-[165px] sm:flex-initial sm:w-48">
               <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground dark:text-zinc-400" />
               <input
                 type="text"
@@ -1616,10 +1616,10 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
 
       {/* Performance Telemetry Strip - Replaced separate stats cards with unified horizontal telemetry */}
       <div className="rounded-xl border border-border dark:border-zinc-800 bg-card/70 dark:bg-zinc-900/50 backdrop-blur-xs p-2 sm:p-2.5">
-        <div className="grid grid-cols-2 md:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-border/60 dark:divide-zinc-800/80">
+        <div className="grid grid-cols-2 md:grid-cols-4">
           
           {/* Total Attempts */}
-          <div className="flex items-center gap-2.5 px-3 py-1.5 sm:py-0">
+          <div className="flex items-center gap-2.5 px-2.5 sm:px-3 py-2 md:py-0 border-b border-r md:border-b-0 border-border/60 dark:border-zinc-800/80">
             <div className="h-8 w-8 rounded-lg bg-primary/10 border border-primary/20 text-primary flex items-center justify-center shrink-0">
               <FolderOpen className="h-4 w-4" />
             </div>
@@ -1634,7 +1634,7 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
           </div>
 
           {/* Passed Files */}
-          <div className="flex items-center gap-2.5 px-3 py-1.5 sm:py-0">
+          <div className="flex items-center gap-2.5 px-2.5 sm:px-3 py-2 md:py-0 border-b md:border-b-0 md:border-r border-border/60 dark:border-zinc-800/80">
             <div className="h-8 w-8 rounded-lg bg-primary/10 border border-primary/20 text-primary flex items-center justify-center shrink-0">
               <FolderCheck className="h-4 w-4" />
             </div>
@@ -1656,7 +1656,7 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
           </div>
 
           {/* Avg Score */}
-          <div className="flex items-center gap-2.5 px-3 py-1.5 sm:py-0">
+          <div className="flex items-center gap-2.5 px-2.5 sm:px-3 py-2 md:py-0 border-r border-border/60 dark:border-zinc-800/80">
             <div className="h-8 w-8 rounded-lg bg-primary/10 border border-primary/20 text-primary flex items-center justify-center shrink-0">
               <Award className="h-4 w-4" />
             </div>
@@ -1679,7 +1679,7 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
           </div>
 
           {/* Group Battles */}
-          <div className="flex items-center gap-2.5 px-3 py-1.5 sm:py-0">
+          <div className="flex items-center gap-2.5 px-2.5 sm:px-3 py-2 md:py-0">
             <div className="h-8 w-8 rounded-lg bg-primary/10 border border-primary/20 text-primary flex items-center justify-center shrink-0">
               <Users className="h-4 w-4" />
             </div>
@@ -2171,7 +2171,7 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
                   {!isCollapsed && (
                     <>
                       {viewMode === "grid" ? (
-                        <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 gap-x-2 gap-y-4 sm:gap-x-3 sm:gap-y-5 p-1 sm:p-2">
+                        <div className="grid grid-cols-2 min-[360px]:grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 gap-x-2 gap-y-4 sm:gap-x-3 sm:gap-y-5 p-1 sm:p-2">
                           {group.items.map((attempt) => {
                             const isPassed = (attempt.score_percentage || 0) >= 50;
                             const answeredCount = (attempt.answers || []).filter(

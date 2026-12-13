@@ -10,6 +10,7 @@ import { OSDesktopView } from "@/components/os/os-desktop-view";
 import { OSDock } from "@/components/os/os-dock";
 import { OSSpotlight } from "@/components/os/os-spotlight";
 import { OSContextMenu } from "@/components/os/os-context-menu";
+import { OSWallpaper } from "@/components/os/os-wallpaper";
 import { useLanguage } from "@/lib/language-context";
 import { formatLocalizedDate } from "@/lib/date-utils";
 import { LoginForm } from "@/components/login-form";
@@ -202,14 +203,14 @@ export default function Home() {
   // Windows 11 Lock Screen & Authentic Navo OS Auth Options
   if (!isAuthenticated) {
     return (
-      <div className="relative min-h-screen min-h-[100dvh] w-full flex flex-col items-center justify-between overflow-x-hidden px-4 sm:px-6 py-8 sm:py-12 bg-slate-50 dark:bg-zinc-950 transition-colors">
+      <div className="relative min-h-screen min-h-[100dvh] w-full flex flex-col items-center justify-between overflow-x-hidden px-3.5 sm:px-6 py-4 sm:py-10 transition-colors">
 
         {/* Immersive Wallpaper Background (Adapts to Light / Dark Theme) */}
-        <div className="absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_top,rgba(16,185,129,0.18),rgba(241,245,249,0.98))] dark:bg-[radial-gradient(ellipse_at_top,rgba(16,185,129,0.2),rgba(9,9,11,0.97))] bg-cover bg-center" />
-        <div className="absolute inset-0 -z-10 bg-slate-100/50 dark:bg-black/50 backdrop-blur-[4px]" />
+        <OSWallpaper />
+        <div className="absolute inset-0 -z-20 bg-white/15 dark:bg-black/25 backdrop-blur-[2px]" />
 
         {/* Top / Center: Responsive Lockscreen Clock */}
-        <div className="mt-12 sm:mt-16 flex flex-col items-center text-center space-y-1 z-10 w-full">
+        <div className="mt-4 sm:mt-12 flex flex-col items-center text-center space-y-1 z-10 w-full">
           <motion.h1
             initial={{ y: -15, opacity: 0 }}
             animate={{ y: 0, opacity: 1 }}
@@ -228,7 +229,7 @@ export default function Home() {
         </div>
 
         {/* Center Card: Win11 Authentication Hub with Authentic LoginForm & SignUpForm */}
-        <div className="my-auto w-full max-w-sm sm:max-w-md flex flex-col items-center z-10 px-2 py-4">
+        <div className="my-auto w-full max-w-sm sm:max-w-md flex flex-col items-center z-10 px-1 sm:px-2 py-3 sm:py-4">
           <AnimatePresence mode="wait">
             {authStep === "initial" && (
               <motion.div
@@ -410,6 +411,7 @@ export default function Home() {
   return (
     <OSContextMenu navigate={handleNavigate} onOpenSpotlight={() => setIsSpotlightOpen(true)}>
       <div className="relative h-screen h-[100dvh] w-full flex flex-col bg-cover bg-center bg-no-repeat text-foreground overflow-hidden selection:bg-emerald-500/30">
+        <OSWallpaper />
         {/* OS Top Global Menu Bar */}
         <OSSystemBar
           activeView="home"

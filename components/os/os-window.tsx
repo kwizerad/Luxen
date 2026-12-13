@@ -55,17 +55,17 @@ export function OSWindow({
           ? `fixed inset-0 z-50 w-screen h-[100dvh] max-w-none m-0 rounded-none border-0 bg-background dark:bg-zinc-950 overflow-hidden ${className}`
           : isMaximized
           ? `border border-border/80 dark:border-white/12 bg-card/95 dark:bg-[#0B0E14]/94 backdrop-blur-2xl shadow-2xl overflow-hidden w-full max-w-none flex-1 min-h-0 h-full rounded-xl sm:rounded-2xl z-30 ${className}`
-          : `border border-border/80 dark:border-white/12 bg-card/95 dark:bg-[#0B0E14]/94 backdrop-blur-2xl shadow-2xl overflow-hidden rounded-2xl w-full max-w-[1320px] mx-auto flex-1 min-h-0 h-full z-30 ${className}`
+          : `border border-border/80 dark:border-white/12 bg-card/95 dark:bg-[#0B0E14]/94 backdrop-blur-2xl shadow-2xl overflow-hidden rounded-xl sm:rounded-2xl w-full max-w-[1320px] mx-auto flex-1 min-h-0 h-full z-30 ${className}`
       }`}
     >
       {/* Classic Navo OS Titlebar with Traffic Lights */}
       {!isExamSessionActive && (
         <div
           dir={isRTL ? "rtl" : "ltr"}
-          className="h-10 sm:h-11 px-3.5 sm:px-4 border-b border-border/70 dark:border-white/10 bg-muted/50 dark:bg-white/[0.03] backdrop-blur-md flex items-center justify-between select-none shrink-0 relative z-20"
+          className="h-10 sm:h-11 px-3 sm:px-4 border-b border-border/70 dark:border-white/10 bg-muted/50 dark:bg-white/[0.03] backdrop-blur-md flex items-center justify-between gap-2 select-none shrink-0 relative z-20"
         >
           {/* Left: App Icon + Title / Subtitle */}
-          <div className="flex items-center gap-2.5 min-w-0 max-w-[70%]">
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
             {fullBleedIcon ? (
               <div className="w-6 h-6 rounded-md overflow-hidden shrink-0 ring-1 ring-black/10 dark:ring-white/15">
                 <Icon className="w-full h-full" />
@@ -91,10 +91,10 @@ export function OSWindow({
           </div>
 
           {/* Right: Optional Toolbar + Classic Colored Traffic-Light Dots */}
-          <div className="flex items-center justify-end gap-2 sm:gap-2.5 shrink-0">
+          <div className="flex items-center justify-end gap-1.5 sm:gap-2.5 shrink-0">
             {toolbarRight}
 
-            <div className="flex items-center gap-2 pl-2.5 border-l border-border/60 dark:border-white/10">
+            <div className="flex items-center gap-1.5 sm:gap-2 pl-2 sm:pl-2.5 border-l border-border/60 dark:border-white/10">
               <button
                 type="button"
                 onPointerDown={(e) => e.stopPropagation()}

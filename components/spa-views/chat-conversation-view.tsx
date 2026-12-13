@@ -46,6 +46,7 @@ export function ChatConversationView({ navigate, params }: ChatConversationViewP
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ conversation_id: conversationId }),
         });
+        window.dispatchEvent(new CustomEvent("chat-messages-updated"));
       } catch {
         // ignore
       } finally {
@@ -75,7 +76,9 @@ export function ChatConversationView({ navigate, params }: ChatConversationViewP
               method: "PATCH",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ conversation_id: conversationId }),
-            });
+            }).then(() => {
+              window.dispatchEvent(new CustomEvent("chat-messages-updated"));
+            }).catch(() => {});
           }
         }
       )

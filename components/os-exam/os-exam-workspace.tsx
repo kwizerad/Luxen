@@ -354,7 +354,7 @@ export function OSExamWorkspace({
               className="h-8 px-2 sm:px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground whitespace-nowrap shrink-0"
             >
               <LogOut className="w-3.5 h-3.5 sm:mr-1" />
-              <span className="hidden xs:inline sm:inline">{t("quit") || "Quit"}</span>
+              <span className="hidden min-[400px]:inline">{t("quit") || "Quit"}</span>
             </Button>
 
             <Button
@@ -440,7 +440,7 @@ export function OSExamWorkspace({
                     alt={t("question") || "Question diagram"}
                     priority
                     retryLabel={imageRetryLabel}
-                    className="w-full h-[270px] sm:h-[380px] lg:h-[460px] object-contain rounded-lg"
+                    className="w-full h-[210px] min-[380px]:h-[260px] sm:h-[360px] lg:h-[440px] object-contain rounded-lg"
                   />
                 </div>
               )}

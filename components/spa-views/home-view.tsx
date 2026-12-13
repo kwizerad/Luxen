@@ -604,10 +604,17 @@ export function HomeView({ navigate }: HomeViewProps) {
                       ? "Module Exam"
                       : "Ikizamini cy'isomo";
 
+                  const explicitModuleLang = resolveExplicitExamLanguage({
+                    exam_language: att.exam_language,
+                    language: att.language,
+                    is_module: true,
+                  });
+
                   return {
                     id: att.id,
                     category_id: att.module_id || "module",
                     category_name: examTypeLabel,
+                    exam_language: explicitModuleLang || null,
                     total_questions: total,
                     correct_answers: correct ?? 0,
                     score_percentage: scorePct ?? 0,
@@ -628,13 +635,11 @@ export function HomeView({ navigate }: HomeViewProps) {
           const browserMapped: FullExamAttempt[] = (browserRaw || []).map((att) => {
             const pct = att.score_percentage ?? 0;
             const isMod = Boolean(att.is_module);
-            const explicitLang = isMod
-              ? null
-              : resolveExplicitExamLanguage({
-                  exam_language: att.exam_language,
-                  category_name: att.category_name,
-                  is_module: isMod,
-                });
+            const explicitLang = resolveExplicitExamLanguage({
+              exam_language: att.exam_language,
+              category_name: att.category_name,
+              is_module: isMod,
+            });
             const resolvedLangName = isMod
               ? att.category_name
               : getExamResultLanguageName({
@@ -646,7 +651,7 @@ export function HomeView({ navigate }: HomeViewProps) {
               id: att.id,
               category_id: att.category_id,
               category_name: resolvedLangName,
-              exam_language: isMod ? null : explicitLang || null,
+              exam_language: explicitLang || null,
               total_questions: att.total_questions || 20,
               correct_answers: att.correct_answers ?? 0,
               score_percentage: pct,
@@ -1353,6 +1358,9 @@ export function HomeView({ navigate }: HomeViewProps) {
                   <img
                     src={displayAvatar}
                     alt={getDisplayName()}
+                    loading="lazy"
+                    decoding="async"
+                    referrerPolicy="no-referrer"
                     className="h-full w-full object-cover"
                   />
                 </div>

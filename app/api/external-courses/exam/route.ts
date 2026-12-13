@@ -17,7 +17,11 @@ import {
 } from "@/lib/ai/exam-translator";
 import { decryptPayload, encryptPayload, isEncryptedEnvelope } from "@/lib/e2e-crypto";
 import { CACHE_KEYS, getCached } from "@/lib/server-cache";
-import { isWithinAvailabilityWindow, normalizeCanonicalExamLanguage } from "@/lib/exam-settings";
+import {
+  isWithinAvailabilityWindow,
+  normalizeCanonicalExamLanguage,
+  normalizeExamLanguage,
+} from "@/lib/exam-settings";
 import {
   getChallengeLanguage,
   getChallengeQuestionIds,

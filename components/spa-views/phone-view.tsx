@@ -393,23 +393,23 @@ export function PhoneView({ navigate: _navigate }: PhoneViewProps) {
 
       {/* Main Contacts Workspace */}
       <div className="flex-1 min-h-0 overflow-y-auto">
-        <div className="max-w-5xl mx-auto w-full px-4 sm:px-6 py-4 space-y-4">
+        <div className="max-w-5xl mx-auto w-full px-3 sm:px-6 py-4 space-y-4">
           {/* Sort + Search + List/Grid Toolbar */}
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <div className="flex items-center gap-2 flex-1 min-w-[220px]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 w-full sm:w-auto sm:flex-1 min-w-0">
               <button
                 type="button"
                 onClick={() => setSortOrder((s) => (s === "az" ? "za" : "az"))}
-                className="h-9 px-3 rounded-lg bg-white dark:bg-[#131823] border border-slate-200/90 dark:border-white/10 text-xs font-semibold text-slate-700 dark:text-zinc-200 hover:border-[#00B86B]/50 inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                className="h-9 px-2.5 sm:px-3 rounded-lg bg-white dark:bg-[#131823] border border-slate-200/90 dark:border-white/10 text-xs font-semibold text-slate-700 dark:text-zinc-200 hover:border-[#00B86B]/50 inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
               >
-                <span className="text-slate-400 dark:text-zinc-500 font-medium">
+                <span className="text-slate-400 dark:text-zinc-500 font-medium hidden min-[380px]:inline">
                   {loc("Shungura", "Trier", "Sort")}:
                 </span>
                 <span>{sortOrder === "az" ? "A–Z" : "Z–A"}</span>
                 <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
               </button>
 
-              <div className="relative flex-1 max-w-sm">
+              <div className="relative flex-1 min-w-[150px] sm:max-w-sm">
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <Input
                   value={searchQuery}
@@ -432,9 +432,36 @@ export function PhoneView({ navigate: _navigate }: PhoneViewProps) {
                   </button>
                 )}
               </div>
+
+              <div className="inline-flex sm:hidden items-center rounded-lg bg-white dark:bg-[#131823] border border-slate-200/90 dark:border-white/10 p-0.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setViewMode("list")}
+                  aria-label="List view"
+                  className={`h-8 w-8 rounded-md flex items-center justify-center transition-colors cursor-pointer ${
+                    viewMode === "list"
+                      ? "bg-[#00B86B]/12 text-[#00A35E] dark:text-emerald-400"
+                      : "text-slate-400 hover:text-slate-700 dark:hover:text-zinc-200"
+                  }`}
+                >
+                  <List className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode("grid")}
+                  aria-label="Grid view"
+                  className={`h-8 w-8 rounded-md flex items-center justify-center transition-colors cursor-pointer ${
+                    viewMode === "grid"
+                      ? "bg-[#00B86B]/12 text-[#00A35E] dark:text-emerald-400"
+                      : "text-slate-400 hover:text-slate-700 dark:hover:text-zinc-200"
+                  }`}
+                >
+                  <LayoutGrid className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
-            <div className="inline-flex items-center rounded-lg bg-white dark:bg-[#131823] border border-slate-200/90 dark:border-white/10 p-0.5 shrink-0">
+            <div className="hidden sm:inline-flex items-center rounded-lg bg-white dark:bg-[#131823] border border-slate-200/90 dark:border-white/10 p-0.5 shrink-0">
               <button
                 type="button"
                 onClick={() => setViewMode("list")}
@@ -632,11 +659,11 @@ export function PhoneView({ navigate: _navigate }: PhoneViewProps) {
                 return (
                   <div
                     key={contact.id}
-                    className="bg-white dark:bg-[#131823] border border-slate-200/80 dark:border-white/10 hover:border-[#00B86B]/45 rounded-xl px-4 py-3 flex items-center justify-between gap-3 transition-colors"
+                    className="bg-white dark:bg-[#131823] border border-slate-200/80 dark:border-white/10 hover:border-[#00B86B]/45 rounded-xl px-3 py-2.5 sm:px-4 sm:py-3 flex items-center justify-between gap-2.5 sm:gap-3 transition-colors"
                   >
-                    <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                    <div className="flex items-center gap-2.5 sm:gap-3.5 min-w-0 flex-1">
                       <div
-                        className={`w-10 h-10 rounded-full font-bold text-xs flex items-center justify-center shrink-0 ${getAvatarTone(
+                        className={`w-9 h-9 sm:w-10 sm:h-10 rounded-full font-bold text-xs flex items-center justify-center shrink-0 ${getAvatarTone(
                           contact.id,
                           idx
                         )}`}
@@ -645,12 +672,12 @@ export function PhoneView({ navigate: _navigate }: PhoneViewProps) {
                       </div>
 
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                        <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+                          <p className="text-sm font-semibold text-slate-900 dark:text-white truncate max-w-full">
                             {contact.full_name}
                           </p>
-                          <span className="text-xs text-slate-400 dark:text-zinc-500">·</span>
-                          <span className="text-xs font-medium text-slate-500 dark:text-zinc-400">
+                          <span className="text-xs text-slate-400 dark:text-zinc-500 hidden min-[380px]:inline">·</span>
+                          <span className="text-xs font-medium text-slate-500 dark:text-zinc-400 hidden min-[380px]:inline">
                             {loc("Umuyobozi / Umwarimu", "Instructeur / Admin", "Admin / Instructor")}
                           </span>
                         </div>
@@ -660,8 +687,8 @@ export function PhoneView({ navigate: _navigate }: PhoneViewProps) {
                           </span>
                           {contact.email && (
                             <>
-                              <span aria-hidden="true">·</span>
-                              <span className="inline-flex items-center gap-1 truncate max-w-[240px]">
+                              <span aria-hidden="true" className="hidden sm:inline">·</span>
+                              <span className="inline-flex items-center gap-1 truncate max-w-full sm:max-w-[240px]">
                                 <Mail className="w-3 h-3 shrink-0" />
                                 <span className="truncate">{contact.email}</span>
                               </span>
@@ -674,7 +701,7 @@ export function PhoneView({ navigate: _navigate }: PhoneViewProps) {
                     <div className="flex items-center gap-1.5 shrink-0">
                       <a
                         href={`tel:${contact.phone_number.replace(/\s+/g, "")}`}
-                        className="h-8 px-3 rounded-lg bg-[#00B86B] hover:bg-[#00A35E] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+                        className="h-8 px-2.5 sm:px-3 rounded-lg bg-[#00B86B] hover:bg-[#00A35E] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
                       >
                         <PhoneCall className="w-3.5 h-3.5" />
                         <span className="hidden sm:inline">

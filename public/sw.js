@@ -1,4 +1,4 @@
-const CACHE_NAME = "navo-lite-v4";
+const CACHE_NAME = "navo-lite-v5";
 const OFFLINE_URL = "/offline";
 
 const PRECACHE_URLS = [
@@ -12,6 +12,8 @@ const PRECACHE_URLS = [
   "/assets/aistudio/results-icon-160.webp",
   "/assets/aistudio/exam-center-icon-160.webp",
   "/assets/aistudio/road-signs-icon-160.webp",
+  "/assets/aistudio/navo-wallpaper-light.webp",
+  "/assets/aistudio/navo-wallpaper-dark.webp",
   "/assets/aistudio/Flag_of_Rwanda_4b2b50d1.svg",
   "/assets/aistudio/Flag_of_the_United_Kingdom__3-5_.svg_d8e9d47e.webp",
   "/assets/aistudio/Flag_of_France__1974_2020__241dac7d.svg",

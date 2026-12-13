@@ -245,7 +245,7 @@ export function OSSystemBar({ activeView, navigate, onOpenSpotlight }: OSSystemB
           </DropdownMenuTrigger>
           <DropdownMenuContent
             align="start"
-            className="w-56 bg-popover dark:bg-zinc-900/95 backdrop-blur-2xl border-border/80 dark:border-white/10 text-popover-foreground dark:text-zinc-200 rounded-xl shadow-none p-1 z-[150]"
+            className="w-56 max-w-[calc(100vw-1rem)] bg-popover dark:bg-zinc-900/95 backdrop-blur-2xl border-border/80 dark:border-white/10 text-popover-foreground dark:text-zinc-200 rounded-xl shadow-none p-1 z-[150]"
           >
             <DropdownMenuLabel className="text-[11px] font-mono text-muted-foreground dark:text-zinc-400 px-2 py-1">
               {loc("Navo OS v2.4 (Amategeko y'Umuhanda)", "Navo OS v2.4 (Code de la Route)", "Navo OS v2.4 (Rwanda Traffic Code)")}
@@ -631,7 +631,7 @@ export function OSSystemBar({ activeView, navigate, onOpenSpotlight }: OSSystemB
           </DropdownMenuTrigger>
           <DropdownMenuContent
             align="end"
-            className="w-72 bg-popover dark:bg-zinc-900/95 backdrop-blur-2xl border-border/80 dark:border-white/10 text-popover-foreground dark:text-zinc-200 rounded-2xl shadow-none p-3 z-[150] space-y-3"
+            className="w-72 max-w-[calc(100vw-1rem)] bg-popover dark:bg-zinc-900/95 backdrop-blur-2xl border-border/80 dark:border-white/10 text-popover-foreground dark:text-zinc-200 rounded-2xl shadow-none p-3 z-[150] space-y-3"
           >
             <div className="flex items-center justify-between pb-1 border-b border-border/60 dark:border-white/10">
               <span className="font-bold text-xs text-foreground dark:text-white">{loc("Ikigo cy'Igenzura", "Centre de contrôle", "Control Center")}</span>
@@ -760,7 +760,7 @@ export function OSSystemBar({ activeView, navigate, onOpenSpotlight }: OSSystemB
           </DropdownMenuTrigger>
           <DropdownMenuContent
             align="end"
-            className="w-64 bg-popover dark:bg-zinc-900/95 backdrop-blur-2xl border-border/80 dark:border-white/10 text-popover-foreground dark:text-zinc-200 rounded-2xl shadow-none p-3 z-[150] space-y-2"
+            className="w-64 max-w-[calc(100vw-1rem)] bg-popover dark:bg-zinc-900/95 backdrop-blur-2xl border-border/80 dark:border-white/10 text-popover-foreground dark:text-zinc-200 rounded-2xl shadow-none p-3 z-[150] space-y-2"
           >
             <div className="flex items-center justify-between pb-1 border-b border-border/60 dark:border-white/10">
               <div className="flex items-center gap-1.5">
@@ -797,7 +797,7 @@ export function OSSystemBar({ activeView, navigate, onOpenSpotlight }: OSSystemB
           </DropdownMenuTrigger>
           <DropdownMenuContent
             align="end"
-            className="w-60 bg-popover dark:bg-zinc-900/95 backdrop-blur-2xl border-border/80 dark:border-white/10 text-popover-foreground dark:text-zinc-200 rounded-xl shadow-none p-1.5 z-[150]"
+            className="w-60 max-w-[calc(100vw-1rem)] bg-popover dark:bg-zinc-900/95 backdrop-blur-2xl border-border/80 dark:border-white/10 text-popover-foreground dark:text-zinc-200 rounded-xl shadow-none p-1.5 z-[150]"
           >
             <div className="px-2 py-1.5">
               <p className="text-xs font-semibold text-foreground dark:text-white truncate">

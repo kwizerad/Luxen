@@ -133,12 +133,12 @@ export function SmartImage({
  * Preloads exam images through the WebP optimizer with bounded concurrency
  * so the first 3 questions load immediately without saturating mobile bandwidth.
  */
-export function preloadImages(urls: string[]) {
+export function preloadImages(urls: string[], width: OptimizerWidth = 1080) {
   if (typeof window === "undefined") return;
   const uniqueOptimized: string[] = [];
   for (const raw of urls) {
     if (!raw || typeof raw !== "string") continue;
-    const optimized = getOptimizedImageUrl(raw, 1080, 75) || raw;
+    const optimized = getOptimizedImageUrl(raw, width, 75) || raw;
     if (!optimized || preloadedUrlSet.has(optimized)) continue;
     preloadedUrlSet.add(optimized);
     uniqueOptimized.push(optimized);

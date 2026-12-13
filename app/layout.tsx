@@ -222,6 +222,20 @@ export default async function RootLayout({
         <link rel="preload" as="image" type="image/webp" href="/assets/aistudio/results-icon-160.webp" />
         <link rel="preload" as="image" type="image/webp" href="/assets/aistudio/exam-center-icon-160.webp" />
         <link rel="preload" as="image" type="image/webp" href="/assets/aistudio/road-signs-icon-160.webp" />
+        <link
+          rel="preload"
+          as="image"
+          type="image/webp"
+          href="/assets/aistudio/navo-wallpaper-light.webp"
+          media="(prefers-color-scheme: light)"
+        />
+        <link
+          rel="preload"
+          as="image"
+          type="image/webp"
+          href="/assets/aistudio/navo-wallpaper-dark.webp"
+          media="(prefers-color-scheme: dark)"
+        />
         <script src="https://accounts.google.com/gsi/client" async defer></script>
       </head>
       <body suppressHydrationWarning className={`${inter.className} antialiased min-h-[100dvh]`}>

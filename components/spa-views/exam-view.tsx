@@ -1162,6 +1162,7 @@ export function ExamView({ navigate, params }: ExamViewProps) {
           user_id: user?.id || "local",
           category_id: "missed-practice",
           category_name: practiceName,
+          exam_language: normalizeCanonicalExamLanguage(selectedExamLanguage || language),
           score_percentage: scorePct,
           total_questions: exam.questions.length,
           correct_answers: correctCount,

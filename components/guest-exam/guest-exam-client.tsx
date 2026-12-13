@@ -842,7 +842,7 @@ export function GuestExamClient() {
 
   const toolbarRight = (
     <div className="flex items-center gap-2 shrink-0">
-      <span className="text-[11px] font-mono tabular-nums text-muted-foreground hidden xs:inline whitespace-nowrap">
+      <span className="text-[11px] font-mono tabular-nums text-muted-foreground hidden min-[400px]:inline whitespace-nowrap">
         {quota.remainingCount}/{quota.maxAllowed}
       </span>
       <button

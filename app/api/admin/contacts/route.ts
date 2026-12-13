@@ -49,16 +49,31 @@ async function readAdminContacts(): Promise<AdminContactRecord[]> {
 async function writeAdminContacts(contacts: AdminContactRecord[]) {
   const adminClient = createAdminClient();
   const now = new Date().toISOString();
+  const serialized = JSON.stringify(contacts);
   const { error } = await adminClient.from("system_config").upsert(
     {
       key: CONFIG_KEY,
-      value: JSON.stringify(contacts),
+      value: serialized,
       description: "Admin-managed Contacts directory entries",
       updated_at: now,
     },
     { onConflict: "key" }
   );
-  if (error) throw error;
+  if (error) {
+    if (error.code === "42703" || /description/i.test(error.message || "")) {
+      const { error: fallbackErr } = await adminClient.from("system_config").upsert(
+        {
+          key: CONFIG_KEY,
+          value: serialized,
+          updated_at: now,
+        },
+        { onConflict: "key" }
+      );
+      if (fallbackErr) throw fallbackErr;
+    } else {
+      throw error;
+    }
+  }
   invalidateCache(CACHE_KEYS.SYSTEM_CONFIG_ALL);
 }
 
