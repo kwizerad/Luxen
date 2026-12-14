@@ -54,6 +54,18 @@ export function OSWallpaper({ className = "" }: OSWallpaperProps) {
           </div>
         </>
       )}
+
+      {/* Centered "Navo OS" Wordmark Harmonized with Wallpaper Colors */}
+      <div className="absolute inset-0 flex items-center justify-center px-4 pointer-events-none select-none">
+        <div className="inline-flex items-baseline gap-2.5 sm:gap-3.5 text-4xl sm:text-6xl md:text-7xl lg:text-8xl tracking-tight leading-none">
+          <span className="font-bold bg-gradient-to-r from-[#0284C7]/50 via-[#2563EB]/45 to-[#7C3AED]/50 dark:from-[#22D3EE]/45 dark:via-[#E0F2FE]/45 dark:to-[#C084FC]/45 bg-clip-text text-transparent drop-shadow-[0_2px_16px_rgba(14,165,233,0.14)] dark:drop-shadow-[0_2px_22px_rgba(34,211,238,0.18)]">
+            Navo
+          </span>
+          <span className="font-light bg-gradient-to-r from-[#2563EB]/45 via-[#6366F1]/40 to-[#9333EA]/45 dark:from-[#7DD3FC]/40 dark:via-[#C084FC]/40 dark:to-[#E879F9]/45 bg-clip-text text-transparent drop-shadow-[0_2px_16px_rgba(124,58,237,0.12)] dark:drop-shadow-[0_2px_22px_rgba(192,132,252,0.16)]">
+            OS
+          </span>
+        </div>
+      </div>
     </div>
   );
 }

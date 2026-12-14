@@ -37,8 +37,17 @@ export interface NavoLeagueManualUnlock {
   updatedAt: string;
 }
 
+export interface NavoLeagueMembership {
+  joined: boolean;
+  joinedAt: string | null;
+  quitAt: string | null;
+}
+
 export interface NavoLeagueQualification {
   userId: string;
+  hasJoined: boolean;
+  joinedAt: string | null;
+  quitAt: string | null;
   coursesPassed: number;
   requiredCourses: number;
   studyDays: number;
@@ -46,9 +55,10 @@ export interface NavoLeagueQualification {
   readinessPercent: number;
   autoQualified: boolean;
   adminUnlocked: boolean;
+  requirementsMet: boolean;
   isQualified: boolean;
   isWinner: boolean;
-  status: "qualified" | "in_progress" | "winner";
+  status: "qualified" | "in_progress" | "winner" | "not_joined";
   bestScore: number | null;
   bestDurationSeconds: number | null;
   attemptsCount: number;
@@ -78,6 +88,9 @@ export interface NavoLeagueAdminStudentRow {
   email: string | null;
   phoneNumber: string | null;
   avatarUrl: string | null;
+  hasJoined: boolean;
+  joinedAt: string | null;
+  quitAt: string | null;
   coursesPassed: number;
   requiredCourses: number;
   studyDays: number;
@@ -85,9 +98,10 @@ export interface NavoLeagueAdminStudentRow {
   readinessPercent: number;
   autoQualified: boolean;
   adminUnlocked: boolean;
+  requirementsMet: boolean;
   isQualified: boolean;
   isWinner: boolean;
-  status: "qualified" | "in_progress" | "winner";
+  status: "qualified" | "in_progress" | "winner" | "not_joined";
   bestScore: number | null;
   bestDurationSeconds: number | null;
   attemptsCount: number;
@@ -188,10 +202,22 @@ export function getParticipationPeriodState(
     Math.max(1, Math.round(Number(config?.qualificationMonths) || 1))
   );
   const parsedStart = config?.periodStartAt ? new Date(config.periodStartAt).getTime() : NaN;
-  const periodStartMs = Number.isFinite(parsedStart)
-    ? parsedStart
-    : new Date(getCurrentKigaliMonthStartIso(nowMs)).getTime();
-  const periodEndMs = addKigaliMonthsMs(periodStartMs, qualificationMonths);
+  const currentMonthStartIso = getCurrentKigaliMonthStartIso(nowMs);
+  // Always align qualification start to the 1st of the Kigali month
+  const anchoredStartMs = Number.isFinite(parsedStart)
+    ? new Date(getCurrentKigaliMonthStartIso(parsedStart)).getTime()
+    : new Date(currentMonthStartIso).getTime();
+  const rawEndMs = addKigaliMonthsMs(anchoredStartMs, qualificationMonths);
+
+  // When a 1-month window has rolled past month-end, automatically roll forward to current month start
+  const shouldRollToCurrentMonth =
+    qualificationMonths === 1 && nowMs >= rawEndMs;
+  const periodStartMs = shouldRollToCurrentMonth
+    ? new Date(currentMonthStartIso).getTime()
+    : anchoredStartMs;
+  const periodEndMs = shouldRollToCurrentMonth
+    ? addKigaliMonthsMs(periodStartMs, 1)
+    : rawEndMs;
   const isEnded = nowMs >= periodEndMs;
   const msRemaining = Math.max(0, periodEndMs - nowMs);
 

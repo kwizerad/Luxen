@@ -147,7 +147,7 @@ export function OSSpotlight({ isOpen, onClose, navigate }: OSSpotlightProps) {
         onClose();
       },
       shortcut: "⌘3",
-      badge: loc("Gifite Igihe", "Chronométré", "Timed"),
+      badge: loc("Bifite Igihe", "Chronométré", "Timed"),
     },
     {
       id: "app-signs",
@@ -189,7 +189,7 @@ export function OSSpotlight({ isOpen, onClose, navigate }: OSSpotlightProps) {
       : []),
     {
       id: "app-classmates",
-      title: loc("Agora — Abo Mwigana n'Inshuti", "Agora — Camarades d'étude", "Agora — Classmates & Study"),
+      title: loc("Agora — Abo Mwigana", "Agora — Camarades d'étude", "Agora — Classmates & Study"),
       category: appsLabel as SpotlightItem["category"],
       icon: AgoraGlyph,
       fullBleedIcon: true,

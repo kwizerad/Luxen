@@ -9,6 +9,8 @@ const FRESH_TTL_MS = 15_000;
 export interface NavoLeagueStudentStatus {
   enabled: boolean;
   loaded: boolean;
+  hasJoined: boolean;
+  requirementsMet: boolean;
   readinessPercent: number;
   isReady: boolean;
   adminUnlocked: boolean;
@@ -30,6 +32,8 @@ export interface NavoLeagueStudentStatus {
 const DEFAULT_STATUS: NavoLeagueStudentStatus = {
   enabled: false,
   loaded: false,
+  hasJoined: false,
+  requirementsMet: false,
   readinessPercent: 0,
   isReady: false,
   adminUnlocked: false,
@@ -132,11 +136,14 @@ async function fetchLeagueStatusShared(userId?: string | null, force = false): P
       const q = json.qualification;
       const p = json.period;
       if (storeUserKey === targetKey) {
+        const hasJoined = Boolean(q?.hasJoined);
         sharedStatus = {
           enabled: isEnabled,
           loaded: true,
+          hasJoined,
+          requirementsMet: Boolean(q?.requirementsMet || q?.autoQualified || q?.adminUnlocked),
           readinessPercent: Number(q?.readinessPercent ?? 0),
-          isReady: Boolean(q?.isQualified || q?.adminUnlocked),
+          isReady: Boolean(hasJoined && q?.isQualified),
           adminUnlocked: Boolean(q?.adminUnlocked),
           coursesPassed: Number(q?.coursesPassed ?? 0),
           requiredCourses: Number(q?.requiredCourses ?? json.config?.requiredCourses ?? 6),

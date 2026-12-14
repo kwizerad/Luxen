@@ -143,12 +143,12 @@ const DRIVING_TIPS_BY_LANG: Record<string, Array<{ title: string; desc: string; 
   Kinyarwanda: [
     {
       title: "Ihame ry'Amasegonda 2 yo Gukurikira",
-      desc: "Siga intera y'nibura amasegonda 2 hagati yawe n'ikinyabiziga kiri imbere mu bihe bisanzwe; uyikube kabiri ibe amasegonda 4 mu mvura cyangwa igihu.",
+      desc: "Siga intera ya nibura amasegonda 2 hagati yawe n'ikinyabiziga kiri imbere mu bihe bisanzwe; uyikube kabiri ibe amasegonda 4 mu mvura cyangwa igihu.",
       category: "Umutekano",
     },
     {
       title: "Uburenganzira mu Masangano Azunguruka",
-      desc: "Buri gihe ha inzira ibinyabiziga bisanzwe bizunguruka mu masangano biturutse ibumoso bwawe keretse hari ibyapa bibitegeka ukundi.",
+      desc: "Buri gihe ha inzira ibinyabiziga byamaze kwinjira mu masangano azunguruka biturutse ibumoso bwawe keretse hari ibyapa bibitegeka ukundi.",
       category: "Uburenganzira",
     },
     {
@@ -158,7 +158,7 @@ const DRIVING_TIPS_BY_LANG: Record<string, Array<{ title: string; desc: string; 
     },
     {
       title: "Kwirinda Kunyerera ku Mazi",
-      desc: "Ikinyabiziga nitangira kunyerera ku muhanda utose, oroshya ikirenge kuri agiselerateri buhoro utabanje gukanda feri cyane.",
+      desc: "Ikinyabiziga nigitangira kunyerera ku muhanda utose, rekeraho gukanda agiselerateri buhoro utahise ukanda feri cyane.",
       category: "Kwirinda Impanuka",
     },
     {

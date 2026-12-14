@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { Lightbulb, X } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
@@ -19,16 +19,19 @@ const TIPS_CACHE_KEY = "navo_did_you_know_tips_v1";
 function AnimatedTipEmoji({
   emoji,
   preset,
+  compact = false,
 }: {
   emoji: string;
   preset: EmojiAnimationPreset;
+  compact?: boolean;
 }) {
   const prefersReduced = useReducedMotion();
   const { config } = useThemeConfig();
+  const sizeClass = compact ? "text-xl sm:text-2xl" : "text-2xl sm:text-3xl";
 
   if (!emoji) return null;
   if (prefersReduced || config.backgroundEnabled === false || preset === "none") {
-    return <span className="text-2xl sm:text-3xl leading-none select-none">{emoji}</span>;
+    return <span className={`${sizeClass} leading-none select-none`}>{emoji}</span>;
   }
 
   const animateProps =
@@ -43,7 +46,7 @@ function AnimatedTipEmoji({
   return (
     <motion.span
       aria-hidden="true"
-      className="inline-block text-2xl sm:text-3xl leading-none select-none"
+      className={`inline-block ${sizeClass} leading-none select-none`}
       animate={animateProps}
       transition={{ duration: 2.2, repeat: Infinity, ease: "easeInOut" }}
     >
@@ -52,7 +55,7 @@ function AnimatedTipEmoji({
   );
 }
 
-export function DidYouKnowWidget() {
+export function useDidYouKnowState() {
   const { user } = useAuth();
   const { language } = useLanguage();
   const [tips, setTips] = useState<DidYouKnowTip[]>(
@@ -63,8 +66,8 @@ export function DidYouKnowWidget() {
   );
   const [activeIndex, setActiveIndex] = useState(0);
   const [widgetClosed, setWidgetClosed] = useState(false);
+  const [dismissedTipIds, setDismissedTipIds] = useState<string[]>([]);
   const [popoutOpen, setPopoutOpen] = useState(false);
-  const [gifLoadFailed, setGifLoadFailed] = useState(false);
 
   const lastFetchedAtRef = useRef<number>(0);
 
@@ -137,32 +140,27 @@ export function DidYouKnowWidget() {
     };
   }, [fetchActiveTips, widgetDismissKey]);
 
-  // Gently rotate automatically if Admin published multiple tips (view-only, no controls)
-  useEffect(() => {
-    if (tips.length <= 1) return;
-    const interval = setInterval(() => {
-      setActiveIndex((prev) => (prev + 1) % tips.length);
-    }, 9000);
-    return () => clearInterval(interval);
-  }, [tips.length]);
-
-  const currentTip = useMemo(() => {
-    if (tips.length === 0) return null;
-    return tips[activeIndex % tips.length];
-  }, [tips, activeIndex]);
-
-  const safeGifUrl = useMemo(
-    () => sanitizeSafeImageUrl(currentTip?.gif_url),
-    [currentTip?.gif_url]
+  const visibleTips = useMemo(
+    () => (widgetClosed ? [] : tips.filter((t) => !dismissedTipIds.includes(t.id))),
+    [tips, widgetClosed, dismissedTipIds]
   );
 
   useEffect(() => {
-    setGifLoadFailed(false);
-  }, [currentTip?.id, safeGifUrl]);
+    if (visibleTips.length <= 1) return;
+    const interval = setInterval(() => {
+      setActiveIndex((prev) => (prev + 1) % visibleTips.length);
+    }, 9000);
+    return () => clearInterval(interval);
+  }, [visibleTips.length]);
+
+  const currentTip = useMemo(() => {
+    if (visibleTips.length === 0) return null;
+    return visibleTips[activeIndex % visibleTips.length];
+  }, [visibleTips, activeIndex]);
 
   const heading = getWaruzikoHeading(language);
 
-  const handleCloseWidget = () => {
+  const closeWidget = useCallback(() => {
     setWidgetClosed(true);
     setPopoutOpen(false);
     try {
@@ -171,176 +169,293 @@ export function DidYouKnowWidget() {
     } catch {
       // ignore
     }
-  };
+  }, [widgetDismissKey, popoutSeenKey]);
 
-  const handleClosePopout = () => {
+  const dismissTip = useCallback(
+    (tipId: string) => {
+      setDismissedTipIds((prev) => {
+        const next = prev.includes(tipId) ? prev : [...prev, tipId];
+        const remaining = tips.filter((t) => !next.includes(t.id));
+        if (remaining.length === 0) {
+          setWidgetClosed(true);
+          try {
+            sessionStorage.setItem(widgetDismissKey, "1");
+            sessionStorage.setItem(popoutSeenKey, "1");
+          } catch {
+            // ignore
+          }
+        }
+        return next;
+      });
+    },
+    [tips, widgetDismissKey, popoutSeenKey]
+  );
+
+  const closePopout = useCallback(() => {
     setPopoutOpen(false);
     try {
       sessionStorage.setItem(popoutSeenKey, "1");
     } catch {
       // ignore
     }
+  }, [popoutSeenKey]);
+
+  return {
+    loaded,
+    tips: visibleTips,
+    currentTip,
+    widgetClosed,
+    popoutOpen,
+    heading,
+    closeWidget,
+    dismissTip,
+    closePopout,
   };
+}
+
+export function DidYouKnowCard({
+  tip,
+  heading,
+  onClose,
+  compact = false,
+  isQueuedBehind = false,
+  queueControls,
+}: {
+  tip: DidYouKnowTip;
+  heading: string;
+  onClose: () => void;
+  compact?: boolean;
+  isQueuedBehind?: boolean;
+  queueControls?: ReactNode;
+}) {
+  const [gifLoadFailed, setGifLoadFailed] = useState(false);
+  const safeGifUrl = useMemo(() => sanitizeSafeImageUrl(tip.gif_url), [tip.gif_url]);
+
+  useEffect(() => {
+    setGifLoadFailed(false);
+  }, [tip.id, safeGifUrl]);
+
+  const showGif = Boolean(safeGifUrl && !gifLoadFailed);
+  const hasAssets = Boolean(tip.emoji || showGif);
+
+  return (
+    <section
+      aria-label={heading}
+      className={`relative w-full rounded-2xl bg-card/95 dark:bg-zinc-900/95 backdrop-blur-xl border border-zinc-200/85 dark:border-zinc-800 shadow-lg text-zinc-900 dark:text-zinc-100 ${
+        compact ? "p-3 sm:p-3.5" : "p-4 sm:p-5"
+      }`}
+    >
+      <div className={`flex items-center justify-between gap-2 ${compact ? "mb-1.5" : "mb-2.5"}`}>
+        <div className="flex items-center gap-2 min-w-0">
+          <span
+            className={`${
+              compact ? "h-6 w-6 rounded-lg" : "h-7 w-7 rounded-lg"
+            } bg-amber-500 text-white flex items-center justify-center shrink-0`}
+          >
+            <Lightbulb className={compact ? "h-3.5 w-3.5" : "h-4 w-4"} />
+          </span>
+          <h3 className="text-xs sm:text-sm font-bold tracking-tight text-zinc-900 dark:text-zinc-50 truncate">
+            {heading}
+          </h3>
+        </div>
+
+        <div className={`flex items-center gap-1 shrink-0 ${isQueuedBehind ? "pointer-events-none" : ""}`}>
+          {queueControls}
+          <button
+            type="button"
+            onClick={onClose}
+            tabIndex={isQueuedBehind ? -1 : undefined}
+            aria-label="Close"
+            className="h-7 w-7 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+
+      <div className="flex items-start sm:items-center gap-2.5 sm:gap-3">
+        {hasAssets && (
+          <div className="flex items-center gap-2 shrink-0">
+            {tip.emoji && (
+              <div
+                className={`${
+                  compact ? "h-10 w-10" : "h-12 w-12"
+                } rounded-xl bg-zinc-100 dark:bg-[#181B22] border border-zinc-200 dark:border-zinc-800 flex items-center justify-center shrink-0`}
+              >
+                <AnimatedTipEmoji
+                  emoji={tip.emoji}
+                  preset={tip.emoji_animation || "float"}
+                  compact={compact}
+                />
+              </div>
+            )}
+            {showGif && (
+              <div className="rounded-xl overflow-hidden border border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-[#181B22] shrink-0 p-0.5">
+                <img
+                  src={safeGifUrl}
+                  alt=""
+                  referrerPolicy="no-referrer"
+                  onError={() => setGifLoadFailed(true)}
+                  className={`${
+                    compact ? "h-10 sm:h-12 max-w-[84px]" : "h-14 sm:h-16 max-w-[110px] sm:max-w-[150px]"
+                  } w-auto object-contain block rounded-lg`}
+                />
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="min-w-0 flex-1 space-y-0.5">
+          {tip.title && (
+            <p className="text-xs sm:text-sm font-semibold text-zinc-900 dark:text-zinc-100 leading-snug truncate">
+              {tip.title}
+            </p>
+          )}
+          <p
+            className={`text-xs text-zinc-600 dark:text-zinc-300 leading-snug break-words ${
+              compact ? "line-clamp-2" : "sm:text-sm leading-relaxed"
+            }`}
+          >
+            {tip.message}
+          </p>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+export function DidYouKnowPopoutModal({
+  open,
+  tip,
+  heading,
+  onClose,
+}: {
+  open: boolean;
+  tip: DidYouKnowTip | null;
+  heading: string;
+  onClose: () => void;
+}) {
+  const [gifLoadFailed, setGifLoadFailed] = useState(false);
+  const safeGifUrl = useMemo(() => sanitizeSafeImageUrl(tip?.gif_url), [tip?.gif_url]);
+
+  useEffect(() => {
+    setGifLoadFailed(false);
+  }, [tip?.id, safeGifUrl]);
+
+  if (!tip) return null;
+  const showGif = Boolean(safeGifUrl && !gifLoadFailed);
+
+  return (
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          className="fixed inset-0 z-[75] flex items-center justify-center p-4 bg-black/55"
+        >
+          <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-label={heading}
+            initial={{ opacity: 0, scale: 0.96, y: 12 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.96, y: 10 }}
+            transition={{ duration: 0.2 }}
+            className="relative w-full max-w-md rounded-2xl bg-white dark:bg-[#111318] border border-zinc-200 dark:border-zinc-800 shadow-2xl p-5 sm:p-6 text-zinc-900 dark:text-zinc-100"
+          >
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close"
+              className="absolute top-3.5 right-3.5 h-9 w-9 rounded-lg flex items-center justify-center bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-200 transition-colors cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+
+            <div className="pr-10 flex items-center gap-2.5 mb-4">
+              <span className="h-8 w-8 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0">
+                <Lightbulb className="h-4 w-4" />
+              </span>
+              <h2 className="text-base sm:text-lg font-bold tracking-tight text-zinc-900 dark:text-zinc-50">
+                {heading}
+              </h2>
+            </div>
+
+            <div className="space-y-3.5">
+              {showGif && (
+                <div className="w-full rounded-xl overflow-hidden border border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-[#181B22] flex items-center justify-center p-1">
+                  <img
+                    src={safeGifUrl}
+                    alt=""
+                    referrerPolicy="no-referrer"
+                    onError={() => setGifLoadFailed(true)}
+                    className="w-full max-h-52 object-contain block rounded-lg"
+                  />
+                </div>
+              )}
+
+              <div className="flex items-start gap-3">
+                {tip.emoji && (
+                  <div className="h-12 w-12 rounded-xl bg-zinc-100 dark:bg-[#181B22] border border-zinc-200 dark:border-zinc-800 flex items-center justify-center shrink-0">
+                    <AnimatedTipEmoji
+                      emoji={tip.emoji}
+                      preset={tip.emoji_animation || "float"}
+                    />
+                  </div>
+                )}
+                <div className="min-w-0 flex-1 space-y-1">
+                  {tip.title && (
+                    <p className="text-sm sm:text-base font-semibold text-zinc-900 dark:text-zinc-100 leading-snug">
+                      {tip.title}
+                    </p>
+                  )}
+                  <p className="text-sm text-zinc-600 dark:text-zinc-300 leading-relaxed break-words">
+                    {tip.message}
+                  </p>
+                </div>
+              </div>
+            </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}
+
+export function DidYouKnowWidget() {
+  const {
+    loaded,
+    currentTip,
+    widgetClosed,
+    popoutOpen,
+    heading,
+    closeWidget,
+    closePopout,
+  } = useDidYouKnowState();
 
   if (!loaded || !currentTip) {
     return null;
   }
 
-  const showGif = Boolean(safeGifUrl && !gifLoadFailed);
-  const hasAssets = Boolean(currentTip.emoji || showGif);
-
   return (
     <>
-      {/* Under-Apps Desktop Widget (Solid, View + Top-Right X Close Only) */}
       {!widgetClosed && (
-        <motion.section
-          aria-label={heading}
+        <motion.div
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.25 }}
-          className="relative w-full rounded-2xl bg-white dark:bg-[#111318] border border-zinc-200 dark:border-zinc-800 shadow-lg p-4 sm:p-5 text-zinc-900 dark:text-zinc-100"
         >
-          <button
-            type="button"
-            onClick={handleCloseWidget}
-            aria-label="Close"
-            className="absolute top-3 right-3 h-8 w-8 rounded-lg flex items-center justify-center bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-600 dark:text-zinc-300 transition-colors cursor-pointer"
-          >
-            <X className="h-4 w-4" />
-          </button>
-
-          <div className="pr-10 flex items-center gap-2 mb-2.5">
-            <span className="h-7 w-7 rounded-lg bg-amber-500 text-white flex items-center justify-center shrink-0">
-              <Lightbulb className="h-4 w-4" />
-            </span>
-            <h3 className="text-sm sm:text-base font-bold tracking-tight text-zinc-900 dark:text-zinc-50">
-              {heading}
-            </h3>
-          </div>
-
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={currentTip.id}
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.2 }}
-              className="flex flex-col min-[400px]:flex-row items-start min-[400px]:items-center gap-3 sm:gap-3.5"
-            >
-              {hasAssets && (
-                <div className="flex items-center gap-2.5 shrink-0">
-                  {currentTip.emoji && (
-                    <div className="h-12 w-12 rounded-xl bg-zinc-100 dark:bg-[#181B22] border border-zinc-200 dark:border-zinc-800 flex items-center justify-center shrink-0">
-                      <AnimatedTipEmoji
-                        emoji={currentTip.emoji}
-                        preset={currentTip.emoji_animation || "float"}
-                      />
-                    </div>
-                  )}
-                  {showGif && (
-                    <div className="rounded-xl overflow-hidden border border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-[#181B22] shrink-0 p-0.5">
-                      <img
-                        src={safeGifUrl}
-                        alt=""
-                        referrerPolicy="no-referrer"
-                        onError={() => setGifLoadFailed(true)}
-                        className="h-14 sm:h-16 w-auto max-w-[110px] sm:max-w-[150px] object-contain block rounded-lg"
-                      />
-                    </div>
-                  )}
-                </div>
-              )}
-
-              <div className="min-w-0 flex-1 space-y-1">
-                {currentTip.title && (
-                  <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100 leading-snug">
-                    {currentTip.title}
-                  </p>
-                )}
-                <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-300 leading-relaxed break-words">
-                  {currentTip.message}
-                </p>
-              </div>
-            </motion.div>
-          </AnimatePresence>
-        </motion.section>
+          <DidYouKnowCard tip={currentTip} heading={heading} onClose={closeWidget} />
+        </motion.div>
       )}
 
-      {/* Login Popout Card (Solid, View + Top-Right X Close Only) */}
-      <AnimatePresence>
-        {popoutOpen && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[75] flex items-center justify-center p-4 bg-black/55"
-          >
-            <motion.div
-              role="dialog"
-              aria-modal="true"
-              aria-label={heading}
-              initial={{ opacity: 0, scale: 0.96, y: 12 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.96, y: 10 }}
-              transition={{ duration: 0.2 }}
-              className="relative w-full max-w-md rounded-2xl bg-white dark:bg-[#111318] border border-zinc-200 dark:border-zinc-800 shadow-2xl p-5 sm:p-6 text-zinc-900 dark:text-zinc-100"
-            >
-              <button
-                type="button"
-                onClick={handleClosePopout}
-                aria-label="Close"
-                className="absolute top-3.5 right-3.5 h-9 w-9 rounded-lg flex items-center justify-center bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-200 transition-colors cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-
-              <div className="pr-10 flex items-center gap-2.5 mb-4">
-                <span className="h-8 w-8 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0">
-                  <Lightbulb className="h-4 w-4" />
-                </span>
-                <h2 className="text-base sm:text-lg font-bold tracking-tight text-zinc-900 dark:text-zinc-50">
-                  {heading}
-                </h2>
-              </div>
-
-              <div className="space-y-3.5">
-                {showGif && (
-                  <div className="w-full rounded-xl overflow-hidden border border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-[#181B22] flex items-center justify-center p-1">
-                    <img
-                      src={safeGifUrl}
-                      alt=""
-                      referrerPolicy="no-referrer"
-                      onError={() => setGifLoadFailed(true)}
-                      className="w-full max-h-52 object-contain block rounded-lg"
-                    />
-                  </div>
-                )}
-
-                <div className="flex items-start gap-3">
-                  {currentTip.emoji && (
-                    <div className="h-12 w-12 rounded-xl bg-zinc-100 dark:bg-[#181B22] border border-zinc-200 dark:border-zinc-800 flex items-center justify-center shrink-0">
-                      <AnimatedTipEmoji
-                        emoji={currentTip.emoji}
-                        preset={currentTip.emoji_animation || "float"}
-                      />
-                    </div>
-                  )}
-                  <div className="min-w-0 flex-1 space-y-1">
-                    {currentTip.title && (
-                      <p className="text-sm sm:text-base font-semibold text-zinc-900 dark:text-zinc-100 leading-snug">
-                        {currentTip.title}
-                      </p>
-                    )}
-                    <p className="text-sm text-zinc-600 dark:text-zinc-300 leading-relaxed break-words">
-                      {currentTip.message}
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      <DidYouKnowPopoutModal
+        open={popoutOpen}
+        tip={currentTip}
+        heading={heading}
+        onClose={closePopout}
+      />
     </>
   );
 }

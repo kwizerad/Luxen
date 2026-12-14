@@ -56,7 +56,7 @@ import {
   type NavoLeaguePeriodState,
 } from "@/lib/navo-league";
 
-type StudentFilter = "all" | "qualified" | "in_progress" | "winners";
+type StudentFilter = "all" | "qualified" | "in_progress" | "not_joined" | "winners";
 
 interface AdminWorkspaceResponse {
   config: NavoLeagueConfig;
@@ -66,6 +66,8 @@ interface AdminWorkspaceResponse {
   leaderboard: NavoLeagueLeaderboardEntry[];
   counts: {
     total: number;
+    joined?: number;
+    notJoined?: number;
     qualified: number;
     inProgress: number;
     winners: number;
@@ -382,7 +384,8 @@ export function AdminNavoLeagueView() {
     const list = workspace?.students || [];
     const byStatus = list.filter((s) => {
       if (filter === "qualified") return s.isQualified;
-      if (filter === "in_progress") return !s.isQualified;
+      if (filter === "in_progress") return s.hasJoined && !s.isQualified;
+      if (filter === "not_joined") return !s.hasJoined;
       if (filter === "winners") return s.isWinner;
       return true;
     });
@@ -410,6 +413,8 @@ export function AdminNavoLeagueView() {
 
   const counts = workspace?.counts || {
     total: 0,
+    joined: 0,
+    notJoined: 0,
     qualified: 0,
     inProgress: 0,
     winners: 0,
@@ -517,14 +522,20 @@ export function AdminNavoLeagueView() {
         </div>
       </div>
 
-      {/* 5-KPI Summary Strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5">
+      {/* 6-KPI Summary Strip */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3.5">
         {[
           {
             label: "Total Students",
             val: counts.total,
             icon: Users,
             accent: "text-blue-400 bg-blue-500/10",
+          },
+          {
+            label: "Joined",
+            val: counts.joined ?? 0,
+            icon: Trophy,
+            accent: "text-orange-400 bg-orange-500/10",
           },
           {
             label: "Qualified",
@@ -578,7 +589,7 @@ export function AdminNavoLeagueView() {
               Qualification Rules &amp; Competition Schedule
             </h2>
             <p className="text-xs text-[var(--admin-muted)]">
-              Students automatically qualify when they reach or exceed both Courses Passed and Learning Days. Turn OFF to completely hide Navo League from all students.
+              Students must explicitly join Navo League before qualifying (and may quit anytime). Courses Passed and Learning Days count from the start of the month. Turn OFF to hide from all students.
             </p>
           </div>
 
@@ -834,7 +845,7 @@ export function AdminNavoLeagueView() {
                   Student Progress &amp; Qualification Review
                 </h2>
                 <p className="text-xs text-[var(--admin-muted)]">
-                  Filter Qualified, In Progress, or Winners and manually unlock or revoke access.
+                  Filter Qualified, In Progress, Not Joined, or Winners and manually unlock or revoke access.
                 </p>
               </div>
 
@@ -844,6 +855,7 @@ export function AdminNavoLeagueView() {
                     { id: "all", label: `All (${counts.total})` },
                     { id: "qualified", label: `Qualified (${counts.qualified})` },
                     { id: "in_progress", label: `In Progress (${counts.inProgress})` },
+                    { id: "not_joined", label: `Not Joined (${counts.notJoined ?? 0})` },
                     { id: "winners", label: `Winners (${counts.winners})` },
                   ] as const
                 ).map((tab) => (
@@ -954,6 +966,18 @@ export function AdminNavoLeagueView() {
                               <Crown className="h-3.5 w-3.5" />
                               Winner
                             </span>
+                          ) : !st.hasJoined ? (
+                            <div className="space-y-0.5">
+                              <span className="inline-flex items-center gap-1 font-medium text-[var(--admin-muted)]">
+                                <Lock className="h-3.5 w-3.5" />
+                                Not Joined
+                              </span>
+                              {st.requirementsMet && (
+                                <p className="text-[10px] text-amber-500 font-medium">
+                                  Needs opt-in
+                                </p>
+                              )}
+                            </div>
                           ) : st.adminUnlocked && !st.autoQualified ? (
                             <div className="space-y-0.5">
                               <span className="inline-flex items-center gap-1 font-semibold text-cyan-500">
@@ -972,8 +996,8 @@ export function AdminNavoLeagueView() {
                               Qualified
                             </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1 font-medium text-[var(--admin-muted)]">
-                              <Lock className="h-3.5 w-3.5" />
+                            <span className="inline-flex items-center gap-1 font-medium text-amber-500">
+                              <Clock className="h-3.5 w-3.5" />
                               In Progress
                             </span>
                           )}

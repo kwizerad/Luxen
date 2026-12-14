@@ -10,14 +10,18 @@ import {
   X,
   Play,
   ArrowRight,
+  ChevronRight,
+  Loader2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth-context";
 import { useLanguage } from "@/lib/language-context";
 import { useThemeConfig } from "@/lib/theme-config";
 import { createClient } from "@/lib/supabase/client";
+import { authFetch } from "@/lib/e2e-crypto";
 import { getDashboardData, type ContinueLearningData } from "@/app/dashboard/actions/course";
 import { getDefaultNavoLeagueInviteMessage } from "@/lib/navo-league";
+import type { DidYouKnowTip } from "@/lib/navo-features";
 import {
   AgoraIcon,
   CoursesIcon,
@@ -26,7 +30,11 @@ import {
   RoadSignsIcon,
 } from "@/components/ui/agora-icon";
 import { OSContextMenu } from "./os-context-menu";
-import { DidYouKnowWidget } from "./did-you-know-widget";
+import {
+  useDidYouKnowState,
+  DidYouKnowCard,
+  DidYouKnowPopoutModal,
+} from "./did-you-know-widget";
 import { StudentPhoneModal } from "@/components/student-phone-modal";
 import { useServiceVisibilityManager } from "@/hooks/useServiceVisibilityManager";
 import { usePendingFriendRequests } from "@/hooks/usePendingFriendRequests";
@@ -96,10 +104,14 @@ export function OSDesktopView({
   const [phoneModalOpen, setPhoneModalOpen] = useState(false);
   const [phonePromptDismissed, setPhonePromptDismissed] = useState(false);
   const [leagueBannerDismissed, setLeagueBannerDismissed] = useState(false);
+  const [joiningLeagueFromDesktop, setJoiningLeagueFromDesktop] = useState(false);
+  const [queueIndex, setQueueIndex] = useState(0);
   const [isCourseHovered, setIsCourseHovered] = useState(false);
   const [isAgoraHovered, setIsAgoraHovered] = useState(false);
   const [desktopTime, setDesktopTime] = useState("12:00");
   const [desktopDate, setDesktopDate] = useState("");
+
+  const didYouKnow = useDidYouKnowState();
 
   const bootKey = user?.id ? `user:${user.id}` : "guest";
   const [bootComplete, setBootComplete] = useState<boolean>(() =>
@@ -163,7 +175,7 @@ export function OSDesktopView({
     ? loc("Guhuza konti yawe...", "Connexion à votre compte...", "Connecting your account...")
     : !dashboardLoaded || servicesLoading
     ? loc(
-        "Gutegura Amasomo, Contact & Agora...",
+        "Gutegura Amasomo, Contact na Agora...",
         "Chargement de Cours, Contact & Agora...",
         "Loading Courses, Contact & Agora..."
       )
@@ -392,7 +404,38 @@ export function OSDesktopView({
     }
   }, [user?.id, leagueStatus.seasonId]);
 
-  // Notify student once per session when Navo League is ON and active
+  const handleDesktopJoinLeague = useCallback(async () => {
+    if (joiningLeagueFromDesktop) return;
+    setJoiningLeagueFromDesktop(true);
+    try {
+      const res = await authFetch("/api/navo-league", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "join" }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(json?.error || "Failed to join Navo League");
+      }
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("navo-league-config-updated"));
+      }
+      toast.success(
+        loc(
+          `Winjiye muri ${leagueStatus.seasonName}! Amanota yawe abarwa guhera ku itariki ya 1 y'ukwezi.`,
+          `Vous avez rejoint ${leagueStatus.seasonName} ! Votre progression compte depuis le 1er du mois.`,
+          `Joined ${leagueStatus.seasonName}! Your progress counts from the start of this month.`
+        )
+      );
+      navigate("navo-league");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to join Navo League");
+    } finally {
+      setJoiningLeagueFromDesktop(false);
+    }
+  }, [joiningLeagueFromDesktop, leagueStatus.seasonName, loc, navigate]);
+
+  // Notify student once per session when Navo League is ON, active, and not yet joined
   useEffect(() => {
     if (
       typeof window === "undefined" ||
@@ -401,7 +444,8 @@ export function OSDesktopView({
       !user?.id ||
       !leagueStatus.loaded ||
       !leagueStatus.enabled ||
-      leagueStatus.periodEnded
+      leagueStatus.periodEnded ||
+      leagueStatus.hasJoined
     ) {
       return;
     }
@@ -411,23 +455,17 @@ export function OSDesktopView({
     sessionStorage.setItem(notifyKey, "true");
 
     toast.info(
-      leagueStatus.isReady
-        ? loc(
-            `${leagueStatus.seasonName} irafunguye — Wujuje ibisabwa!`,
-            `${leagueStatus.seasonName} est ouverte — Vous êtes qualifié !`,
-            `${leagueStatus.seasonName} is open — You're qualified!`
-          )
-        : loc(
-            `Injira muri ${leagueStatus.seasonName}`,
-            `Rejoignez ${leagueStatus.seasonName}`,
-            `Join ${leagueStatus.seasonName}`
-          ),
+      loc(
+        `Injira muri ${leagueStatus.seasonName}`,
+        `Rejoignez ${leagueStatus.seasonName}`,
+        `Join ${leagueStatus.seasonName}`
+      ),
       {
         description: leagueInviteMessage,
         duration: 7500,
         action: {
           label: loc("Injira", "Rejoindre", "Join Now"),
-          onClick: () => navigate("navo-league"),
+          onClick: () => void handleDesktopJoinLeague(),
         },
       }
     );
@@ -438,12 +476,12 @@ export function OSDesktopView({
     leagueStatus.loaded,
     leagueStatus.enabled,
     leagueStatus.periodEnded,
-    leagueStatus.isReady,
+    leagueStatus.hasJoined,
     leagueStatus.seasonId,
     leagueStatus.seasonName,
     leagueInviteMessage,
     loc,
-    navigate,
+    handleDesktopJoinLeague,
   ]);
 
   const getTitle = (key: string, fallback: string) => {
@@ -543,7 +581,10 @@ export function OSDesktopView({
     continueData && (continueData.moduleTitle || continueData.lessonTitle)
   );
   const showLeagueRadialOverlay =
-    leagueStatus.enabled && !leagueStatus.isReady && leagueStatus.readinessPercent < 100;
+    leagueStatus.enabled &&
+    leagueStatus.hasJoined &&
+    !leagueStatus.isReady &&
+    leagueStatus.readinessPercent < 100;
   const leagueInstallPct = Math.max(0, Math.min(99, leagueStatus.readinessPercent));
   const leagueSweepDeg = Math.round((leagueInstallPct / 100) * 360);
 
@@ -552,9 +593,52 @@ export function OSDesktopView({
     user?.email?.split("@")[0] ||
     loc("Umunyeshuri", "Étudiant", "Student");
 
+  type DesktopQueuedMessage =
+    | { kind: "league"; id: "league" }
+    | { kind: "phone"; id: "phone" }
+    | { kind: "did-you-know"; id: string; tip: DidYouKnowTip };
+
+  const queuedMessages: DesktopQueuedMessage[] = [];
+  if (
+    leagueStatus.loaded &&
+    leagueStatus.enabled &&
+    !leagueStatus.periodEnded &&
+    !leagueBannerDismissed &&
+    !leagueStatus.hasJoined
+  ) {
+    queuedMessages.push({ kind: "league", id: "league" });
+  }
+  if (phoneChecked && !phoneNumber && !phonePromptDismissed) {
+    queuedMessages.push({ kind: "phone", id: "phone" });
+  }
+  if (didYouKnow.loaded && !didYouKnow.widgetClosed) {
+    for (const tip of didYouKnow.tips) {
+      queuedMessages.push({ kind: "did-you-know", id: `dyk:${tip.id}`, tip });
+    }
+  }
+
+  const safeQueueIdx = queuedMessages.length > 0 ? queueIndex % queuedMessages.length : 0;
+  const orderedQueue =
+    queuedMessages.length > 1
+      ? [...queuedMessages.slice(safeQueueIdx), ...queuedMessages.slice(0, safeQueueIdx)]
+      : queuedMessages;
+  const visibleStack = orderedQueue.slice(0, 3);
+
+  const cycleNextQueuedMessage = () => {
+    if (queuedMessages.length <= 1) return;
+    setQueueIndex((prev) => (prev + 1) % queuedMessages.length);
+  };
+
+  const promoteQueuedMessage = (targetId: string) => {
+    const idx = queuedMessages.findIndex((m) => m.id === targetId);
+    if (idx >= 0) {
+      setQueueIndex(idx);
+    }
+  };
+
   const desktopBody = (
     <>
-      <div className="relative w-full h-full min-h-0 flex-1 overflow-y-auto select-none">
+      <div className="relative w-full h-full min-h-0 flex-1 overflow-hidden select-none">
         {/* Slow-Connection OS Welcome Boot Overlay (skipped automatically when loading is fast) */}
         <AnimatePresence>
           {isActive && showWelcome && !bootComplete && (
@@ -656,32 +740,32 @@ export function OSDesktopView({
           )}
         </AnimatePresence>
 
-        {/* Main Desktop Canvas: Supports Right-Click Align Left (Windows-Style) or Align Center */}
+        {/* Main Desktop Canvas: Non-scrollable, Supports Right-Click Align Left or Align Center */}
         <div
-          className={`relative z-10 w-full min-h-full flex flex-col gap-6 ${
+          className={`relative z-10 w-full h-full flex flex-col justify-between gap-2 sm:gap-4 overflow-hidden ${
             isCenteredLayout
-              ? "max-w-4xl mx-auto px-3 sm:px-6 py-4 sm:py-8 items-center justify-center"
-              : "px-3 sm:px-5 py-3 sm:py-4 justify-between"
+              ? "max-w-4xl mx-auto px-3 sm:px-6 py-2 sm:py-5 items-center"
+              : "px-3 sm:px-5 py-2 sm:py-4"
           }`}
         >
           {/* Desktop & nPhone Live Kigali Clock & Date */}
           <div
             className={
               isCenteredLayout
-                ? "text-center pt-1 sm:pt-0 space-y-0.5 sm:space-y-1 pointer-events-none select-none"
-                : "text-center pt-1 sm:pt-0 sm:absolute sm:top-5 sm:right-6 sm:text-right space-y-0.5 sm:space-y-1 pointer-events-none select-none z-10"
+                ? "text-center pt-0.5 sm:pt-0 space-y-0.5 pointer-events-none select-none shrink-0"
+                : "text-center pt-0.5 sm:pt-0 sm:absolute sm:top-5 sm:right-6 sm:text-right space-y-0.5 pointer-events-none select-none z-10 shrink-0"
             }
           >
             <div
               suppressHydrationWarning
-              className="text-4xl sm:text-5xl md:text-6xl font-light tracking-tight text-foreground tabular-nums drop-shadow-[0_2px_10px_rgba(255,255,255,0.45)] dark:drop-shadow-[0_2px_16px_rgba(0,0,0,0.65)]"
+              className="text-3xl min-[380px]:text-4xl sm:text-5xl md:text-6xl font-light leading-none tracking-tight text-foreground tabular-nums drop-shadow-[0_2px_10px_rgba(255,255,255,0.45)] dark:drop-shadow-[0_2px_16px_rgba(0,0,0,0.65)]"
             >
               {desktopTime}
             </div>
             {desktopDate && (
               <div
                 suppressHydrationWarning
-                className="text-xs sm:text-sm text-foreground/80 dark:text-zinc-200/90 font-medium drop-shadow-[0_1px_4px_rgba(255,255,255,0.5)] dark:drop-shadow-[0_1px_6px_rgba(0,0,0,0.8)]"
+                className="text-[11px] sm:text-sm text-foreground/80 dark:text-zinc-200/90 font-medium drop-shadow-[0_1px_4px_rgba(255,255,255,0.5)] dark:drop-shadow-[0_1px_6px_rgba(0,0,0,0.8)]"
               >
                 {desktopDate}
               </div>
@@ -692,8 +776,8 @@ export function OSDesktopView({
           <div
             className={
               isCenteredLayout
-                ? "w-full grid grid-cols-4 gap-x-1.5 gap-y-3 min-[380px]:gap-x-3 min-[380px]:gap-y-4 sm:grid-cols-4 md:grid-cols-5 sm:gap-7 justify-items-center py-2"
-                : "w-full grid grid-cols-4 gap-x-1.5 gap-y-3 min-[380px]:gap-x-3 min-[380px]:gap-y-4 py-1 justify-items-center sm:w-auto sm:self-start sm:grid-flow-col sm:grid-rows-4 sm:auto-cols-[96px] sm:gap-x-3 sm:gap-y-4 sm:justify-start sm:justify-items-center sm:items-start"
+                ? "w-full grid grid-cols-4 gap-x-1.5 gap-y-1.5 min-[380px]:gap-x-3 min-[380px]:gap-y-2.5 sm:grid-cols-4 md:grid-cols-5 sm:gap-6 justify-items-center py-0.5 sm:py-2"
+                : "w-full grid grid-cols-4 gap-x-1.5 gap-y-1.5 min-[380px]:gap-x-3 min-[380px]:gap-y-2.5 py-0.5 justify-items-center sm:w-auto sm:self-start sm:grid-flow-col sm:grid-rows-4 sm:auto-cols-[92px] sm:gap-x-3 sm:gap-y-3.5 sm:justify-start sm:justify-items-center sm:items-start"
             }
           >
             {desktopIcons.map((app) => {
@@ -778,8 +862,8 @@ export function OSDesktopView({
                           : { duration: disableAnimations ? 0 : 0.2 }
                       }
                     >
-                      <div
-                        className={`w-12 h-12 min-[380px]:w-14 min-[380px]:h-14 rounded-2xl ${
+                    <div
+                        className={`w-11 h-11 min-[380px]:w-12 min-[380px]:h-12 sm:w-14 sm:h-14 rounded-2xl ${
                           "fullBleedIcon" in app && app.fullBleedIcon
                             ? "fullBleedBg" in app && app.fullBleedBg
                               ? app.fullBleedBg
@@ -790,7 +874,7 @@ export function OSDesktopView({
                         {"fullBleedIcon" in app && app.fullBleedIcon ? (
                           <Icon className="w-full h-full relative z-0" />
                         ) : (
-                          <Icon className="w-6 h-6 min-[380px]:w-7 min-[380px]:h-7 relative z-0" />
+                          <Icon className="w-5 h-5 min-[380px]:w-6 min-[380px]:h-6 sm:w-7 sm:h-7 relative z-0" />
                         )}
 
                         {/* iPhone app-downloading radial clock-sweep progress overlay */}
@@ -875,157 +959,249 @@ export function OSDesktopView({
             })}
           </div>
 
-          {/* Bottom Desktop Widgets */}
-          <div
-            className={
-              isCenteredLayout
-                ? "w-full max-w-xl flex flex-col items-center gap-3"
-                : "mt-auto pt-2 w-full flex flex-col sm:items-end gap-3"
-            }
-          >
-            {/* Dismissible Phone Number Prompt */}
-            {phoneChecked && !phoneNumber && !phonePromptDismissed && (
+          {/* Bottom Stacked Toast-Style Message Queue (No Desktop Scroll) */}
+          {visibleStack.length > 0 && (
+            <div
+              className={
+                isCenteredLayout
+                  ? "w-full max-w-xl shrink-0"
+                  : "w-full shrink-0 sm:w-[340px] md:w-[400px] lg:w-[430px] sm:absolute sm:bottom-4 sm:right-6 z-20"
+              }
+            >
               <div
-                className={`${
-                  isCenteredLayout ? "w-full max-w-xl" : "w-full sm:max-w-md"
-                } rounded-2xl border border-emerald-500/30 bg-card/85 dark:bg-zinc-900/80 backdrop-blur-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3`}
+                className={`relative w-full ${
+                  visibleStack.length >= 3
+                    ? "pt-5"
+                    : visibleStack.length === 2
+                    ? "pt-2.5"
+                    : "pt-0"
+                }`}
               >
-                <div className="flex items-start gap-3 min-w-0">
-                  <div className="w-9 h-9 rounded-xl bg-[#00B86B]/15 text-[#00B86B] flex items-center justify-center shrink-0">
-                    <Phone className="h-4 w-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-xs font-bold text-foreground">
-                      {loc(
-                        "Shyiramo nimero yawe ya telefone",
-                        "Ajoutez votre numéro de téléphone",
-                        "Add your phone number"
-                      )}
-                    </p>
-                    <p className="text-[11px] text-muted-foreground mt-0.5">
-                      {loc(
-                        "Bona amakuru y'ingenzi kandi uvugane n'abarimu bawe.",
-                        "Recevez les infos importantes et joignez vos instructeurs.",
-                        "Receive updates and connect easily with instructors."
-                      )}
-                    </p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setPhoneModalOpen(true)}
-                    className="px-3 py-1.5 rounded-lg bg-[#00B86B] hover:bg-[#00A35E] text-white text-xs font-semibold transition-colors cursor-pointer"
-                  >
-                    {loc("Shyiramo", "Ajouter", "Add Number")}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => dismissPhonePrompt(false)}
-                    className="px-2.5 py-1.5 rounded-lg border border-border bg-background/70 hover:bg-muted text-foreground text-[11px] font-medium transition-colors cursor-pointer"
-                  >
-                    {loc("Simbuka", "Plus tard", "Skip")}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => dismissPhonePrompt(true)}
-                    aria-label="Don't ask again"
-                    className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </div>
-            )}
+                {[...visibleStack].reverse().map((item) => {
+                  const stackPos = visibleStack.findIndex((x) => x.id === item.id);
+                  const isFront = stackPos === 0;
+                  const stackStyleClass = isFront
+                    ? "relative z-30"
+                    : stackPos === 1
+                    ? "absolute inset-x-0 bottom-0 h-full z-20 origin-top -translate-y-2.5 scale-[0.96] opacity-90 overflow-hidden rounded-2xl cursor-pointer transition-transform duration-200 hover:-translate-y-3"
+                    : "absolute inset-x-0 bottom-0 h-full z-10 origin-top -translate-y-5 scale-[0.92] opacity-75 overflow-hidden rounded-2xl cursor-pointer transition-transform duration-200 hover:-translate-y-6";
 
-            {/* Navo League Invitation Banner (when ON and active period) */}
-            {leagueStatus.loaded &&
-              leagueStatus.enabled &&
-              !leagueStatus.periodEnded &&
-              !leagueBannerDismissed && (
-                <div
-                  className={`${
-                    isCenteredLayout ? "w-full max-w-xl" : "w-full sm:max-w-md"
-                  } rounded-2xl border border-amber-500/35 bg-card/90 dark:bg-zinc-900/85 backdrop-blur-xl p-4 space-y-3 shadow-sm`}
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-start gap-3 min-w-0">
-                      <div className="w-9 h-9 rounded-xl bg-amber-500/15 text-amber-500 flex items-center justify-center shrink-0">
-                        <Trophy className="h-4 w-4" />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold text-foreground truncate">
-                          {leagueStatus.isReady
-                            ? loc(
-                                `Injira muri ${leagueStatus.seasonName}`,
-                                `Participer à ${leagueStatus.seasonName}`,
-                                `Enter ${leagueStatus.seasonName}`
-                              )
-                            : loc(
-                                `Injira muri ${leagueStatus.seasonName}`,
-                                `Rejoignez ${leagueStatus.seasonName}`,
-                                `Join ${leagueStatus.seasonName}`
-                              )}
-                        </p>
-                        <p className="text-[11px] text-muted-foreground mt-0.5 leading-relaxed">
-                          {leagueInviteMessage}
-                        </p>
-                        <p className="text-[10px] font-mono text-amber-600 dark:text-amber-400 mt-1.5 tabular-nums">
-                          {leagueStatus.qualificationMonths === 1
-                            ? loc("Igihe cy'ukwezi 1", "Période de 1 mois", "1-month period")
-                            : loc(
-                                `Igihe cy'amezi ${leagueStatus.qualificationMonths}`,
-                                `Période de ${leagueStatus.qualificationMonths} mois`,
-                                `${leagueStatus.qualificationMonths}-month period`
-                              )}
-                          {leagueStatus.periodEndAt
-                            ? ` · ${loc("Birangira", "Fin le", "Ends")} ${new Date(
-                                leagueStatus.periodEndAt
-                              ).toLocaleDateString()}`
-                            : ""}
-                          {` · ${leagueStatus.coursesPassed}/${leagueStatus.requiredCourses} ${loc(
-                            "amasomo",
-                            "cours",
-                            "courses"
-                          )}`}
-                        </p>
-                      </div>
+                  const queueControls =
+                    isFront && queuedMessages.length > 1 ? (
+                      <>
+                        <span className="text-[10px] font-mono tabular-nums text-muted-foreground px-1 select-none">
+                          {safeQueueIdx + 1}/{queuedMessages.length}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={cycleNextQueuedMessage}
+                          title={loc("Ubutumwa bukurikira", "Message suivant", "Next message")}
+                          aria-label={loc("Ubutumwa bukurikira", "Message suivant", "Next message")}
+                          className="h-7 w-7 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+                        >
+                          <ChevronRight className="h-3.5 w-3.5" />
+                        </button>
+                      </>
+                    ) : null;
+
+                  const renderCard = () => {
+                    if (item.kind === "league") {
+                      return (
+                        <section
+                          aria-label={leagueStatus.seasonName}
+                          className="w-full rounded-2xl border border-amber-500/35 bg-card/95 dark:bg-zinc-900/95 backdrop-blur-xl p-3 sm:p-3.5 space-y-2 shadow-lg"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="h-6 w-6 rounded-lg bg-amber-500/15 text-amber-500 flex items-center justify-center shrink-0">
+                                <Trophy className="h-3.5 w-3.5" />
+                              </span>
+                              <p className="text-xs sm:text-sm font-bold text-foreground truncate">
+                                {loc(
+                                  `Injira muri ${leagueStatus.seasonName}`,
+                                  `Rejoignez ${leagueStatus.seasonName}`,
+                                  `Join ${leagueStatus.seasonName}`
+                                )}
+                              </p>
+                            </div>
+
+                            <div
+                              className={`flex items-center gap-1 shrink-0 ${
+                                !isFront ? "pointer-events-none" : ""
+                              }`}
+                            >
+                              {queueControls}
+                              <button
+                                type="button"
+                                onClick={dismissLeagueBanner}
+                                tabIndex={!isFront ? -1 : undefined}
+                                aria-label={loc("Funga", "Fermer", "Dismiss")}
+                                className="h-7 w-7 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+
+                          <p className="text-[11px] sm:text-xs text-muted-foreground leading-snug line-clamp-2">
+                            {leagueInviteMessage}
+                          </p>
+
+                          <div
+                            className={`flex items-center justify-between gap-2 pt-0.5 ${
+                              !isFront ? "pointer-events-none" : ""
+                            }`}
+                          >
+                            <p className="text-[10px] font-mono text-amber-600 dark:text-amber-400 tabular-nums truncate">
+                              {loc("Bibarwa kuva ku 1 y'ukwezi", "Depuis le 1er du mois", "From month start")}
+                              {` · ${leagueStatus.coursesPassed}/${leagueStatus.requiredCourses} ${loc(
+                                "amasomo",
+                                "cours",
+                                "courses"
+                              )}`}
+                            </p>
+
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={dismissLeagueBanner}
+                                tabIndex={!isFront ? -1 : undefined}
+                                className="px-2 py-1 rounded-lg border border-border bg-background/70 hover:bg-muted text-foreground text-[11px] font-medium transition-colors cursor-pointer"
+                              >
+                                {loc("Simbuka", "Plus tard", "Not Now")}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleDesktopJoinLeague()}
+                                disabled={joiningLeagueFromDesktop}
+                                tabIndex={!isFront ? -1 : undefined}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white text-xs font-semibold transition-colors cursor-pointer shrink-0"
+                              >
+                                {joiningLeagueFromDesktop ? (
+                                  <Loader2 className="h-3 w-3 animate-spin" />
+                                ) : null}
+                                <span>
+                                  {loc("Injira muri Navo League", "Rejoindre", "Join Navo League")}
+                                </span>
+                                {!joiningLeagueFromDesktop && <ArrowRight className="h-3 w-3" />}
+                              </button>
+                            </div>
+                          </div>
+                        </section>
+                      );
+                    }
+
+                    if (item.kind === "phone") {
+                      return (
+                        <section
+                          aria-label={loc(
+                            "Shyiramo nimero yawe ya telefone",
+                            "Ajoutez votre numéro de téléphone",
+                            "Add your phone number"
+                          )}
+                          className="w-full rounded-2xl border border-emerald-500/35 bg-card/95 dark:bg-zinc-900/95 backdrop-blur-xl p-3 sm:p-3.5 space-y-2 shadow-lg"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="h-6 w-6 rounded-lg bg-[#00B86B]/15 text-[#00B86B] flex items-center justify-center shrink-0">
+                                <Phone className="h-3.5 w-3.5" />
+                              </span>
+                              <p className="text-xs sm:text-sm font-bold text-foreground truncate">
+                                {loc(
+                                  "Shyiramo nimero yawe ya telefone",
+                                  "Ajoutez votre numéro de téléphone",
+                                  "Add your phone number"
+                                )}
+                              </p>
+                            </div>
+
+                            <div
+                              className={`flex items-center gap-1 shrink-0 ${
+                                !isFront ? "pointer-events-none" : ""
+                              }`}
+                            >
+                              {queueControls}
+                              <button
+                                type="button"
+                                onClick={() => dismissPhonePrompt(true)}
+                                tabIndex={!isFront ? -1 : undefined}
+                                aria-label="Don't ask again"
+                                className="h-7 w-7 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+
+                          <p className="text-[11px] sm:text-xs text-muted-foreground leading-snug line-clamp-2">
+                            {loc(
+                              "Akira amakuru y'ingenzi kandi uvugane n'abarimu bawe bitagoranye.",
+                              "Recevez les infos importantes et joignez vos instructeurs.",
+                              "Receive updates and connect easily with instructors."
+                            )}
+                          </p>
+
+                          <div
+                            className={`flex items-center justify-end gap-1.5 pt-0.5 ${
+                              !isFront ? "pointer-events-none" : ""
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => dismissPhonePrompt(false)}
+                              tabIndex={!isFront ? -1 : undefined}
+                              className="px-2.5 py-1 rounded-lg border border-border bg-background/70 hover:bg-muted text-foreground text-[11px] font-medium transition-colors cursor-pointer"
+                            >
+                              {loc("Simbuka", "Plus tard", "Skip")}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setPhoneModalOpen(true)}
+                              tabIndex={!isFront ? -1 : undefined}
+                              className="px-2.5 py-1 rounded-lg bg-[#00B86B] hover:bg-[#00A35E] text-white text-xs font-semibold transition-colors cursor-pointer"
+                            >
+                              {loc("Shyiramo", "Ajouter", "Add Number")}
+                            </button>
+                          </div>
+                        </section>
+                      );
+                    }
+
+                    return (
+                      <DidYouKnowCard
+                        tip={item.tip}
+                        heading={didYouKnow.heading}
+                        compact
+                        isQueuedBehind={!isFront}
+                        queueControls={queueControls}
+                        onClose={() => didYouKnow.dismissTip(item.tip.id)}
+                      />
+                    );
+                  };
+
+                  return (
+                    <div
+                      key={item.id}
+                      onClick={!isFront ? () => promoteQueuedMessage(item.id) : undefined}
+                      aria-hidden={!isFront || undefined}
+                      className={stackStyleClass}
+                    >
+                      {renderCard()}
                     </div>
-
-                    <button
-                      type="button"
-                      onClick={dismissLeagueBanner}
-                      aria-label={loc("Funga", "Fermer", "Dismiss")}
-                      className="p-1 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer shrink-0"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-
-                  <div className="flex items-center justify-end gap-2">
-                    <button
-                      type="button"
-                      onClick={() => navigate("navo-league")}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold transition-colors cursor-pointer"
-                    >
-                      <span>
-                        {leagueStatus.isReady
-                          ? loc("Injira mu Irushanwa", "Entrer", "Enter Navo League")
-                          : loc("Injira muri Navo League", "Rejoindre", "Join Navo League")}
-                      </span>
-                      <ArrowRight className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </div>
-              )}
-
-            {/* Admin-Configured Waruziko? / Did You Know? Widget */}
-            <div className={isCenteredLayout ? "w-full max-w-xl" : "w-full sm:max-w-md"}>
-              <DidYouKnowWidget />
+                  );
+                })}
+              </div>
             </div>
-          </div>
+          )}
         </div>
       </div>
+
+      <DidYouKnowPopoutModal
+        open={didYouKnow.popoutOpen}
+        tip={didYouKnow.currentTip}
+        heading={didYouKnow.heading}
+        onClose={didYouKnow.closePopout}
+      />
 
       <StudentPhoneModal
         open={phoneModalOpen}

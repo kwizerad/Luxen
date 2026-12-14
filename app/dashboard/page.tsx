@@ -110,7 +110,7 @@ export default function DashboardPage() {
         return (
           <OSWindow
             title={loc("Ikigo cy'Ibizamini", "Centre d'Examen", "Exam Center")}
-            subtitle={loc("Ibizamini by'Imyitozo Gifite Igihe", "Examens pratiques chronométrés", "Official Timed Practice & Quizzes")}
+            subtitle={loc("Ibizamini by'Imyitozo Bifite Igihe", "Examens pratiques chronométrés", "Official Timed Practice & Quizzes")}
             icon={ExamCenterWindowGlyph}
             fullBleedIcon
             onMinimize={() => navigate("home")}
@@ -246,7 +246,7 @@ export default function DashboardPage() {
         return (
           <OSWindow
             title={loc("Ubutumwa", "Messages", "Messages")}
-            subtitle={loc("Ibiganiro n'Abandi n'Amatsinda", "Discussions privées & de groupe", "Direct & Group Chats")}
+            subtitle={loc("Ibiganiro Bwite n'iby'Amatsinda", "Discussions privées & de groupe", "Direct & Group Chats")}
             icon={Users}
             onMinimize={() => navigate("home")}
             onClose={() => navigate("home")}
@@ -302,7 +302,7 @@ export default function DashboardPage() {
         return (
           <OSWindow
             title="Navo League"
-            subtitle={loc("Irushanwa ry'Abanyeshuri", "Compétition des Étudiants", "Student Qualification & Competition Arena")}
+            subtitle={loc("Irushanwa ry'Abanyeshuri n'Isuzuma ry'Ubushobozi", "Compétition des Étudiants", "Student Qualification & Competition Arena")}
             icon={Trophy}
             onMinimize={() => navigate("home")}
             onClose={() => {
@@ -344,7 +344,7 @@ export default function DashboardPage() {
         return (
           <OSWindow
             title={loc("Igenamiterere rya Sisitemu", "Préférences Système", "System Preferences")}
-            subtitle={loc("Imigaragarire, Ururimi & Ibanga", "Affichage, Langue & Confidentialité", "Display, Language & Privacy")}
+            subtitle={loc("Imigaragarire, Ururimi n'Ibanga", "Affichage, Langue & Confidentialité", "Display, Language & Privacy")}
             icon={Settings}
             onMinimize={() => navigate("home")}
             onClose={() => navigate("home")}

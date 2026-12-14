@@ -16,6 +16,7 @@ import {
   type NavoLeagueConfig,
   type NavoLeagueLeaderboardEntry,
   type NavoLeagueManualUnlock,
+  type NavoLeagueMembership,
   type NavoLeaguePeriodState,
   type NavoLeagueQualification,
 } from "@/lib/navo-league";
@@ -38,6 +39,7 @@ import {
 
 const CONFIG_KEY = "navo_league_config_v1";
 const UNLOCKS_KEY = "navo_league_unlocks_v1";
+const MEMBERSHIPS_KEY = "navo_league_memberships_v1";
 const LEADERBOARD_KEY = "navo_league_entries_v1";
 const ATTEMPTS_KEY = "navo_league_attempts_v1";
 const SESSIONS_KEY = "navo_league_sessions_v1";
@@ -302,6 +304,82 @@ export async function setStudentNavoUnlock(
   return unlocks;
 }
 
+export async function readNavoLeagueMemberships(
+  adminSupabase: SupabaseClient
+): Promise<Record<string, Record<string, NavoLeagueMembership>>> {
+  const raw = await readSystemJson<Record<string, Record<string, NavoLeagueMembership>>>(
+    adminSupabase,
+    MEMBERSHIPS_KEY,
+    {}
+  );
+  return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+}
+
+export async function joinNavoLeagueSeason(
+  adminSupabase: SupabaseClient,
+  userId: string
+): Promise<NavoLeagueMembership> {
+  const config = await readNavoLeagueConfig(adminSupabase);
+  if (!config.enabled) {
+    throw new Error("Navo League is currently disabled by Admin");
+  }
+  const period = getParticipationPeriodState(config);
+  if (period.isEnded) {
+    throw new Error("Participation for this Navo League month period has ended.");
+  }
+
+  const all = await readNavoLeagueMemberships(adminSupabase);
+  const seasonMap =
+    all[config.seasonId] && typeof all[config.seasonId] === "object"
+      ? { ...all[config.seasonId] }
+      : {};
+  const now = new Date().toISOString();
+  const membership: NavoLeagueMembership = {
+    joined: true,
+    joinedAt: now,
+    quitAt: null,
+  };
+  seasonMap[userId] = membership;
+  all[config.seasonId] = seasonMap;
+
+  await writeSystemJson(
+    adminSupabase,
+    MEMBERSHIPS_KEY,
+    all,
+    "Per-season student Navo League opt-in memberships"
+  );
+  return membership;
+}
+
+export async function quitNavoLeagueSeason(
+  adminSupabase: SupabaseClient,
+  userId: string
+): Promise<NavoLeagueMembership> {
+  const config = await readNavoLeagueConfig(adminSupabase);
+  const all = await readNavoLeagueMemberships(adminSupabase);
+  const seasonMap =
+    all[config.seasonId] && typeof all[config.seasonId] === "object"
+      ? { ...all[config.seasonId] }
+      : {};
+  const prev = seasonMap[userId];
+  const now = new Date().toISOString();
+  const membership: NavoLeagueMembership = {
+    joined: false,
+    joinedAt: prev?.joinedAt || null,
+    quitAt: now,
+  };
+  seasonMap[userId] = membership;
+  all[config.seasonId] = seasonMap;
+
+  await writeSystemJson(
+    adminSupabase,
+    MEMBERSHIPS_KEY,
+    all,
+    "Per-season student Navo League opt-in memberships"
+  );
+  return membership;
+}
+
 export async function readNavoLeagueLeaderboard(
   adminSupabase: SupabaseClient,
   seasonId?: string
@@ -349,7 +427,7 @@ export async function resetNavoLeagueSeason(
   return saveNavoLeagueConfig(adminSupabase, {
     seasonId: nextSeasonId,
     seasonName: newSeasonName?.trim() || `Navo League Season ${nextNum}`,
-    periodStartAt: new Date().toISOString(),
+    periodStartAt: getCurrentKigaliMonthStartIso(),
   });
 }
 
@@ -521,6 +599,7 @@ export interface ComputedNavoUserData {
   studyDaysMap: Map<string, Set<string>>;
   passedCoursesMap: Map<string, number>;
   unlocks: Record<string, NavoLeagueManualUnlock>;
+  memberships: Record<string, NavoLeagueMembership>;
   leaderboard: NavoLeagueLeaderboardEntry[];
   attemptsByUser: Record<string, NavoLeagueAttemptResult[]>;
 }
@@ -532,6 +611,7 @@ export async function computePlatformQualificationData(
     config,
     ledger,
     unlocks,
+    allMemberships,
     leaderboard,
     attemptsByUser,
     curriculum,
@@ -543,6 +623,7 @@ export async function computePlatformQualificationData(
     readNavoLeagueConfig(adminSupabase),
     readStudyLedger(adminSupabase),
     readNavoLeagueUnlocks(adminSupabase),
+    readNavoLeagueMemberships(adminSupabase),
     readNavoLeagueLeaderboard(adminSupabase),
     readNavoLeagueAttempts(adminSupabase),
     loadCurriculumSnapshot(adminSupabase),
@@ -691,6 +772,7 @@ export async function computePlatformQualificationData(
   }
 
   const seasonLeaderboard = leaderboard.filter((e) => e.seasonId === config.seasonId);
+  const memberships = allMemberships[config.seasonId] || {};
 
   return {
     config,
@@ -698,6 +780,7 @@ export async function computePlatformQualificationData(
     studyDaysMap,
     passedCoursesMap,
     unlocks,
+    memberships,
     leaderboard: sortLeaderboardEntries(seasonLeaderboard),
     attemptsByUser,
   };
@@ -707,13 +790,25 @@ export function buildQualificationForUser(
   userId: string,
   data: ComputedNavoUserData
 ): NavoLeagueQualification {
-  const { config, studyDaysMap, passedCoursesMap, unlocks, leaderboard, attemptsByUser } = data;
+  const {
+    config,
+    studyDaysMap,
+    passedCoursesMap,
+    unlocks,
+    memberships,
+    leaderboard,
+    attemptsByUser,
+  } = data;
+  const membership = memberships[userId];
+  const hasJoined = Boolean(membership?.joined);
   const coursesPassed = passedCoursesMap.get(userId) || 0;
   const studyDays = studyDaysMap.get(userId)?.size || 0;
   const autoQualified =
     coursesPassed >= config.requiredCourses && studyDays >= config.requiredDays;
   const adminUnlocked = Boolean(unlocks[userId]?.unlocked);
-  const isQualified = autoQualified || adminUnlocked;
+  const requirementsMet = autoQualified || adminUnlocked;
+  // User must join Navo League before getting qualified
+  const isQualified = hasJoined && requirementsMet;
   const readinessPercent = adminUnlocked
     ? 100
     : computeReadinessPercent(
@@ -729,6 +824,9 @@ export function buildQualificationForUser(
 
   return {
     userId,
+    hasJoined,
+    joinedAt: membership?.joinedAt || null,
+    quitAt: membership?.quitAt || null,
     coursesPassed,
     requiredCourses: config.requiredCourses,
     studyDays,
@@ -736,9 +834,16 @@ export function buildQualificationForUser(
     readinessPercent,
     autoQualified,
     adminUnlocked,
+    requirementsMet,
     isQualified,
     isWinner,
-    status: isWinner ? "winner" : isQualified ? "qualified" : "in_progress",
+    status: isWinner
+      ? "winner"
+      : !hasJoined
+      ? "not_joined"
+      : isQualified
+      ? "qualified"
+      : "in_progress",
     bestScore: lbEntry ? lbEntry.bestScore : null,
     bestDurationSeconds: lbEntry ? lbEntry.bestDurationSeconds : null,
     attemptsCount: userAttempts.length,
@@ -761,6 +866,9 @@ export async function getStudentNavoLeagueOverview(
       schedule: getScheduleState(config.scheduledAt),
       qualification: {
         userId,
+        hasJoined: false,
+        joinedAt: null,
+        quitAt: null,
         coursesPassed: 0,
         requiredCourses: config.requiredCourses,
         studyDays: 0,
@@ -768,9 +876,10 @@ export async function getStudentNavoLeagueOverview(
         readinessPercent: 0,
         autoQualified: false,
         adminUnlocked: false,
+        requirementsMet: false,
         isQualified: false,
         isWinner: false,
-        status: "in_progress" as const,
+        status: "not_joined" as const,
         bestScore: null,
         bestDurationSeconds: null,
         attemptsCount: 0,
@@ -800,10 +909,11 @@ export async function getStudentNavoLeagueOverview(
     if (!p?.id) continue;
     const roleStr = String(p.role || "Student").toLowerCase();
     const q = buildQualificationForUser(p.id, data);
-    if (roleStr === "admin" && q.coursesPassed === 0 && q.studyDays === 0 && p.id !== userId) {
+    // Only students who actively joined Navo League appear in the competition candidate list
+    if (!q.hasJoined) {
       continue;
     }
-    if (q.coursesPassed === 0 && q.studyDays === 0 && !q.isQualified && p.id !== userId) {
+    if (roleStr === "admin" && q.coursesPassed === 0 && q.studyDays === 0 && p.id !== userId) {
       continue;
     }
 
@@ -880,6 +990,9 @@ export async function getAdminNavoLeagueWorkspace(adminSupabase: SupabaseClient)
       email: p.email || null,
       phoneNumber: p.phone_number || null,
       avatarUrl: p.avatar_url || null,
+      hasJoined: q.hasJoined,
+      joinedAt: q.joinedAt,
+      quitAt: q.quitAt,
       coursesPassed: q.coursesPassed,
       requiredCourses: q.requiredCourses,
       studyDays: q.studyDays,
@@ -887,6 +1000,7 @@ export async function getAdminNavoLeagueWorkspace(adminSupabase: SupabaseClient)
       readinessPercent: q.readinessPercent,
       autoQualified: q.autoQualified,
       adminUnlocked: q.adminUnlocked,
+      requirementsMet: q.requirementsMet,
       isQualified: q.isQualified,
       isWinner: q.isWinner,
       status: q.status,
@@ -907,8 +1021,10 @@ export async function getAdminNavoLeagueWorkspace(adminSupabase: SupabaseClient)
     leaderboard: data.leaderboard,
     counts: {
       total: students.length,
+      joined: students.filter((s) => s.hasJoined).length,
+      notJoined: students.filter((s) => !s.hasJoined).length,
       qualified: students.filter((s) => s.isQualified).length,
-      inProgress: students.filter((s) => !s.isQualified).length,
+      inProgress: students.filter((s) => s.hasJoined && !s.isQualified).length,
       winners: students.filter((s) => s.isWinner).length,
       adminUnlocked: students.filter((s) => s.adminUnlocked).length,
     },
@@ -1072,6 +1188,9 @@ export async function startNavoLeagueExamSession(
   }
 
   const qualification = buildQualificationForUser(userId, data);
+  if (!qualification.hasJoined) {
+    throw new Error("You must join Navo League before qualifying or entering the competition exam.");
+  }
   if (!qualification.isQualified) {
     throw new Error(
       `You need at least ${data.config.requiredCourses} passed courses and ${data.config.requiredDays} study days (or Admin unlock) to enter Navo League.`
@@ -1158,6 +1277,11 @@ export async function submitNavoLeagueExamSession(
   }
   if (session.submitted) {
     throw new Error("This competition exam session has already been submitted");
+  }
+
+  const memberships = await readNavoLeagueMemberships(adminSupabase);
+  if (!memberships[session.seasonId]?.[userId]?.joined) {
+    throw new Error("You are no longer enrolled in Navo League for this season");
   }
 
   const now = new Date().toISOString();

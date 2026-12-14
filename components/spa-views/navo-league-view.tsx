@@ -13,6 +13,7 @@ import {
   Flame,
   Loader2,
   Lock,
+  LogOut,
   Medal,
   Play,
   RefreshCw,
@@ -21,6 +22,7 @@ import {
   Timer,
   Trophy,
   Unlock,
+  UserPlus,
   Users,
   XCircle,
 } from "lucide-react";
@@ -28,6 +30,16 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { useAuth } from "@/lib/auth-context";
 import { useLanguage } from "@/lib/language-context";
 import { authFetch } from "@/lib/e2e-crypto";
@@ -129,6 +141,9 @@ export function NavoLeagueView({ navigate }: NavoLeagueViewProps) {
   const [examSecondsLeft, setExamSecondsLeft] = useState<number>(0);
   const [startingExam, setStartingExam] = useState(false);
   const [submittingExam, setSubmittingExam] = useState(false);
+  const [joiningLeague, setJoiningLeague] = useState(false);
+  const [quittingLeague, setQuittingLeague] = useState(false);
+  const [quitConfirmOpen, setQuitConfirmOpen] = useState(false);
   const [latestResult, setLatestResult] = useState<NavoLeagueAttemptResult | null>(null);
   const [showBreakdown, setShowBreakdown] = useState(false);
 
@@ -435,6 +450,81 @@ export function NavoLeagueView({ navigate }: NavoLeagueViewProps) {
     setCurrentIdx(0);
   };
 
+  const handleJoinLeague = async () => {
+    setJoiningLeague(true);
+    try {
+      const res = await authFetch("/api/navo-league", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "join" }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(json?.error || "Unable to join Navo League");
+      }
+      if (json?.overview) {
+        if (json.overview.serverNow) {
+          setClockOffsetMs(new Date(json.overview.serverNow).getTime() - Date.now());
+        }
+        setOverview(json.overview);
+      } else {
+        await loadOverview({ silent: true });
+      }
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("navo-league-config-updated"));
+      }
+      toast.success(
+        loc(
+          "Winjiye muri Navo League! Ibisabwa bibarwa guhera ku itangira ry'uku kwezi.",
+          "Vous avez rejoint Navo League ! Vos progrès depuis le début du mois comptent.",
+          "Joined Navo League! Your progress from the start of the month counts."
+        )
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Unable to join Navo League");
+    } finally {
+      setJoiningLeague(false);
+    }
+  };
+
+  const handleQuitLeague = async () => {
+    setQuittingLeague(true);
+    try {
+      const res = await authFetch("/api/navo-league", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "quit" }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(json?.error || "Unable to quit Navo League");
+      }
+      setQuitConfirmOpen(false);
+      if (json?.overview) {
+        if (json.overview.serverNow) {
+          setClockOffsetMs(new Date(json.overview.serverNow).getTime() - Date.now());
+        }
+        setOverview(json.overview);
+      } else {
+        await loadOverview({ silent: true });
+      }
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("navo-league-config-updated"));
+      }
+      toast.info(
+        loc(
+          "Wasohotse muri Navo League. Ushobora kongera kwinjira igihe icyo ari cyo cyose.",
+          "Vous avez quitté Navo League. Vous pouvez rejoindre à nouveau quand vous voulez.",
+          "You quit Navo League. You can rejoin whenever you want."
+        )
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Unable to quit Navo League");
+    } finally {
+      setQuittingLeague(false);
+    }
+  };
+
   const adjustedNowMs = nowMs + clockOffsetMs;
   const liveSchedule = useMemo(
     () => getScheduleState(overview?.config?.scheduledAt, adjustedNowMs),
@@ -678,9 +768,11 @@ export function NavoLeagueView({ navigate }: NavoLeagueViewProps) {
 
   const isPaused = config ? !config.enabled : false;
   const isPeriodEnded = Boolean(livePeriod?.isEnded);
+  const hasJoined = Boolean(qual?.hasJoined);
   const canEnterExam = Boolean(
     config?.enabled &&
       !isPeriodEnded &&
+      hasJoined &&
       qual?.isQualified &&
       (!liveSchedule.hasSchedule || liveSchedule.isOpen)
   );
@@ -693,7 +785,7 @@ export function NavoLeagueView({ navigate }: NavoLeagueViewProps) {
     : 0;
 
   const readinessPct = Math.max(0, Math.min(100, qual?.readinessPercent ?? 0));
-  const radialSweepDeg = Math.round((readinessPct / 100) * 360);
+  const radialSweepDeg = hasJoined ? Math.round((readinessPct / 100) * 360) : 0;
 
   if (overview?.disabled || config?.enabled === false) {
     return null;
@@ -707,7 +799,7 @@ export function NavoLeagueView({ navigate }: NavoLeagueViewProps) {
           {/* iPhone-style radial download progress emblem */}
           <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-500 to-orange-600 text-white flex items-center justify-center shrink-0 relative overflow-hidden shadow-md">
             <Trophy className="h-6 w-6" />
-            {!qual?.isQualified && readinessPct < 100 && (
+            {(!hasJoined || (!qual?.isQualified && readinessPct < 100)) && (
               <div
                 aria-hidden="true"
                 className="absolute inset-0 flex items-center justify-center"
@@ -728,6 +820,8 @@ export function NavoLeagueView({ navigate }: NavoLeagueViewProps) {
                 className={`text-xs font-semibold ${
                   isPaused || isPeriodEnded
                     ? "text-rose-600 dark:text-rose-400"
+                    : !hasJoined
+                    ? "text-muted-foreground"
                     : liveSchedule.hasSchedule && !liveSchedule.isOpen
                     ? "text-amber-600 dark:text-amber-400"
                     : "text-emerald-600 dark:text-emerald-400"
@@ -737,6 +831,8 @@ export function NavoLeagueView({ navigate }: NavoLeagueViewProps) {
                   ? loc("Byahagaritswe", "En pause", "Paused")
                   : isPeriodEnded
                   ? loc("Kwitabira Byararangiye", "Participation Terminée", "Participation Ended")
+                  : !hasJoined
+                  ? loc("Ntabwo Urinjira", "Non inscrit", "Not Joined")
                   : liveSchedule.hasSchedule && !liveSchedule.isOpen
                   ? loc("Igihe kirimo kubarwa", "Compte à rebours", "Countdown Active")
                   : loc("Irushanwa Rirafunguye", "Compétition Ouverte", "Competition Open")}
@@ -835,7 +931,7 @@ export function NavoLeagueView({ navigate }: NavoLeagueViewProps) {
         </div>
 
         {/* Right Primary Action & Refresh */}
-        <div className="flex items-center gap-2 shrink-0 self-start lg:self-center">
+        <div className="flex flex-wrap items-center gap-2 shrink-0 self-start lg:self-center">
           <Button
             type="button"
             variant="outline"
@@ -848,47 +944,77 @@ export function NavoLeagueView({ navigate }: NavoLeagueViewProps) {
             <span>{loc("Vugurura", "Actualiser", "Refresh")}</span>
           </Button>
 
-          {canEnterExam ? (
-            <Button
-              type="button"
-              onClick={handleStartExam}
-              disabled={startingExam}
-              className="h-9 px-4 rounded-lg bg-amber-600 hover:bg-amber-700 text-white gap-1.5 text-xs font-semibold"
-            >
-              {startingExam ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Play className="h-3.5 w-3.5 fill-current" />
-              )}
-              <span>
-                {qual && qual.attemptsCount > 0
-                  ? loc("Subiramo Ikizamini", "Repasser", "Retake Exam")
-                  : loc("Injira mu Kizamini", "Entrer", "Enter Exam")}
-              </span>
-            </Button>
-          ) : isPeriodEnded ? (
+          {isPeriodEnded ? (
             <Button type="button" variant="outline" disabled className="h-9 px-3.5 rounded-lg gap-1.5 text-xs">
               <Lock className="h-3.5 w-3.5" />
               <span>{loc("Byararangiye", "Terminé", "Period Ended")}</span>
             </Button>
-          ) : !qual?.isQualified ? (
+          ) : !hasJoined ? (
             <Button
               type="button"
-              onClick={() => navigate("course")}
-              className="h-9 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white gap-1.5 text-xs font-semibold"
+              onClick={handleJoinLeague}
+              disabled={joiningLeague || isPaused}
+              className="h-9 px-4 rounded-lg bg-amber-600 hover:bg-amber-700 text-white gap-1.5 text-xs font-semibold"
             >
-              <BookOpen className="h-3.5 w-3.5" />
-              <span>{loc("Komeza Amasomo", "Aller aux cours", "Go to Courses")}</span>
+              {joiningLeague ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <UserPlus className="h-3.5 w-3.5" />
+              )}
+              <span>{loc("Injira muri Navo League", "Rejoindre Navo League", "Join Navo League")}</span>
             </Button>
           ) : (
-            <Button type="button" variant="outline" disabled className="h-9 px-3.5 rounded-lg gap-1.5 text-xs">
-              <Clock className="h-3.5 w-3.5" />
-              <span>
-                {isPaused
-                  ? loc("Birahagaritswe", "En pause", "Paused")
-                  : loc("Tegereza Igihe", "En attente", "Waiting Start")}
-              </span>
-            </Button>
+            <>
+              {canEnterExam ? (
+                <Button
+                  type="button"
+                  onClick={handleStartExam}
+                  disabled={startingExam}
+                  className="h-9 px-4 rounded-lg bg-amber-600 hover:bg-amber-700 text-white gap-1.5 text-xs font-semibold"
+                >
+                  {startingExam ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Play className="h-3.5 w-3.5 fill-current" />
+                  )}
+                  <span>
+                    {qual && qual.attemptsCount > 0
+                      ? loc("Subiramo Ikizamini", "Repasser", "Retake Exam")
+                      : loc("Injira mu Kizamini", "Entrer", "Enter Exam")}
+                  </span>
+                </Button>
+              ) : !qual?.isQualified ? (
+                <Button
+                  type="button"
+                  onClick={() => navigate("course")}
+                  className="h-9 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white gap-1.5 text-xs font-semibold"
+                >
+                  <BookOpen className="h-3.5 w-3.5" />
+                  <span>{loc("Komeza Amasomo", "Aller aux cours", "Go to Courses")}</span>
+                </Button>
+              ) : (
+                <Button type="button" variant="outline" disabled className="h-9 px-3.5 rounded-lg gap-1.5 text-xs">
+                  <Clock className="h-3.5 w-3.5" />
+                  <span>
+                    {isPaused
+                      ? loc("Birahagaritswe", "En pause", "Paused")
+                      : loc("Tegereza Igihe", "En attente", "Waiting Start")}
+                  </span>
+                </Button>
+              )}
+
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setQuitConfirmOpen(true)}
+                disabled={quittingLeague}
+                className="h-9 px-3 rounded-lg gap-1.5 text-xs text-rose-600 dark:text-rose-400 border-rose-500/30 hover:bg-rose-500/10"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span>{loc("Sohoka", "Quitter", "Quit")}</span>
+              </Button>
+            </>
           )}
         </div>
       </div>
@@ -983,44 +1109,108 @@ export function NavoLeagueView({ navigate }: NavoLeagueViewProps) {
         </div>
       )}
 
-      {/* 3. Student Qualification Progress & Requirements Strip (No card-in-card nesting) */}
+      {/* 3. Student Qualification Progress & Opt-In Membership Strip */}
       {qual && (
         <div className="px-4 sm:px-6 py-4 bg-muted/20 dark:bg-white/[0.015] space-y-3.5 shrink-0">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-              <h2 className="text-sm font-bold text-foreground">
-                {loc("Iterambere Ryawe ryo Kwinjira", "Votre Progression de Qualification", "Your Qualification Progress")}
-              </h2>
-              <span className="text-muted-foreground/50 text-xs" aria-hidden="true">·</span>
-              {qual.adminUnlocked ? (
-                <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                  <Unlock className="h-3.5 w-3.5" />
-                  {loc("Byafunguwe n'Ubuyobozi", "Débloqué par l'admin", "Unlocked by Admin")}
-                </span>
-              ) : qual.autoQualified ? (
-                <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                  <ShieldCheck className="h-3.5 w-3.5" />
-                  {loc("Wujuje Ibisabwa", "Qualifié", "Qualified")}
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-600 dark:text-amber-400">
-                  <Flame className="h-3.5 w-3.5" />
-                  {loc("Uri mu rugendo", "En progression", "In Progress")}
-                </span>
-              )}
-            </div>
+          {!hasJoined ? (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2 border-b border-border/60 dark:border-white/10">
+              <div className="space-y-1 min-w-0">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <h2 className="text-sm font-bold text-foreground">
+                    {loc(
+                      "Injira mbere yo kwemererwa gukora ikizamini",
+                      "Rejoignez d'abord pour vous qualifier",
+                      "Join Navo League Before Qualifying"
+                    )}
+                  </h2>
+                  <span className="text-muted-foreground/50 text-xs" aria-hidden="true">·</span>
+                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-600 dark:text-amber-400">
+                    <Lock className="h-3.5 w-3.5" />
+                    {loc("Birasaba kwinjira", "Inscription requise", "Join Required")}
+                  </span>
+                </div>
+                <p className="text-xs text-muted-foreground leading-relaxed">
+                  {qual.requirementsMet
+                    ? loc(
+                        `Ugeze ku bisabwa byose guhera ku itangira ry'ukwezi (${livePeriod ? new Date(livePeriod.periodStartAt).toLocaleDateString() : ""}). Injira muri Navo League kugira ngo wemererwe gukora ikizamini — kandi ushobora gusohoka igihe icyo ari cyo cyose.`,
+                        `Vos progrès depuis le début du mois (${livePeriod ? new Date(livePeriod.periodStartAt).toLocaleDateString() : ""}) remplissent déjà les critères. Rejoignez Navo League pour être qualifié — vous pouvez quitter quand vous voulez.`,
+                        `Your progress from the start of the month (${livePeriod ? new Date(livePeriod.periodStartAt).toLocaleDateString() : ""}) already meets the requirements. Join Navo League to qualify — and you can quit whenever you want.`
+                      )
+                    : loc(
+                        `Uhitamo kwinjira cyangwa kutinjira. Mbere yo kwemererwa ugomba kubanza kwinjira, kandi ushobora gusohoka igihe icyo ari cyo cyose. Amasomo n'iminsi wize bibarwa guhera ku itangira ry'ukwezi (${livePeriod ? new Date(livePeriod.periodStartAt).toLocaleDateString() : ""}).`,
+                        `Vous pouvez choisir de participer ou non. Avant d'être qualifié, vous devez rejoindre la ligue, et vous pouvez quitter à tout moment. Vos cours et jours d'étude comptent depuis le début du mois (${livePeriod ? new Date(livePeriod.periodStartAt).toLocaleDateString() : ""}).`,
+                        `You can choose to join or not. Before getting qualified you must join Navo League, and you can quit whenever you want. Required courses and study days are counted from the start of the month (${livePeriod ? new Date(livePeriod.periodStartAt).toLocaleDateString() : ""}).`
+                      )}
+                </p>
+              </div>
 
-            <div className="flex items-baseline gap-2 shrink-0">
-              <span className="text-lg font-bold font-mono text-foreground tabular-nums">
-                {qual.readinessPercent}%
-              </span>
-              <span className="text-[11px] text-muted-foreground">
-                {qual.bestScore !== null
-                  ? `${loc("Amanota meza", "Meilleur score", "Best score")}: ${qual.bestScore}%`
-                  : loc("Icyegeranyo rusange", "Préparation", "Overall readiness")}
-              </span>
+              <div className="flex items-center gap-2 shrink-0">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => navigate("home")}
+                  className="h-8 text-xs"
+                >
+                  {loc("Oya Ubu", "Pas maintenant", "Not Now")}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={handleJoinLeague}
+                  disabled={joiningLeague || isPaused || isPeriodEnded}
+                  className="h-8 bg-amber-600 hover:bg-amber-700 text-white gap-1.5 text-xs font-semibold"
+                >
+                  {joiningLeague ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <UserPlus className="h-3.5 w-3.5" />
+                  )}
+                  <span>{loc("Injira", "Rejoindre", "Join Now")}</span>
+                </Button>
+              </div>
             </div>
-          </div>
+          ) : (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                <h2 className="text-sm font-bold text-foreground">
+                  {loc("Iterambere Ryawe ryo Kwinjira", "Votre Progression de Qualification", "Your Qualification Progress")}
+                </h2>
+                <span className="text-muted-foreground/50 text-xs" aria-hidden="true">·</span>
+                {qual.adminUnlocked ? (
+                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                    <Unlock className="h-3.5 w-3.5" />
+                    {loc("Byafunguwe n'Ubuyobozi", "Débloqué par l'admin", "Unlocked by Admin")}
+                  </span>
+                ) : qual.autoQualified ? (
+                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                    {loc("Wujuje Ibisabwa", "Qualifié", "Qualified")}
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-600 dark:text-amber-400">
+                    <Flame className="h-3.5 w-3.5" />
+                    {loc("Uri mu rugendo", "En progression", "In Progress")}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-baseline gap-2 shrink-0">
+                <span className="text-lg font-bold font-mono text-foreground tabular-nums">
+                  {qual.readinessPercent}%
+                </span>
+                <span className="text-[11px] text-muted-foreground">
+                  {qual.bestScore !== null
+                    ? `${loc("Amanota meza", "Meilleur score", "Best score")}: ${qual.bestScore}%`
+                    : livePeriod
+                    ? `${loc("Kuva ku wa", "Depuis le", "Counted from")} ${new Date(
+                        livePeriod.periodStartAt
+                      ).toLocaleDateString()}`
+                    : loc("Icyegeranyo rusange", "Préparation", "Overall readiness")}
+                </span>
+              </div>
+            </div>
+          )}
 
           {/* Primary Student Progress Bar */}
           <div className="h-2.5 w-full rounded-full bg-muted dark:bg-white/10 overflow-hidden">
@@ -1040,7 +1230,7 @@ export function NavoLeagueView({ navigate }: NavoLeagueViewProps) {
               <div className="flex items-center justify-between text-xs">
                 <span className="flex items-center gap-1.5 font-medium text-muted-foreground">
                   <BookOpen className="h-3.5 w-3.5 text-emerald-500" />
-                  <span>{loc("Amasomo Watsinze", "Cours Réussis", "Courses Passed")}</span>
+                  <span>{loc("Amasomo Watsinze (uku kwezi)", "Cours Réussis (ce mois)", "Courses Passed (from month start)")}</span>
                 </span>
                 <span className="font-mono font-bold tabular-nums text-foreground">
                   {qual.coursesPassed} / {qual.requiredCourses}
@@ -1058,7 +1248,7 @@ export function NavoLeagueView({ navigate }: NavoLeagueViewProps) {
               <div className="flex items-center justify-between text-xs">
                 <span className="flex items-center gap-1.5 font-medium text-muted-foreground">
                   <Calendar className="h-3.5 w-3.5 text-amber-500" />
-                  <span>{loc("Iminsi Wize", "Jours d'Étude", "Learning Days")}</span>
+                  <span>{loc("Iminsi Wize (uku kwezi)", "Jours d'Étude (ce mois)", "Learning Days (from month start)")}</span>
                 </span>
                 <span className="font-mono font-bold tabular-nums text-foreground">
                   {qual.studyDays} / {qual.requiredDays}
@@ -1385,6 +1575,46 @@ export function NavoLeagueView({ navigate }: NavoLeagueViewProps) {
           </div>
         </section>
       </div>
+
+      {/* Quit Navo League Confirmation Dialog */}
+      <AlertDialog open={quitConfirmOpen} onOpenChange={setQuitConfirmOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {loc(
+                "Gusohoka muri Navo League?",
+                "Quitter Navo League ?",
+                "Quit Navo League?"
+              )}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {loc(
+                "Nusohoka, ntuzaba ukibarwa mu bahatanira Navo League cyangwa ngo winjire mu kizamini. Ushobora kongera kwinjira igihe icyo ari cyo cyose — amasomo n'iminsi wize kuva ku itangira ry'ukwezi birakomeza kubarwa.",
+                "Si vous quittez, vous ne serez plus qualifié pour l'examen Navo League. Vous pouvez rejoindre à tout moment — vos cours et jours d'étude depuis le début du mois restent comptés.",
+                "If you quit, you will no longer be enrolled or qualified for the competition exam. You can rejoin whenever you want, and your progress from the start of the month remains counted."
+              )}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={quittingLeague}>
+              {loc("Komeza Ugume", "Rester", "Stay Joined")}
+            </AlertDialogCancel>
+            <AlertDialogAction
+              onClick={(e) => {
+                e.preventDefault();
+                void handleQuitLeague();
+              }}
+              disabled={quittingLeague}
+              className="bg-rose-600 hover:bg-rose-700 text-white"
+            >
+              {quittingLeague ? (
+                <Loader2 className="h-4 w-4 animate-spin mr-1.5" />
+              ) : null}
+              {loc("Sohoka", "Quitter", "Quit Navo League")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

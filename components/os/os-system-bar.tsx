@@ -287,8 +287,8 @@ export function OSSystemBar({ activeView, navigate, onOpenSpotlight }: OSSystemB
             >
               <span>
                 {isFullscreen
-                  ? loc("Va muri Ecran Yose", "Quitter le plein écran", "Exit Fullscreen")
-                  : loc("Injira muri Ecran Yose", "Passer en plein écran", "Enter Fullscreen")}
+                  ? loc("Va muri Mugaragaza Yuzuye", "Quitter le plein écran", "Exit Fullscreen")
+                  : loc("Injira muri Mugaragaza Yuzuye", "Passer en plein écran", "Enter Fullscreen")}
               </span>
               <span className="font-mono text-[10px] text-muted-foreground">F11</span>
             </DropdownMenuItem>
@@ -439,8 +439,8 @@ export function OSSystemBar({ activeView, navigate, onOpenSpotlight }: OSSystemB
                 className="px-2.5 py-1.5 rounded-lg text-xs cursor-pointer hover:bg-accent hover:text-accent-foreground dark:hover:bg-white/10 dark:hover:text-white"
               >
                 {isFullscreen
-                  ? loc("Va muri Ecran Yose", "Quitter le plein écran", "Exit Fullscreen")
-                  : loc("Ecran Yose", "Plein écran", "Toggle Fullscreen")}
+                  ? loc("Va muri Mugaragaza Yuzuye", "Quitter le plein écran", "Exit Fullscreen")
+                  : loc("Mugaragaza Yuzuye", "Plein écran", "Toggle Fullscreen")}
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -477,7 +477,7 @@ export function OSSystemBar({ activeView, navigate, onOpenSpotlight }: OSSystemB
           <DropdownMenuTrigger asChild>
             <button
               type="button"
-              title={isWifiConnected ? loc("Interineti: Iriho", "Réseau : Connecté", "Network: Connected (Online)") : loc("Interineti: Yavuyeho", "Réseau : Hors ligne", "Network: Disconnected (Offline)")}
+              title={isWifiConnected ? loc("Murandasi: Irakora", "Réseau : Connecté", "Network: Connected (Online)") : loc("Murandasi: Yavuyeho", "Réseau : Hors ligne", "Network: Disconnected (Offline)")}
               className="hidden min-[380px]:inline-flex p-1 rounded-md hover:bg-muted/70 dark:hover:bg-white/10 text-muted-foreground dark:text-zinc-300 hover:text-foreground dark:hover:text-white transition-colors cursor-pointer shadow-none"
             >
               <Wifi className={`w-3.5 h-3.5 ${isWifiConnected ? "text-emerald-500" : "text-rose-500"}`} />
@@ -488,7 +488,7 @@ export function OSSystemBar({ activeView, navigate, onOpenSpotlight }: OSSystemB
             className="w-56 bg-popover dark:bg-zinc-900/95 backdrop-blur-2xl border-border/80 dark:border-white/10 text-popover-foreground dark:text-zinc-200 rounded-xl shadow-none p-2 z-[150]"
           >
             <div className="flex items-center justify-between px-2 py-1">
-              <span className="text-xs font-semibold text-foreground dark:text-white">{loc("Ihuza rya Interineti", "Connexion Réseau", "Network Connection")}</span>
+              <span className="text-xs font-semibold text-foreground dark:text-white">{loc("Ihuza rya Murandasi", "Connexion Réseau", "Network Connection")}</span>
               <span className={`text-[10px] font-mono ${isWifiConnected ? "text-emerald-500" : "text-rose-500"}`}>
                 {isWifiConnected ? loc("Kuri murandasi", "En ligne", "Online") : loc("Ntayihari", "Hors ligne", "Offline")}
               </span>
@@ -503,7 +503,7 @@ export function OSSystemBar({ activeView, navigate, onOpenSpotlight }: OSSystemB
               </div>
               <div className="flex justify-between text-muted-foreground">
                 <span>{loc("Ubwoko:", "Type :", "Type:")}</span>
-                <span className="font-semibold text-foreground dark:text-white font-mono">{loc("Mushakisha", "Réseau navigateur", "Browser Network")}</span>
+                <span className="font-semibold text-foreground dark:text-white font-mono">{loc("Murandasi ya Mushakisha", "Réseau navigateur", "Browser Network")}</span>
               </div>
             </div>
           </DropdownMenuContent>
@@ -720,8 +720,8 @@ export function OSSystemBar({ activeView, navigate, onOpenSpotlight }: OSSystemB
             {/* Quick Toggle 3: Focus Study Mode */}
             <div className="flex items-center justify-between p-2 rounded-xl bg-muted/40">
               <div className="space-y-0.5">
-                <span className="text-xs font-semibold block text-foreground dark:text-white">{loc("Kwiga nta Rirogoya", "Mode Concentration", "Exam Focus Mode")}</span>
-                <span className="text-[10px] text-muted-foreground block">{loc("Funga ubutumwa bwihuse wige neza", "Masquer les alertes pour étudier", "Mute popups & study distraction-free")}</span>
+                <span className="text-xs font-semibold block text-foreground dark:text-white">{loc("Kwiga Udafite Ikirogoya", "Mode Concentration", "Exam Focus Mode")}</span>
+                <span className="text-[10px] text-muted-foreground block">{loc("Cecekesha integuza wige utuje", "Masquer les alertes pour étudier", "Mute popups & study distraction-free")}</span>
               </div>
               <button
                 type="button"

@@ -4,6 +4,8 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { syncExternalStudyData } from "@/lib/study-ledger";
 import {
   getStudentNavoLeagueOverview,
+  joinNavoLeagueSeason,
+  quitNavoLeagueSeason,
   startNavoLeagueExamSession,
   submitNavoLeagueExamSession,
 } from "@/lib/navo-league-server";
@@ -44,6 +46,18 @@ export async function POST(request: NextRequest) {
 
     const action = String((body as any).action || "").trim();
     const adminSupabase = createAdminClient();
+
+    if (action === "join") {
+      await joinNavoLeagueSeason(adminSupabase, user.id);
+      const overview = await getStudentNavoLeagueOverview(adminSupabase, user.id);
+      return NextResponse.json({ success: true, overview });
+    }
+
+    if (action === "quit") {
+      await quitNavoLeagueSeason(adminSupabase, user.id);
+      const overview = await getStudentNavoLeagueOverview(adminSupabase, user.id);
+      return NextResponse.json({ success: true, overview });
+    }
 
     if (action === "sync_external") {
       await syncExternalStudyData(adminSupabase, user.id, {

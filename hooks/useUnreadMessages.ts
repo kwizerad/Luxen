@@ -87,7 +87,21 @@ export function useUnreadMessages(): number {
     const handleCustomUpdate = () => {
       void refreshUnreadMessages(userId, true);
     };
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === "visible") {
+        void refreshUnreadMessages(userId);
+      }
+    };
     window.addEventListener("chat-messages-updated", handleCustomUpdate);
+    window.addEventListener("focus", handleVisibilityOrFocus);
+    document.addEventListener("visibilitychange", handleVisibilityOrFocus);
+
+    // Lightweight background sync while tab is visible in case a realtime socket misses an insert
+    const pollId = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void refreshUnreadMessages(userId);
+      }
+    }, 25_000);
 
     // Subscribe to realtime chat message & conversation updates so Agora badge/shake updates instantly
     const supabase = createClient();
@@ -130,6 +144,9 @@ export function useUnreadMessages(): number {
     return () => {
       listeners.delete(listener);
       window.removeEventListener("chat-messages-updated", handleCustomUpdate);
+      window.removeEventListener("focus", handleVisibilityOrFocus);
+      document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
+      window.clearInterval(pollId);
       supabase.removeChannel(channel);
     };
   }, [userId]);

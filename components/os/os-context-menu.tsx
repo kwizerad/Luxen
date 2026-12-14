@@ -201,7 +201,7 @@ export function OSContextMenu({ children, navigate, onOpenSpotlight }: OSContext
               >
                 <div className="flex items-center gap-2">
                   <RotateCcw className="w-3.5 h-3.5 text-emerald-500" />
-                  <span className="font-medium">{loc("Vugurura Paji", "Actualiser la page", "Refresh Page")}</span>
+                  <span className="font-medium">{loc("Vugurura Urupapuro", "Actualiser la page", "Refresh Page")}</span>
                 </div>
                 <span className="font-mono text-[10px] text-muted-foreground">F5</span>
               </button>
@@ -295,7 +295,7 @@ export function OSContextMenu({ children, navigate, onOpenSpotlight }: OSContext
                 className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-xs hover:bg-accent hover:text-accent-foreground dark:hover:bg-white/10 dark:hover:text-white transition-colors cursor-pointer text-left font-semibold text-cyan-500 dark:text-cyan-400"
               >
                 <AgoraIcon variant="glyph" className="w-4 h-4 shrink-0" />
-                <span>{loc("Agora (Inshuti & Ibiganiro)", "Agora (Communauté & Chat)", "Agora (Community & Chat)")}</span>
+                <span>{loc("Agora (Umuryango n'Ibiganiro)", "Agora (Communauté & Chat)", "Agora (Community & Chat)")}</span>
               </button>
 
               <button
@@ -397,8 +397,8 @@ export function OSContextMenu({ children, navigate, onOpenSpotlight }: OSContext
                   )}
                   <span>
                     {isFullscreen
-                      ? loc("Va muri Ecran Yose", "Quitter le plein écran", "Exit Fullscreen")
-                      : loc("Ecran Yose", "Plein écran", "Toggle Fullscreen")}
+                      ? loc("Va muri Mugaragaza Yuzuye", "Quitter le plein écran", "Exit Fullscreen")
+                      : loc("Mugaragaza Yuzuye", "Plein écran", "Toggle Fullscreen")}
                   </span>
                 </div>
                 <span className="font-mono text-[10px] text-muted-foreground">F11</span>
