@@ -205,9 +205,8 @@ export default function Home() {
     return (
       <div className="relative min-h-screen min-h-[100dvh] w-full flex flex-col items-center justify-between overflow-x-hidden px-3.5 sm:px-6 py-4 sm:py-10 transition-colors">
 
-        {/* Immersive Wallpaper Background (Adapts to Light / Dark Theme) */}
+        {/* Clean OS Canvas with Navo OS Text */}
         <OSWallpaper />
-        <div className="absolute inset-0 -z-20 bg-white/15 dark:bg-black/25 backdrop-blur-[2px]" />
 
         {/* Top / Center: Responsive Lockscreen Clock */}
         <div className="mt-4 sm:mt-12 flex flex-col items-center text-center space-y-1 z-10 w-full">

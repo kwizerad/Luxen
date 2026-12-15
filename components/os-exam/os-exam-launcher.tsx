@@ -30,6 +30,8 @@ import { useLanguage } from "@/lib/language-context";
 import type { ExamCategory } from "@/lib/database.types";
 import { EXTERNAL_EXAM_CATEGORY_ID } from "@/lib/supabase/external";
 import { pickDefaultExamCategory } from "@/lib/exam-settings";
+import { RnpReadinessCard } from "@/components/exam/rnp-readiness-card";
+import type { RnpReadinessReport } from "@/lib/rnp-readiness";
 import { isUUID, cn } from "@/lib/utils";
 
 interface OSExamLauncherProps {
@@ -48,6 +50,8 @@ interface OSExamLauncherProps {
   footerNote?: string;
   missedQuestionsCount?: number;
   onStartMissedPractice?: () => void;
+  onOpenMistakeBank?: () => void;
+  readinessReport?: RnpReadinessReport | null;
 }
 
 const FLAG_TRACKS = [
@@ -90,6 +94,8 @@ export function OSExamLauncher({
   footerNote,
   missedQuestionsCount = 0,
   onStartMissedPractice,
+  onOpenMistakeBank,
+  readinessReport,
 }: OSExamLauncherProps) {
   const { t, language } = useLanguage();
   const [failedFlags, setFailedFlags] = useState<Record<string, boolean>>({});
@@ -176,20 +182,26 @@ export function OSExamLauncher({
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
-          {missedQuestionsCount > 0 && onStartMissedPractice && (
+          {(onOpenMistakeBank || (missedQuestionsCount > 0 && onStartMissedPractice)) && (
             <button
               type="button"
               disabled={loadingExam}
-              onClick={onStartMissedPractice}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-amber-500/35 bg-amber-500/10 hover:bg-amber-500/15 text-xs font-medium text-amber-700 dark:text-amber-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+              onClick={() => {
+                if (onOpenMistakeBank) {
+                  onOpenMistakeBank();
+                } else if (onStartMissedPractice) {
+                  onStartMissedPractice();
+                }
+              }}
+              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-lg border border-amber-500/35 bg-amber-500/10 hover:bg-amber-500/15 text-xs font-medium text-amber-700 dark:text-amber-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60 tabular-nums"
             >
               <RotateCcw className="w-3.5 h-3.5 shrink-0" />
               <span>
                 {isRw
-                  ? `Subiramo Ibyakugoye (${missedQuestionsCount})`
+                  ? `Ibyakugoye (${missedQuestionsCount})`
                   : isFr
-                  ? `Revoir les erreurs (${missedQuestionsCount})`
-                  : `Practice Missed (${missedQuestionsCount})`}
+                  ? `Banque d'erreurs (${missedQuestionsCount})`
+                  : `Mistake Bank (${missedQuestionsCount})`}
               </span>
             </button>
           )}
@@ -197,7 +209,7 @@ export function OSExamLauncher({
             <button
               type="button"
               onClick={() => navigate("results")}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border/70 bg-background/80 hover:bg-muted/70 text-xs font-medium text-foreground transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-lg border border-border/70 bg-background/80 hover:bg-muted/70 text-xs font-medium text-foreground transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <History className="w-3.5 h-3.5 text-muted-foreground" />
               <span>{t("examHistory") || "History"}</span>
@@ -332,6 +344,27 @@ export function OSExamLauncher({
                 );
               })}
             </div>
+
+            {readinessReport && (
+              <RnpReadinessCard
+                report={readinessReport}
+                compact
+                onDrillMistakes={
+                  onOpenMistakeBank
+                    ? onOpenMistakeBank
+                    : onStartMissedPractice
+                }
+                onStartExam={() => {
+                  if (!loadingExam) {
+                    setSelectedLanguageForMode(
+                      _selectedExamLanguage === "English" || _selectedExamLanguage === "French"
+                        ? _selectedExamLanguage
+                        : "Kinyarwanda"
+                    );
+                  }
+                }}
+              />
+            )}
           </div>
         ) : (
           /* Stage 2: Exam Mode Cards & Action Buttons */

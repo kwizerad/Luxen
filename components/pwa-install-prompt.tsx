@@ -4,145 +4,82 @@ import { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { X, Download, Smartphone } from "lucide-react";
 import { useLanguage } from "@/lib/language-context";
-
-interface BeforeInstallPromptEvent extends Event {
-  readonly platforms: string[];
-  readonly userChoice: Promise<{
-    outcome: "accepted" | "dismissed";
-    platform: string;
-  }>;
-  prompt(): Promise<void>;
-}
+import { usePwaInstall } from "@/hooks/use-pwa-install";
 
 export function PWAInstallPrompt() {
   const { t } = useLanguage();
-  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const { isInstallable, isInstalled, isIOS, promptInstall, dismissInstall } = usePwaInstall();
   const [isVisible, setIsVisible] = useState(false);
-  const [isInstalled, setIsInstalled] = useState(false);
-  const [isIOS, setIsIOS] = useState(false);
+  const [hasEngaged, setHasEngaged] = useState(false);
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
     setMounted(true);
     if (typeof window === "undefined") return;
-    
-    // Check if already installed
-    if (window.matchMedia("(display-mode: standalone)").matches ||
-        (window.navigator as Navigator & { standalone?: boolean }).standalone === true) {
-      setIsInstalled(true);
-      return;
-    }
 
-    // Detect iOS
-    const isIOSDevice = /iPad|iPhone|iPod/.test(navigator.userAgent) && !(window as Window & { MSStream?: unknown }).MSStream;
-    setIsIOS(isIOSDevice);
-
-    // Handle beforeinstallprompt event (Chrome/Edge/Android)
-    const handleBeforeInstallPrompt = (e: Event) => {
-      e.preventDefault();
-      setDeferredPrompt(e as BeforeInstallPromptEvent);
-      
-      // Show prompt after a short delay for better UX
-      const timer = setTimeout(() => {
-        const dismissed = typeof window !== "undefined" ? localStorage.getItem("navo-pwa-dismissed") : null;
-        const dismissedTime = dismissed ? parseInt(dismissed, 10) : 0;
-        const oneWeek = 7 * 24 * 60 * 60 * 1000;
-        
-        if (!dismissed || Date.now() - dismissedTime > oneWeek) {
-          setIsVisible(true);
-        }
-      }, 3000);
-
-      return () => clearTimeout(timer);
-    };
-
-    window.addEventListener("beforeinstallprompt", handleBeforeInstallPrompt);
-
-    // Handle appinstalled event
-    const handleAppInstalled = () => {
-      setIsInstalled(true);
-      setIsVisible(false);
-      setDeferredPrompt(null);
-      if (typeof window !== "undefined") {
-        localStorage.removeItem("navo-pwa-dismissed");
-      }
-    };
-
-    window.addEventListener("appinstalled", handleAppInstalled);
-
-    // For iOS: show prompt after delay if not dismissed
-    if (isIOSDevice) {
-      const timer = setTimeout(() => {
-        const dismissed = typeof window !== "undefined" ? localStorage.getItem("navo-pwa-dismissed") : null;
-        const dismissedTime = dismissed ? parseInt(dismissed, 10) : 0;
-        const oneWeek = 7 * 24 * 60 * 60 * 1000;
-        
-        if (!dismissed || Date.now() - dismissedTime > oneWeek) {
-          setIsVisible(true);
-        }
-      }, 5000);
-
-      return () => clearTimeout(timer);
-    }
+    const markEngaged = () => setHasEngaged(true);
+    window.addEventListener("pointerdown", markEngaged, { once: true, passive: true });
+    window.addEventListener("keydown", markEngaged, { once: true, passive: true });
+    window.addEventListener("scroll", markEngaged, { once: true, passive: true });
 
     return () => {
-      window.removeEventListener("beforeinstallprompt", handleBeforeInstallPrompt);
-      window.removeEventListener("appinstalled", handleAppInstalled);
+      window.removeEventListener("pointerdown", markEngaged);
+      window.removeEventListener("keydown", markEngaged);
+      window.removeEventListener("scroll", markEngaged);
     };
   }, []);
 
-  const handleInstall = async () => {
-    if (!deferredPrompt && !isIOS) return;
+  useEffect(() => {
+    if (!mounted || isInstalled || !hasEngaged) return;
+    if (!isInstallable && !isIOS) return;
 
-    if (deferredPrompt) {
-      deferredPrompt.prompt();
-      const { outcome } = await deferredPrompt.userChoice;
-      
-      if (outcome === "accepted") {
-        setIsInstalled(true);
-      }
-      setDeferredPrompt(null);
+    const dismissed = localStorage.getItem("navo-pwa-dismissed");
+    const dismissedTime = dismissed ? Number(dismissed) : 0;
+    const oneWeek = 7 * 24 * 60 * 60 * 1000;
+    if (dismissed && Number.isFinite(dismissedTime) && Date.now() - dismissedTime < oneWeek) {
+      return;
     }
-    
+
+    const timer = setTimeout(() => {
+      setIsVisible(true);
+    }, 10000);
+
+    return () => clearTimeout(timer);
+  }, [mounted, isInstalled, hasEngaged, isInstallable, isIOS]);
+
+  const handleInstall = async () => {
+    await promptInstall();
     setIsVisible(false);
   };
 
   const handleDismiss = () => {
+    dismissInstall();
     setIsVisible(false);
-    if (typeof window !== "undefined") {
-      localStorage.setItem("navo-pwa-dismissed", Date.now().toString());
-    }
   };
 
   if (!mounted || isInstalled || !isVisible) return null;
 
   return (
-    <div className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom,0px))] left-4 right-4 lg:left-auto lg:right-4 lg:w-80 lg:bottom-4 z-50 animate-in slide-in-from-bottom-5 fade-in duration-300">
-      <div className="bg-card border rounded-lg shadow-lg p-4">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex items-start gap-3">
-            <div className="w-10 h-10 rounded-lg bg-primary/10 flex items-center justify-center flex-shrink-0">
-              {isIOS ? (
-                <Smartphone className="w-5 h-5 text-primary-readable" />
-              ) : (
-                <Download className="w-5 h-5 text-primary-readable" />
-              )}
+    <div className="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom,0px))] left-3 right-3 lg:left-auto lg:right-4 lg:w-80 lg:bottom-4 z-50 animate-in slide-in-from-bottom-4 fade-in duration-300">
+      <div className="bg-card/95 backdrop-blur-md border border-border rounded-xl shadow-lg p-3.5">
+        <div className="flex items-start justify-between gap-2.5">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+              {isIOS ? <Smartphone className="w-4 h-4" /> : <Download className="w-4 h-4" />}
             </div>
             <div className="flex-1 min-w-0">
-              <h3 className="font-semibold text-sm leading-tight">
+              <h3 className="font-semibold text-sm leading-tight text-foreground">
                 {t("pwa.installNavoLite")}
               </h3>
-              <p className="text-xs text-muted-foreground mt-1">
-                {isIOS 
-                  ? t("pwa.iosInstallDescription")
-                  : t("pwa.installDescription")
-                }
+              <p className="text-xs text-muted-foreground mt-0.5 line-clamp-2">
+                {isIOS ? t("pwa.iosInstallDescription") : t("pwa.installDescription")}
               </p>
             </div>
           </div>
           <button
+            type="button"
             onClick={handleDismiss}
-            className="text-muted-foreground hover:text-foreground transition-colors"
+            className="min-w-[44px] min-h-[44px] -mt-2 -mr-2 flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors cursor-pointer shrink-0"
             aria-label={t("dismissInstallPrompt")}
           >
             <X className="w-4 h-4" />
@@ -150,11 +87,11 @@ export function PWAInstallPrompt() {
         </div>
 
         {!isIOS && (
-          <div className="mt-3">
-            <Button 
-              onClick={handleInstall} 
-              size="sm" 
-              className="w-full gap-2"
+          <div className="mt-2.5">
+            <Button
+              type="button"
+              onClick={() => void handleInstall()}
+              className="w-full min-h-[44px] gap-2 bg-emerald-600 hover:bg-emerald-700 text-white"
             >
               <Download className="w-4 h-4" />
               {t("installApp")}
@@ -163,7 +100,7 @@ export function PWAInstallPrompt() {
         )}
 
         {isIOS && (
-          <div className="mt-3 text-xs text-muted-foreground bg-muted rounded px-3 py-2">
+          <div className="mt-2.5 text-xs text-muted-foreground bg-muted rounded-lg px-3 py-2">
             <strong>{t("pwa.howToInstall")}</strong>
             <ol className="mt-1 ml-4 list-decimal space-y-0.5">
               <li>{t("pwa.iosStepOne")}</li>

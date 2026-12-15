@@ -57,9 +57,22 @@ import {
   normalizeCanonicalExamLanguage,
   normalizeExamLanguage,
   inferCanonicalLanguageFromQuestions,
+  type CanonicalExamLanguage,
 } from "@/lib/exam-settings";
-import { hasBrowserExamHistory, saveBrowserExamAttempt } from "@/lib/browser-exam-history";
-import { collectMissedQuestionsForUser } from "@/lib/missed-questions-practice";
+import {
+  getBrowserExamRecordsAsync,
+  saveBrowserExamAttempt,
+} from "@/lib/browser-exam-history";
+import {
+  collectMissedQuestionsForUser,
+  recordMistakePracticeOutcome,
+} from "@/lib/missed-questions-practice";
+import {
+  computeRnpReadiness,
+  estimateCurriculumCoveragePct,
+  type RnpReadinessReport,
+} from "@/lib/rnp-readiness";
+import { MistakeBankModal } from "@/components/exam/mistake-bank-panel";
 import type {
   ExamAttempt,
   ExamCategory,
@@ -165,6 +178,8 @@ export function ExamView({ navigate, params }: ExamViewProps) {
     useState<ActiveExamSessionCache | null>(null);
   const [pendingTranslationIds, setPendingTranslationIds] = useState<string[]>([]);
   const [missedQuestionsCount, setMissedQuestionsCount] = useState(0);
+  const [showMistakeBank, setShowMistakeBank] = useState(false);
+  const [readinessReport, setReadinessReport] = useState<RnpReadinessReport | null>(null);
   const [isMissedPractice, setIsMissedPractice] = useState(false);
 
   const [loadingExam, setLoadingExam] = useState(false);
@@ -355,12 +370,12 @@ export function ExamView({ navigate, params }: ExamViewProps) {
     };
   }, [challengeId, user?.id]);
 
-  // Check if student has past exam history and locally saved missed questions
-  useEffect(() => {
-    if (typeof window === "undefined" || !user) return;
-    const checkExamHistory = async () => {
-      const supabase = createClient();
-      const [res1, res2, browserHas, missedPool] = await Promise.allSettled([
+  // Check if student has past exam history, mistake bank count, and RNP Readiness metrics
+  const refreshReadinessAndMistakes = useCallback(async () => {
+    if (typeof window === "undefined" || !user?.id) return;
+    const supabase = createClient();
+    const [res1, res2, browserRecordsRes, cachedHistoryRes, missedPool, curriculumPctRes] =
+      await Promise.allSettled([
         supabase
           .from("exam_attempts")
           .select("*", { count: "exact", head: true })
@@ -369,34 +384,82 @@ export function ExamView({ navigate, params }: ExamViewProps) {
           .from("module_exam_attempts")
           .select("*", { count: "exact", head: true })
           .eq("user_id", user.id),
-        hasBrowserExamHistory(user.id),
-        collectMissedQuestionsForUser(user.id, 50),
+        getBrowserExamRecordsAsync(user.id),
+        studentCache.read<{ attempts: ExamAttempt[] }>("exam_history_v3", {
+          tier: "private",
+          userId: user.id,
+          maxAgeMs: 14 * 24 * 60 * 60 * 1000,
+        }),
+        collectMissedQuestionsForUser(user.id, 50, { hydrateRemote: false }),
+        estimateCurriculumCoveragePct(user.id),
       ]);
-      const count1 = res1.status === "fulfilled" ? (res1.value.count ?? 0) : 0;
-      const count2 = res2.status === "fulfilled" ? (res2.value.count ?? 0) : 0;
-      const hasLocal = browserHas.status === "fulfilled" ? Boolean(browserHas.value) : false;
-      const missedTotal =
-        missedPool.status === "fulfilled" ? missedPool.value.totalMissedCount : 0;
-      setMissedQuestionsCount(missedTotal);
-      const hasHistory = hasLocal || count1 + count2 > 0;
-      setHasExamHistory(hasHistory);
-      const prev = studentCache.getHot<ExamMetaCache>("exam_meta", {
-        tier: "private",
-        userId: user.id,
-      });
-      void studentCache.write<ExamMetaCache>(
-        "exam_meta",
-        {
-          hasExamHistory: hasHistory,
-          standaloneEnabled: prev?.standaloneEnabled ?? standaloneEnabled,
-          groupExamEnabled: prev?.groupExamEnabled ?? groupExamEnabled,
-          securitySettings: prev?.securitySettings ?? securitySettings,
-        },
-        { tier: "private", userId: user.id, category: "exam_meta" }
-      );
+
+    const count1 = res1.status === "fulfilled" ? (res1.value.count ?? 0) : 0;
+    const count2 = res2.status === "fulfilled" ? (res2.value.count ?? 0) : 0;
+    const browserRecords =
+      browserRecordsRes.status === "fulfilled" ? browserRecordsRes.value || [] : [];
+    const hasLocal = browserRecords.length > 0;
+    const missedTotal =
+      missedPool.status === "fulfilled" ? missedPool.value.totalMissedCount : 0;
+    setMissedQuestionsCount(missedTotal);
+
+    const hasHistory = hasLocal || count1 + count2 > 0;
+    setHasExamHistory(hasHistory);
+
+    const mergedById = new Map<string, ExamAttempt>();
+    for (const rec of browserRecords) {
+      if (rec?.attempt?.id) mergedById.set(String(rec.attempt.id), rec.attempt);
+    }
+    const cachedList =
+      cachedHistoryRes.status === "fulfilled" ? cachedHistoryRes.value?.data?.attempts || [] : [];
+    for (const att of cachedList) {
+      if (att?.id && !mergedById.has(String(att.id))) {
+        mergedById.set(String(att.id), att);
+      }
+    }
+
+    const curriculumPct =
+      curriculumPctRes.status === "fulfilled" ? curriculumPctRes.value : 0;
+
+    setReadinessReport(
+      computeRnpReadiness({
+        attempts: Array.from(mergedById.values()),
+        unresolvedMistakes: missedTotal,
+        curriculumPct,
+        language,
+      })
+    );
+
+    const prev = studentCache.getHot<ExamMetaCache>("exam_meta", {
+      tier: "private",
+      userId: user.id,
+    });
+    void studentCache.write<ExamMetaCache>(
+      "exam_meta",
+      {
+        hasExamHistory: hasHistory,
+        standaloneEnabled: prev?.standaloneEnabled ?? standaloneEnabled,
+        groupExamEnabled: prev?.groupExamEnabled ?? groupExamEnabled,
+        securitySettings: prev?.securitySettings ?? securitySettings,
+      },
+      { tier: "private", userId: user.id, category: "exam_meta" }
+    );
+  }, [user?.id, language, standaloneEnabled, groupExamEnabled, securitySettings]);
+
+  useEffect(() => {
+    void refreshReadinessAndMistakes();
+  }, [refreshReadinessAndMistakes]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onMistakesUpdated = () => {
+      void refreshReadinessAndMistakes();
     };
-    void checkExamHistory();
-  }, [user]);
+    window.addEventListener("navo-mistake-bank-updated", onMistakesUpdated);
+    return () => {
+      window.removeEventListener("navo-mistake-bank-updated", onMistakesUpdated);
+    };
+  }, [refreshReadinessAndMistakes]);
 
   // Load published exam categories (public unencrypted catalog with SWR)
   useEffect(() => {
@@ -1009,24 +1072,37 @@ export function ExamView({ navigate, params }: ExamViewProps) {
   };
 
   // Practice Missed Questions Mode (local review practice, never touches official daily quota)
-  const startMissedPracticeExam = useCallback(async () => {
-    if (!user?.id || startingExamRef.current) return;
-    startingExamRef.current = true;
-    examSessionTokenRef.current += 1;
-    setLoadingExam(true);
+  const startMissedPracticeExam = useCallback(
+    async (drillOptions?: {
+      maxQuestions?: number;
+      language?: CanonicalExamLanguage | "all";
+      questionIds?: string[];
+    }) => {
+      if (!user?.id || startingExamRef.current) return;
+      startingExamRef.current = true;
+      examSessionTokenRef.current += 1;
+      setLoadingExam(true);
 
-    try {
-      const pool = await collectMissedQuestionsForUser(user.id, 20);
-      if (!pool.questions.length) {
-        toast.info(
-          language === "Kinyarwanda" || language === "rw"
-            ? "Nta bibazo byakugoye biraboneka mu mateka yawe."
-            : language === "French" || language === "fr"
-            ? "Aucune question manquée trouvée dans votre historique pour le moment."
-            : "No missed questions found in your saved history yet."
+      try {
+        const pool = await collectMissedQuestionsForUser(
+          user.id,
+          drillOptions?.maxQuestions ?? 20,
+          {
+            language: drillOptions?.language ?? "all",
+            questionIds: drillOptions?.questionIds,
+            hydrateRemote: true,
+          }
         );
-        return;
-      }
+        if (!pool.questions.length) {
+          toast.info(
+            language === "Kinyarwanda" || language === "rw"
+              ? "Nta bibazo byakugoye biraboneka mu mateka yawe."
+              : language === "French" || language === "fr"
+              ? "Aucune question manquée trouvée dans votre historique pour le moment."
+              : "No missed questions found in your saved history yet."
+          );
+          return;
+        }
 
       const imageUrls = pool.questions
         .flatMap((q) => [
@@ -1098,9 +1174,22 @@ export function ExamView({ navigate, params }: ExamViewProps) {
       !missedAutoStartedRef.current
     ) {
       missedAutoStartedRef.current = true;
-      void startMissedPracticeExam();
+      const countParam = Number(params?.get("count") || 20);
+      const langParam = params?.get("lang") || "all";
+      const qidsRaw = params?.get("qids") || "";
+      const questionIds = qidsRaw
+        ? qidsRaw.split(",").map((s) => s.trim()).filter(Boolean)
+        : undefined;
+      void startMissedPracticeExam({
+        maxQuestions: Number.isFinite(countParam) && countParam > 0 ? countParam : 20,
+        language:
+          langParam === "English" || langParam === "French" || langParam === "Kinyarwanda"
+            ? langParam
+            : "all",
+        questionIds,
+      });
     }
-  }, [paramMode, accessChecked, user?.id, exam, showResults, startMissedPracticeExam]);
+  }, [paramMode, params, accessChecked, user?.id, exam, showResults, startMissedPracticeExam]);
 
   const handleSubmitExam = async (
     isAutoSubmit = false,
@@ -1174,6 +1263,8 @@ export function ExamView({ navigate, params }: ExamViewProps) {
           submission_reason: anticheat.submissionReasonRef.current,
           created_at: nowIso,
         };
+        await recordMistakePracticeOutcome(user?.id, gradedAnswers);
+        void refreshReadinessAndMistakes();
         setExamResult(localAttempt);
         setShowResults(true);
         showResultsRef.current = true;
@@ -1849,6 +1940,8 @@ export function ExamView({ navigate, params }: ExamViewProps) {
         selectedExamLanguage={selectedExamLanguage}
         missedQuestionsCount={missedQuestionsCount}
         onStartMissedPractice={() => void startMissedPracticeExam()}
+        onOpenMistakeBank={() => setShowMistakeBank(true)}
+        readinessReport={readinessReport}
         onStartExam={(catId, lang) => {
           const normalizedLang = normalizeExamLanguage(lang);
           setCategoryId(catId);
@@ -1865,6 +1958,16 @@ export function ExamView({ navigate, params }: ExamViewProps) {
           setExamMode("group");
         }}
         navigate={navigate}
+      />
+
+      <MistakeBankModal
+        open={showMistakeBank}
+        onOpenChange={setShowMistakeBank}
+        userId={user?.id}
+        onCountChanged={(count) => setMissedQuestionsCount(count)}
+        onStartDrill={(opts) => {
+          void startMissedPracticeExam(opts);
+        }}
       />
 
       <Dialog

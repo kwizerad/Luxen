@@ -1,59 +1,81 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
-  userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
+  userChoice: Promise<{ outcome: "accepted" | "dismissed"; platform?: string }>;
+}
+
+declare global {
+  interface Window {
+    __navoDeferredInstallPrompt?: BeforeInstallPromptEvent | null;
+  }
 }
 
 export function usePwaInstall() {
-  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
-  const [isInstallable, setIsInstallable] = useState(false);
+  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(() =>
+    typeof window !== "undefined" ? window.__navoDeferredInstallPrompt || null : null
+  );
+  const [isInstallable, setIsInstallable] = useState<boolean>(() =>
+    typeof window !== "undefined" ? Boolean(window.__navoDeferredInstallPrompt) : false
+  );
   const [isInstalled, setIsInstalled] = useState(false);
+  const [isIOS, setIsIOS] = useState(false);
   const [showInstallPrompt, setShowInstallPrompt] = useState(false);
 
   useEffect(() => {
-    // Check if already installed
+    if (typeof window === "undefined") return;
+
     const checkInstalled = () => {
-      if (window.matchMedia("(display-mode: standalone)").matches || 
-          (window.navigator as any).standalone === true) {
-        setIsInstalled(true);
-        return true;
-      }
-      return false;
+      const standalone =
+        window.matchMedia("(display-mode: standalone)").matches ||
+        window.matchMedia("(display-mode: fullscreen)").matches ||
+        (window.navigator as Navigator & { standalone?: boolean }).standalone === true;
+      setIsInstalled(standalone);
+      return standalone;
     };
 
     const isAppInstalled = checkInstalled();
+    const isIOSDevice =
+      /iPad|iPhone|iPod/.test(window.navigator.userAgent) &&
+      !(window as Window & { MSStream?: unknown }).MSStream;
+    setIsIOS(isIOSDevice);
 
-    // Check localStorage for dismissed prompt
+    if (window.__navoDeferredInstallPrompt) {
+      setDeferredPrompt(window.__navoDeferredInstallPrompt);
+      setIsInstallable(true);
+    }
+
     const checkDismissed = () => {
-      const installDismissed = localStorage.getItem("pwa-install-dismissed");
-      if (installDismissed) {
-        const dismissedDate = new Date(installDismissed);
-        const now = new Date();
-        const daysSinceDismissed = (now.getTime() - dismissedDate.getTime()) / (1000 * 3600 * 24);
-        // Show again after 7 days
-        return daysSinceDismissed < 7;
-      }
-      return false;
+      const installDismissed = localStorage.getItem("navo-pwa-dismissed");
+      if (!installDismissed) return false;
+      const parsedTs = Number(installDismissed);
+      const dismissedMs = Number.isFinite(parsedTs) && parsedTs > 0
+        ? parsedTs
+        : new Date(installDismissed).getTime();
+      if (!Number.isFinite(dismissedMs)) return false;
+      return Date.now() - dismissedMs < 7 * 24 * 60 * 60 * 1000;
     };
 
     const handleBeforeInstallPrompt = (e: Event) => {
       e.preventDefault();
-      setDeferredPrompt(e as BeforeInstallPromptEvent);
+      const promptEvent = e as BeforeInstallPromptEvent;
+      window.__navoDeferredInstallPrompt = promptEvent;
+      setDeferredPrompt(promptEvent);
       setIsInstallable(true);
-      // Only show prompt if not installed and not recently dismissed
       if (!isAppInstalled && !checkDismissed()) {
         setShowInstallPrompt(true);
       }
     };
 
     const handleAppInstalled = () => {
+      window.__navoDeferredInstallPrompt = null;
       setIsInstalled(true);
       setIsInstallable(false);
       setDeferredPrompt(null);
       setShowInstallPrompt(false);
+      localStorage.removeItem("navo-pwa-dismissed");
     };
 
     window.addEventListener("beforeinstallprompt", handleBeforeInstallPrompt);
@@ -65,28 +87,38 @@ export function usePwaInstall() {
     };
   }, []);
 
-  const promptInstall = async () => {
-    if (!deferredPrompt) return;
-    
-    deferredPrompt.prompt();
-    const choiceResult = await deferredPrompt.userChoice;
-    
+  const promptInstall = useCallback(async () => {
+    const activePrompt =
+      deferredPrompt || (typeof window !== "undefined" ? window.__navoDeferredInstallPrompt : null);
+    if (!activePrompt) return false;
+
+    await activePrompt.prompt();
+    const choiceResult = await activePrompt.userChoice;
+
     if (choiceResult.outcome === "accepted") {
       setIsInstalled(true);
     }
-    
-    setDeferredPrompt(null);
-    setShowInstallPrompt(false);
-  };
 
-  const dismissInstall = () => {
+    if (typeof window !== "undefined") {
+      window.__navoDeferredInstallPrompt = null;
+    }
+    setDeferredPrompt(null);
+    setIsInstallable(false);
     setShowInstallPrompt(false);
-    localStorage.setItem("pwa-install-dismissed", new Date().toISOString());
-  };
+    return choiceResult.outcome === "accepted";
+  }, [deferredPrompt]);
+
+  const dismissInstall = useCallback(() => {
+    setShowInstallPrompt(false);
+    if (typeof window !== "undefined") {
+      localStorage.setItem("navo-pwa-dismissed", String(Date.now()));
+    }
+  }, []);
 
   return {
     isInstallable,
     isInstalled,
+    isIOS,
     showInstallPrompt,
     promptInstall,
     dismissInstall,

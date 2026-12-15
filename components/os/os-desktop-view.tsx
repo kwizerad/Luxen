@@ -740,44 +740,44 @@ export function OSDesktopView({
           )}
         </AnimatePresence>
 
-        {/* Main Desktop Canvas: Non-scrollable, Supports Right-Click Align Left or Align Center */}
+        {/* Main Desktop Canvas: Non-scrollable, Top-aligned on mobile, Supports Right-Click Align Left or Align Center on desktop */}
         <div
-          className={`relative z-10 w-full h-full flex flex-col justify-between gap-2 sm:gap-4 overflow-hidden ${
+          className={`relative z-10 w-full h-full flex flex-col justify-start sm:justify-between gap-2 sm:gap-4 overflow-hidden ${
             isCenteredLayout
-              ? "max-w-4xl mx-auto px-3 sm:px-6 py-2 sm:py-5 items-center"
-              : "px-3 sm:px-5 py-2 sm:py-4"
+              ? "max-w-4xl mx-auto px-3 sm:px-6 pt-1 pb-2 sm:py-5 items-center"
+              : "px-3 sm:px-5 pt-1 pb-2 sm:py-4"
           }`}
         >
-          {/* Desktop & nPhone Live Kigali Clock & Date */}
+          {/* Desktop Live Kigali Clock & Date (Big Devices Only, Top Center) */}
           <div
             className={
               isCenteredLayout
-                ? "text-center pt-0.5 sm:pt-0 space-y-0.5 pointer-events-none select-none shrink-0"
-                : "text-center pt-0.5 sm:pt-0 sm:absolute sm:top-5 sm:right-6 sm:text-right space-y-0.5 pointer-events-none select-none z-10 shrink-0"
+                ? "hidden sm:block text-center pt-1 space-y-1 pointer-events-none select-none shrink-0"
+                : "hidden sm:block sm:absolute sm:top-5 md:top-7 sm:left-1/2 sm:-translate-x-1/2 sm:text-center space-y-1 pointer-events-none select-none z-10 shrink-0"
             }
           >
             <div
               suppressHydrationWarning
-              className="text-3xl min-[380px]:text-4xl sm:text-5xl md:text-6xl font-light leading-none tracking-tight text-foreground tabular-nums drop-shadow-[0_2px_10px_rgba(255,255,255,0.45)] dark:drop-shadow-[0_2px_16px_rgba(0,0,0,0.65)]"
+              className="text-6xl md:text-7xl lg:text-8xl font-light leading-none tracking-tight text-foreground tabular-nums drop-shadow-[0_2px_10px_rgba(255,255,255,0.45)] dark:drop-shadow-[0_2px_16px_rgba(0,0,0,0.65)]"
             >
               {desktopTime}
             </div>
             {desktopDate && (
               <div
                 suppressHydrationWarning
-                className="text-[11px] sm:text-sm text-foreground/80 dark:text-zinc-200/90 font-medium drop-shadow-[0_1px_4px_rgba(255,255,255,0.5)] dark:drop-shadow-[0_1px_6px_rgba(0,0,0,0.8)]"
+                className="text-sm sm:text-base md:text-lg lg:text-xl text-foreground/80 dark:text-zinc-200/90 font-medium drop-shadow-[0_1px_4px_rgba(255,255,255,0.5)] dark:drop-shadow-[0_1px_6px_rgba(0,0,0,0.8)]"
               >
                 {desktopDate}
               </div>
             )}
           </div>
 
-          {/* Desktop Icons Grid (Windows Left Columns OR Centered Launchpad; 4 apps per row on small devices) */}
+          {/* Desktop Icons Grid (Top 4-column row grid on small devices; Windows Left Columns or Centered Launchpad on sm+) */}
           <div
             className={
               isCenteredLayout
-                ? "w-full grid grid-cols-4 gap-x-1.5 gap-y-1.5 min-[380px]:gap-x-3 min-[380px]:gap-y-2.5 sm:grid-cols-4 md:grid-cols-5 sm:gap-6 justify-items-center py-0.5 sm:py-2"
-                : "w-full grid grid-cols-4 gap-x-1.5 gap-y-1.5 min-[380px]:gap-x-3 min-[380px]:gap-y-2.5 py-0.5 justify-items-center sm:w-auto sm:self-start sm:grid-flow-col sm:grid-rows-4 sm:auto-cols-[92px] sm:gap-x-3 sm:gap-y-3.5 sm:justify-start sm:justify-items-center sm:items-start"
+                ? "w-full grid grid-cols-4 gap-x-1.5 gap-y-2 min-[380px]:gap-x-3 min-[380px]:gap-y-2.5 sm:grid-cols-4 md:grid-cols-5 sm:gap-6 justify-items-center items-start content-start pt-1 pb-0.5 sm:py-2 shrink-0"
+                : "w-full grid grid-cols-4 gap-x-1.5 gap-y-2 min-[380px]:gap-x-3 min-[380px]:gap-y-2.5 pt-1 pb-0.5 justify-items-center items-start content-start shrink-0 sm:w-auto sm:self-start sm:grid-flow-col sm:grid-rows-4 sm:auto-cols-[92px] sm:gap-x-3 sm:gap-y-3.5 sm:justify-start sm:justify-items-center sm:items-start"
             }
           >
             {desktopIcons.map((app) => {
@@ -964,8 +964,8 @@ export function OSDesktopView({
             <div
               className={
                 isCenteredLayout
-                  ? "w-full max-w-xl shrink-0"
-                  : "w-full shrink-0 sm:w-[340px] md:w-[400px] lg:w-[430px] sm:absolute sm:bottom-4 sm:right-6 z-20"
+                  ? "mt-auto sm:mt-0 w-full max-w-xl shrink-0"
+                  : "mt-auto sm:mt-0 w-full shrink-0 sm:w-[340px] md:w-[400px] lg:w-[430px] sm:absolute sm:bottom-4 sm:right-6 z-20"
               }
             >
               <div

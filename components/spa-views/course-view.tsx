@@ -51,6 +51,9 @@ import {
   ImageIcon,
   PanelLeftOpen,
   PanelLeftClose,
+  Download,
+  Check,
+  Layers2,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -70,6 +73,12 @@ import { markTTSDisabledForSession } from "@/components/course/question-tts-butt
 import { ModuleExamRunner, type ExamType } from "@/components/module-exam-runner";
 import { CourseTreePanel } from "@/components/course/course-tree-panel";
 import { CourseImageStage } from "@/components/course/course-image-stage";
+import { RoadSignsFlashcards } from "@/components/course/road-signs-flashcards";
+import {
+  extractRoadSignFlashcards,
+  getOfflineStudyManifest,
+  saveCourseForOfflineStudy,
+} from "@/lib/offline-study";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { loadCourseByLanguage } from "@/app/dashboard/actions/course";
@@ -473,6 +482,12 @@ export function CourseView({ navigate, params }: CourseViewProps) {
   const [isLoadingTTS, setIsLoadingTTS] = useState(false);
   const [isTTSDisabled, setIsTTSDisabled] = useState<boolean>(true);
 
+  // Road Signs Flashcards & Offline Study Pack state
+  const [isFlashcardMode, setIsFlashcardMode] = useState(false);
+  const [savingOffline, setSavingOffline] = useState(false);
+  const [offlineSavePct, setOfflineSavePct] = useState(0);
+  const [savedOfflineLangs, setSavedOfflineLangs] = useState<Record<string, number>>({});
+
   useEffect(() => {
     let active = true;
     const handleDisabled = () => {
@@ -571,9 +586,56 @@ export function CourseView({ navigate, params }: CourseViewProps) {
       if (!isRoadSignsFilter) {
         setViewMode("modules");
         setSelectedModuleId(null);
+        setIsFlashcardMode(false);
       }
     }
   }, [isRoadSignsFilter]);
+
+  useEffect(() => {
+    void getOfflineStudyManifest()
+      .then((manifest) => {
+        const map: Record<string, number> = {};
+        Object.values(manifest.packs || {}).forEach((p) => {
+          map[p.language] = p.savedAt;
+        });
+        setSavedOfflineLangs(map);
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleSaveCourseOffline = useCallback(async () => {
+    if (!course || !learningLanguage || savingOffline) return;
+    setSavingOffline(true);
+    setOfflineSavePct(5);
+    try {
+      const pack = await saveCourseForOfflineStudy(
+        course,
+        learningLanguage,
+        sequentialUnlockEnabled,
+        (pct) => setOfflineSavePct(pct)
+      );
+      setSavedOfflineLangs((prev) => ({
+        ...prev,
+        [learningLanguage]: pack.savedAt,
+      }));
+      toast.success(
+        interfaceLanguage === "Kinyarwanda" || interfaceLanguage === "rw"
+          ? `Amasomo ya ${learningLanguage} abitswe neza (${pack.lessonsCount} amasomo, amafoto ${pack.imagesCached})!`
+          : interfaceLanguage === "French" || interfaceLanguage === "fr"
+          ? `Cours ${learningLanguage} enregistré hors ligne (${pack.lessonsCount} leçons, ${pack.imagesCached} images) !`
+          : `Saved ${learningLanguage} offline (${pack.lessonsCount} lessons, ${pack.imagesCached} images cached)!`
+      );
+    } catch {
+      toast.error(
+        interfaceLanguage === "Kinyarwanda" || interfaceLanguage === "rw"
+          ? "Ntibyakunze kubika amasomo kuri telefoni/mudasobwa."
+          : "Could not cache course for offline study."
+      );
+    } finally {
+      setSavingOffline(false);
+      setOfflineSavePct(0);
+    }
+  }, [course, learningLanguage, savingOffline, sequentialUnlockEnabled, interfaceLanguage]);
 
   const effectiveCourse = useMemo<CourseWithModules | null>(() => {
     if (!course) return null;
@@ -2436,25 +2498,64 @@ export function CourseView({ navigate, params }: CourseViewProps) {
             </p>
           </div>
 
-          {/* Language Switcher Segmented Control */}
-          <div className="inline-grid grid-cols-3 sm:inline-flex items-center gap-0.5 bg-muted/70 dark:bg-white/[0.06] rounded-lg p-0.5 shrink-0 self-start lg:self-center">
-            {(["English", "French", "Kinyarwanda"] as const).map((lang) => (
+          {/* Language Switcher & Offline Save Control */}
+          <div className="flex flex-wrap items-center gap-2 shrink-0 self-start lg:self-center">
+            {learningLanguage && (
               <button
-                key={lang}
                 type="button"
-                onClick={() => void handleChooseCourseLanguage(lang)}
+                disabled={savingOffline}
+                onClick={() => void handleSaveCourseOffline()}
                 className={cn(
-                  "px-2.5 sm:px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center min-w-0",
-                  learningLanguage === lang
-                    ? "bg-background text-foreground shadow-sm"
-                    : "text-muted-foreground hover:text-foreground"
+                  "inline-flex items-center gap-1.5 min-h-[36px] px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap",
+                  savedOfflineLangs[learningLanguage]
+                    ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                    : "border-border bg-background hover:bg-muted text-foreground"
                 )}
               >
-                <span className="mr-1.5 shrink-0">{lang === "French" ? "🇫🇷" : lang === "Kinyarwanda" ? "🇷🇼" : "🇬🇧"}</span>
-                <span className="sm:hidden">{lang === "French" ? "FR" : lang === "Kinyarwanda" ? "RW" : "EN"}</span>
-                <span className="hidden sm:inline">{lang}</span>
+                {savingOffline ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                ) : savedOfflineLangs[learningLanguage] ? (
+                  <Check className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <Download className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span>
+                  {savingOffline
+                    ? `${offlineSavePct}%`
+                    : savedOfflineLangs[learningLanguage]
+                    ? interfaceLanguage === "Kinyarwanda" || interfaceLanguage === "rw"
+                      ? "Bibitse Offline"
+                      : interfaceLanguage === "French" || interfaceLanguage === "fr"
+                      ? "Hors ligne prêt"
+                      : "Saved Offline"
+                    : interfaceLanguage === "Kinyarwanda" || interfaceLanguage === "rw"
+                    ? "Bika Offline"
+                    : interfaceLanguage === "French" || interfaceLanguage === "fr"
+                    ? "Télécharger"
+                    : "Save Offline"}
+                </span>
               </button>
-            ))}
+            )}
+
+            <div className="inline-grid grid-cols-3 sm:inline-flex items-center gap-0.5 bg-muted/70 dark:bg-white/[0.06] rounded-lg p-0.5">
+              {(["English", "French", "Kinyarwanda"] as const).map((lang) => (
+                <button
+                  key={lang}
+                  type="button"
+                  onClick={() => void handleChooseCourseLanguage(lang)}
+                  className={cn(
+                    "px-2.5 sm:px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center min-w-0",
+                    learningLanguage === lang
+                      ? "bg-background text-foreground shadow-sm"
+                      : "text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  <span className="mr-1.5 shrink-0">{lang === "French" ? "🇫🇷" : lang === "Kinyarwanda" ? "🇷🇼" : "🇬🇧"}</span>
+                  <span className="sm:hidden">{lang === "French" ? "FR" : lang === "Kinyarwanda" ? "RW" : "EN"}</span>
+                  <span className="hidden sm:inline">{lang}</span>
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 
@@ -2725,24 +2826,85 @@ export function CourseView({ navigate, params }: CourseViewProps) {
             </div>
 
             {isRoadSignsFilter && (
-              <div className="inline-grid grid-cols-3 sm:inline-flex items-center gap-0.5 bg-muted/70 dark:bg-white/[0.06] rounded-lg p-0.5 self-start sm:self-auto">
-                {(["English", "French", "Kinyarwanda"] as const).map((lang) => (
+              <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+                <button
+                  type="button"
+                  onClick={() => setIsFlashcardMode((v) => !v)}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1 rounded-lg border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap",
+                    isFlashcardMode
+                      ? "bg-emerald-600 border-emerald-600 text-white"
+                      : "bg-background border-border hover:bg-muted text-foreground"
+                  )}
+                >
+                  <Layers2 className="h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    {isFlashcardMode
+                      ? interfaceLanguage === "Kinyarwanda" || interfaceLanguage === "rw"
+                        ? "Subira ku Rutonde"
+                        : interfaceLanguage === "French" || interfaceLanguage === "fr"
+                        ? "Vue Grille"
+                        : "Grid View"
+                      : interfaceLanguage === "Kinyarwanda" || interfaceLanguage === "rw"
+                      ? "Amakarita (Flashcards)"
+                      : interfaceLanguage === "French" || interfaceLanguage === "fr"
+                      ? "Mode Flashcards"
+                      : "Flashcard Mode"}
+                  </span>
+                </button>
+
+                {learningLanguage && (
                   <button
-                    key={lang}
                     type="button"
-                    onClick={() => void handleChooseCourseLanguage(lang)}
+                    disabled={savingOffline}
+                    onClick={() => void handleSaveCourseOffline()}
                     className={cn(
-                      "px-2.5 sm:px-3 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center min-w-0",
-                      learningLanguage === lang
-                        ? "bg-background text-foreground shadow-sm"
-                        : "text-muted-foreground hover:text-foreground"
+                      "inline-flex items-center gap-1.5 min-h-[36px] px-2.5 py-1 rounded-lg border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap",
+                      savedOfflineLangs[learningLanguage]
+                        ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                        : "border-border bg-background hover:bg-muted text-foreground"
                     )}
                   >
-                    <span className="mr-1.5 shrink-0">{lang === "French" ? "🇫🇷" : lang === "Kinyarwanda" ? "🇷🇼" : "🇬🇧"}</span>
-                    <span className="sm:hidden">{lang === "French" ? "FR" : lang === "Kinyarwanda" ? "RW" : "EN"}</span>
-                    <span className="hidden sm:inline">{lang}</span>
+                    {savingOffline ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    ) : savedOfflineLangs[learningLanguage] ? (
+                      <Check className="w-3.5 h-3.5 shrink-0" />
+                    ) : (
+                      <Download className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span>
+                      {savingOffline
+                        ? `${offlineSavePct}%`
+                        : savedOfflineLangs[learningLanguage]
+                        ? interfaceLanguage === "Kinyarwanda" || interfaceLanguage === "rw"
+                          ? "Offline"
+                          : "Saved Offline"
+                        : interfaceLanguage === "Kinyarwanda" || interfaceLanguage === "rw"
+                        ? "Bika Offline"
+                        : "Save Offline"}
+                    </span>
                   </button>
-                ))}
+                )}
+
+                <div className="inline-grid grid-cols-3 sm:inline-flex items-center gap-0.5 bg-muted/70 dark:bg-white/[0.06] rounded-lg p-0.5">
+                  {(["English", "French", "Kinyarwanda"] as const).map((lang) => (
+                    <button
+                      key={lang}
+                      type="button"
+                      onClick={() => void handleChooseCourseLanguage(lang)}
+                      className={cn(
+                        "px-2.5 sm:px-3 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center min-w-0",
+                        learningLanguage === lang
+                          ? "bg-background text-foreground shadow-sm"
+                          : "text-muted-foreground hover:text-foreground"
+                      )}
+                    >
+                      <span className="mr-1.5 shrink-0">{lang === "French" ? "🇫🇷" : lang === "Kinyarwanda" ? "🇷🇼" : "🇬🇧"}</span>
+                      <span className="sm:hidden">{lang === "French" ? "FR" : lang === "Kinyarwanda" ? "RW" : "EN"}</span>
+                      <span className="hidden sm:inline">{lang}</span>
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
           </div>
@@ -2807,7 +2969,15 @@ export function CourseView({ navigate, params }: CourseViewProps) {
           </div>
         </div>
 
-        {/* Explorer Files Grid */}
+        {/* Explorer Files Grid OR Road Signs Flashcard Swipe Mode */}
+        {isRoadSignsFilter && isFlashcardMode ? (
+          <RoadSignsFlashcards
+            cards={extractRoadSignFlashcards([currentModule])}
+            userId={authUser?.id}
+            studyLanguage={learningLanguage || "Kinyarwanda"}
+            onExit={() => setIsFlashcardMode(false)}
+          />
+        ) : (
         <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-6 space-y-4">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
             <span className="font-medium flex items-center gap-1.5">
@@ -2963,6 +3133,7 @@ export function CourseView({ navigate, params }: CourseViewProps) {
             )}
           </div>
         </div>
+        )}
       </div>
     );
   }

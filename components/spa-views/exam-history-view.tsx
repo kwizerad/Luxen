@@ -55,6 +55,12 @@ import {
 } from "@/lib/browser-exam-history";
 import { collectMissedQuestionsForUser } from "@/lib/missed-questions-practice";
 import {
+  computeRnpReadiness,
+  estimateCurriculumCoveragePct,
+} from "@/lib/rnp-readiness";
+import { RnpReadinessCard } from "@/components/exam/rnp-readiness-card";
+import { MistakeBankModal } from "@/components/exam/mistake-bank-panel";
+import {
   getExamLanguageBadgeMeta,
   getExamResultLanguageName,
   inferCanonicalLanguageFromQuestions,
@@ -287,6 +293,8 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
   const [loadingReviewQuestions, setLoadingReviewQuestions] = useState(false);
   const [changingReviewLanguage, setChangingReviewLanguage] = useState(false);
   const [missedQuestionsCount, setMissedQuestionsCount] = useState(0);
+  const [curriculumPct, setCurriculumPct] = useState(0);
+  const [showMistakeBank, setShowMistakeBank] = useState(false);
   const [hoveredAttemptCard, setHoveredAttemptCard] = useState<{
     attemptId: string;
     rect: { left: number; top: number; right: number; bottom: number; width: number; height: number };
@@ -339,13 +347,25 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
   useEffect(() => {
     if (!user?.id) return;
     let active = true;
-    void collectMissedQuestionsForUser(user.id, 50)
-      .then((pool) => {
-        if (active) setMissedQuestionsCount(pool.totalMissedCount);
-      })
-      .catch(() => {});
+    const loadSummary = () => {
+      void Promise.allSettled([
+        collectMissedQuestionsForUser(user.id, 50, { hydrateRemote: false }),
+        estimateCurriculumCoveragePct(user.id),
+      ]).then(([poolRes, covRes]) => {
+        if (!active) return;
+        if (poolRes.status === "fulfilled") {
+          setMissedQuestionsCount(poolRes.value.totalMissedCount);
+        }
+        if (covRes.status === "fulfilled") {
+          setCurriculumPct(covRes.value);
+        }
+      });
+    };
+    loadSummary();
+    window.addEventListener("navo-mistake-bank-updated", loadSummary);
     return () => {
       active = false;
+      window.removeEventListener("navo-mistake-bank-updated", loadSummary);
     };
   }, [user?.id, attempts.length]);
 
@@ -1491,22 +1511,20 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
 
           {/* Quick Search, Grouping Selector, Filter & Grid/List Switcher */}
           <div className="flex items-center gap-2 self-start sm:self-auto w-full sm:w-auto flex-wrap sm:flex-nowrap">
-            {missedQuestionsCount > 0 && (
-              <button
-                type="button"
-                onClick={() => navigate("exam", { mode: "missed" })}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-amber-500/35 bg-amber-500/10 hover:bg-amber-500/15 text-xs font-semibold text-amber-700 dark:text-amber-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <RotateCcw className="h-3.5 w-3.5 shrink-0" />
-                <span>
-                  {isRw
-                    ? `Subiramo Ibyakugoye (${missedQuestionsCount})`
-                    : isFr
-                    ? `Revoir les erreurs (${missedQuestionsCount})`
-                    : `Practice Missed (${missedQuestionsCount})`}
-                </span>
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => setShowMistakeBank(true)}
+              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-lg border border-amber-500/35 bg-amber-500/10 hover:bg-amber-500/15 text-xs font-semibold text-amber-700 dark:text-amber-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer tabular-nums"
+            >
+              <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+              <span>
+                {isRw
+                  ? `Ibyakugoye (${missedQuestionsCount})`
+                  : isFr
+                  ? `Banque d'erreurs (${missedQuestionsCount})`
+                  : `Mistake Bank (${missedQuestionsCount})`}
+              </span>
+            </button>
             <div className="relative flex-1 min-w-[165px] sm:flex-initial sm:w-48">
               <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground dark:text-zinc-400" />
               <input
@@ -1613,6 +1631,18 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
           </div>
         </div>
       </div>
+
+      {/* RNP Readiness Gauge & Pass Predictor */}
+      <RnpReadinessCard
+        report={computeRnpReadiness({
+          attempts,
+          unresolvedMistakes: missedQuestionsCount,
+          curriculumPct,
+          language,
+        })}
+        onDrillMistakes={() => setShowMistakeBank(true)}
+        onStartExam={() => navigate("exam")}
+      />
 
       {/* Performance Telemetry Strip - Replaced separate stats cards with unified horizontal telemetry */}
       <div className="rounded-xl border border-border dark:border-zinc-800 bg-card/70 dark:bg-zinc-900/50 backdrop-blur-xs p-2 sm:p-2.5">
@@ -2831,6 +2861,26 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
           })(),
           document.body
         )}
+
+      <MistakeBankModal
+        open={showMistakeBank}
+        onOpenChange={setShowMistakeBank}
+        userId={user?.id}
+        onCountChanged={(count) => setMissedQuestionsCount(count)}
+        onStartDrill={(opts) => {
+          const drillParams: Record<string, string> = {
+            mode: "missed",
+            count: String(opts.maxQuestions || 20),
+          };
+          if (opts.language && opts.language !== "all") {
+            drillParams.lang = opts.language;
+          }
+          if (opts.questionIds && opts.questionIds.length > 0 && opts.questionIds.length <= 25) {
+            drillParams.qids = opts.questionIds.join(",");
+          }
+          navigate("exam", drillParams);
+        }}
+      />
     </div>
   );
 }

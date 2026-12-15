@@ -340,8 +340,8 @@ export function ServicesView({ navigate }: ServicesViewProps) {
         </button>
       )}
 
-      {/* Hairline OS Utility Rows */}
-      <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-border/60 dark:divide-white/8">
+      {/* Hairline OS 2-Column Utility Grid */}
+      <div className="flex-1 min-h-0 overflow-y-auto">
         {services.length === 0 ? (
           <div className="py-16 px-4 text-center space-y-2">
             <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl bg-muted text-muted-foreground">
@@ -355,33 +355,33 @@ export function ServicesView({ navigate }: ServicesViewProps) {
             </p>
           </div>
         ) : (
-          services.map((service, idx) => {
-            const Icon = service.icon;
-            const handleServiceClick = (e: React.MouseEvent) => {
-              e.stopPropagation();
-              if (service.view.startsWith("external:")) {
-                window.location.href = service.view.replace("external:", "");
-              } else {
-                navigate(service.view);
-              }
-            };
+          <div className="grid grid-cols-1 sm:grid-cols-2">
+            {services.map((service, idx) => {
+              const Icon = service.icon;
+              const handleServiceClick = (e: React.MouseEvent) => {
+                e.stopPropagation();
+                if (service.view.startsWith("external:")) {
+                  window.location.href = service.view.replace("external:", "");
+                } else {
+                  navigate(service.view);
+                }
+              };
 
-            return (
-              <div
-                key={service.view}
-                onClick={handleServiceClick}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") handleServiceClick(e as any);
-                }}
-                className="px-4 sm:px-6 py-5 hover:bg-muted/35 dark:hover:bg-white/[0.03] transition-colors cursor-pointer group flex flex-col sm:flex-row sm:items-center justify-between gap-4 select-none"
-              >
-                <div className="flex items-start gap-4 min-w-0">
+              return (
+                <div
+                  key={service.view}
+                  onClick={handleServiceClick}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") handleServiceClick(e as any);
+                  }}
+                  className="px-4 sm:px-6 py-3 sm:py-3.5 hover:bg-muted/35 dark:hover:bg-white/[0.03] transition-colors cursor-pointer group flex items-start gap-4 select-none"
+                >
                   <div className={`h-11 w-11 rounded-xl flex items-center justify-center shrink-0 ${service.iconTone}`}>
                     <Icon className="h-5 w-5" />
                   </div>
-                  <div className="min-w-0 space-y-1">
+                  <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex items-baseline gap-2">
                       <span className="text-xs font-mono text-muted-foreground tabular-nums">
                         {String(idx + 1).padStart(2, "0")}.
@@ -390,23 +390,24 @@ export function ServicesView({ navigate }: ServicesViewProps) {
                         {tr(service.titleKey, service.titleFallback)}
                       </h2>
                     </div>
-                    <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed max-w-2xl">
+                    <p className="text-xs sm:text-sm text-muted-foreground leading-snug max-w-2xl">
                       {tr(service.descKey, service.descFallback)}
                     </p>
+                    <div className="pt-1.5">
+                      <Button
+                        size="sm"
+                        onClick={handleServiceClick}
+                        className="h-8 sm:h-9 px-4 rounded-lg text-xs font-semibold gap-1.5 shrink-0 whitespace-nowrap bg-emerald-600 hover:bg-emerald-700 text-white"
+                      >
+                        <span>{tr(service.openLabelKey, service.openFallback)}</span>
+                        <ArrowRight className="h-3.5 w-3.5 group-hover:translate-x-0.5 transition-transform shrink-0" />
+                      </Button>
+                    </div>
                   </div>
                 </div>
-
-                <Button
-                  size="sm"
-                  onClick={handleServiceClick}
-                  className="h-9 px-4 rounded-lg text-xs font-semibold gap-1.5 shrink-0 self-start sm:self-center whitespace-nowrap bg-emerald-600 hover:bg-emerald-700 text-white"
-                >
-                  <span>{tr(service.openLabelKey, service.openFallback)}</span>
-                  <ArrowRight className="h-3.5 w-3.5 group-hover:translate-x-0.5 transition-transform shrink-0" />
-                </Button>
-              </div>
-            );
-          })
+              );
+            })}
+          </div>
         )}
       </div>
     </div>

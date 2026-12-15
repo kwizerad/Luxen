@@ -10,7 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Loader2, Moon, Sun, User, Upload, X, RefreshCw, MoreVertical, Eye, ChevronDown, Shield, Smartphone, Download, Search, Phone } from "lucide-react";
+import { Loader2, Moon, Sun, User, Upload, X, RefreshCw, MoreVertical, Eye, ChevronDown, Shield, Smartphone, Download, Search, Phone, HardDriveDownload, Trash2, CheckCircle2 } from "lucide-react";
 import { useTheme } from "next-themes";
 import { createClient } from "@/lib/supabase/client";
 import { toast } from "sonner";
@@ -19,6 +19,12 @@ import { UserDevicesList } from "@/components/user-devices-list";
 import { VerifyIdModal } from "@/components/verify-id-modal";
 import { StudentPhoneModal } from "@/components/student-phone-modal";
 import { compressImageFile } from "@/lib/image-compression";
+import { usePwaInstall } from "@/hooks/use-pwa-install";
+import {
+  getOfflineStudyManifest,
+  clearOfflineStudyPack,
+  type OfflineStudyLanguagePack,
+} from "@/lib/offline-study";
 
 type TextSize = "sm" | "md" | "lg";
 type Language = "English" | "Kinyarwanda" | "French";
@@ -90,9 +96,15 @@ export default function UserSettings({
   // Card collapse state
   const [profileSettingsOpen, setProfileSettingsOpen] = useState(false);
   const [appearanceLanguageOpen, setAppearanceLanguageOpen] = useState(false);
+  const [offlineAppOpen, setOfflineAppOpen] = useState(false);
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
   const [securityOpen, setSecurityOpen] = useState(false);
   const [privacyOpen, setPrivacyOpen] = useState(false);
+
+  // PWA & Offline Study state
+  const { isInstallable, isInstalled, isIOS, promptInstall } = usePwaInstall();
+  const [offlinePacks, setOfflinePacks] = useState<OfflineStudyLanguagePack[]>([]);
+  const [clearingPackLang, setClearingPackLang] = useState<string | null>(null);
 
   // Classmates visibility state
   const [isPublicProfile, setIsPublicProfile] = useState<boolean>(true);
@@ -189,6 +201,24 @@ export default function UserSettings({
     };
   }, [isAdminMode, user?.id]);
 
+  useEffect(() => {
+    if (isAdminMode) return;
+    let active = true;
+    const loadManifest = () => {
+      getOfflineStudyManifest().then((manifest) => {
+        if (active) {
+          setOfflinePacks(Object.values(manifest.packs || {}));
+        }
+      });
+    };
+    loadManifest();
+    window.addEventListener("navo-offline-updated", loadManifest);
+    return () => {
+      active = false;
+      window.removeEventListener("navo-offline-updated", loadManifest);
+    };
+  }, [isAdminMode, offlineAppOpen]);
+
   const applyTextSize = (size: TextSize) => {
     const root = document.documentElement;
     root.dataset.textSize = size;
@@ -282,6 +312,7 @@ export default function UserSettings({
       securityOpen: setSecurityOpen,
       changePasswordOpen: setChangePasswordOpen,
       appearanceLanguageOpen: setAppearanceLanguageOpen,
+      offlineAppOpen: setOfflineAppOpen,
     };
 
     // Close all cards first
@@ -548,10 +579,23 @@ export default function UserSettings({
           "language",
           "preferences"
         );
+        const showOfflineAppCard =
+          !isAdminMode &&
+          matches(
+            "offline",
+            "pwa",
+            "install",
+            "app",
+            "mobile",
+            "cache",
+            "storage",
+            "download",
+            "road signs"
+          );
 
         const hasAccountMatches = showProfileCard || showPrivacyCard;
         const hasSecurityMatches = showSecurityCard || showPasswordCard;
-        const hasPreferencesMatches = showAppearanceCard;
+        const hasPreferencesMatches = showAppearanceCard || showOfflineAppCard;
         const hasAnyMatches = hasAccountMatches || hasSecurityMatches || hasPreferencesMatches;
 
         if (!hasAnyMatches) {
@@ -1020,6 +1064,179 @@ export default function UserSettings({
               </div>
               )}
             </CardContent>
+            )}
+          </Card>
+          )}
+
+          {/* Offline Study & App Install */}
+          {showOfflineAppCard && (
+          <Card
+            className={`${cardHoverClass} hover:border-purple-500/50 cursor-pointer transition-all duration-300 ease-in-out`}
+            onClick={() => handleCardToggle("offlineAppOpen")}
+          >
+            <CardHeader className="pb-3">
+              <div className="flex items-center justify-between">
+                <CardTitle className="text-base flex items-center gap-2">
+                  <HardDriveDownload className="h-4 w-4 text-emerald-500" />
+                  <span>
+                    {language === "rw"
+                      ? "Offline & Porogaramu"
+                      : language === "fr"
+                      ? "Hors ligne & Application"
+                      : "Offline Study & App"}
+                  </span>
+                </CardTitle>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-6 w-6"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleCardToggle("offlineAppOpen");
+                  }}
+                >
+                  <ChevronDown className={`h-4 w-4 transition-transform ${offlineAppOpen ? "rotate-180" : ""}`} />
+                </Button>
+              </div>
+              <CardDescription className="text-xs">
+                {language === "rw"
+                  ? "Shyira Navo kuri telefoni cyangwa ucunge amasomo ya offline"
+                  : language === "fr"
+                  ? "Installez l'application ou gérez les cours hors ligne"
+                  : "Install Navo on your device or manage offline course packs"}
+              </CardDescription>
+            </CardHeader>
+            {offlineAppOpen && (
+              <CardContent
+                className="pt-0 space-y-4 animate-in fade-in slide-in-from-top-2 duration-300 max-h-[500px] overflow-y-auto"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="rounded-lg border border-border/60 bg-muted/30 p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-foreground">
+                      {language === "rw"
+                        ? "Imiterere ya Porogaramu"
+                        : language === "fr"
+                        ? "Statut de l'application"
+                        : "App Installation"}
+                    </span>
+                    {isInstalled && (
+                      <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-600 dark:text-emerald-400">
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        <span>
+                          {language === "rw"
+                            ? "Yashyizwemo"
+                            : language === "fr"
+                            ? "Installée"
+                            : "Installed"}
+                        </span>
+                      </span>
+                    )}
+                  </div>
+
+                  {!isInstalled && isInstallable && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => void promptInstall()}
+                      className="w-full min-h-[44px] bg-emerald-600 hover:bg-emerald-700 text-white gap-2"
+                    >
+                      <Download className="h-4 w-4" />
+                      {t("installApp") !== "installApp" ? t("installApp") : "Install Navo App"}
+                    </Button>
+                  )}
+
+                  {!isInstalled && !isInstallable && isIOS && (
+                    <p className="text-xs text-muted-foreground leading-relaxed">
+                      {t("pwa.iosInstallDescription")}
+                    </p>
+                  )}
+
+                  {!isInstalled && !isInstallable && !isIOS && (
+                    <p className="text-xs text-muted-foreground leading-relaxed">
+                      {language === "rw"
+                        ? "Koresha menyu ya mushakisha (Install / Add to Home Screen) kugira ngo ushyire Navo kuri telefoni cyangwa mudasobwa."
+                        : language === "fr"
+                        ? "Utilisez le menu de votre navigateur (Installer l'application / Ajouter à l'écran d'accueil)."
+                        : "Use your browser menu (Install App / Add to Home Screen) to add Navo to your device."}
+                    </p>
+                  )}
+                </div>
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <Label className="text-xs">
+                      {language === "rw"
+                        ? "Amasomo yabitswe Offline"
+                        : language === "fr"
+                        ? "Cours enregistrés hors ligne"
+                        : "Saved Offline Courses"}
+                    </Label>
+                    <span className="text-[11px] font-mono tabular-nums text-muted-foreground">
+                      {offlinePacks.length}
+                    </span>
+                  </div>
+
+                  {offlinePacks.length === 0 ? (
+                    <p className="text-xs text-muted-foreground rounded-lg border border-dashed border-border p-3">
+                      {language === "rw"
+                        ? "Nta masomo arabikwa kuri telefoni. Fungura Isomo (Courses) maze ukande 'Bika Offline'."
+                        : language === "fr"
+                        ? "Aucun cours hors ligne. Ouvrez Cours et appuyez sur Enregistrer hors ligne."
+                        : "No offline courses saved yet. Open Courses and tap Save Offline."}
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {offlinePacks.map((pack) => (
+                        <div
+                          key={pack.language}
+                          className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-background px-3 py-2"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-foreground truncate">
+                              {pack.courseTitle} · {pack.language}
+                            </p>
+                            <p className="text-[11px] text-muted-foreground tabular-nums">
+                              {pack.lessonsCount} {language === "fr" ? "leçons" : language === "rw" ? "amasomo" : "lessons"} · {pack.imagesCached}{" "}
+                              {language === "fr" ? "images" : language === "rw" ? "amafoto" : "images"}
+                            </p>
+                          </div>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={clearingPackLang === pack.language}
+                            className="min-h-[38px] px-2.5 shrink-0 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10"
+                            onClick={async () => {
+                              setClearingPackLang(pack.language);
+                              try {
+                                await clearOfflineStudyPack(pack.language);
+                                const next = await getOfflineStudyManifest();
+                                setOfflinePacks(Object.values(next.packs || {}));
+                                toast.success(
+                                  language === "rw"
+                                    ? "Ibikoresho bya offline byasibwe."
+                                    : language === "fr"
+                                    ? "Pack hors ligne supprimé."
+                                    : "Offline pack removed."
+                                );
+                              } finally {
+                                setClearingPackLang(null);
+                              }
+                            }}
+                          >
+                            {clearingPackLang === pack.language ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Trash2 className="h-3.5 w-3.5" />
+                            )}
+                          </Button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </CardContent>
             )}
           </Card>
           )}

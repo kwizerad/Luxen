@@ -4,8 +4,8 @@
   "short_name": "Navo",
   "description": "Navo - Urubuga rugezweho rwo kwiga amategeko y'umuhanda no gukora ibizamini by'imyitozo mu Rwanda.",
   "start_url": "/",
-  "display": "fullscreen",
-  "display_override": ["fullscreen", "standalone"],
+  "display": "standalone",
+  "display_override": ["standalone", "fullscreen"],
   "background_color": "#ffffff",
   "theme_color": "#22c55e",
   "orientation": "portrait-primary",
@@ -39,7 +39,7 @@
       "purpose": "maskable"
     },
     {
-      "src": "/icons/icon-180x180.png",
+      "src": "/icons/apple-touch-icon.png",
       "sizes": "180x180",
       "type": "image/png",
       "purpose": "any"
@@ -61,20 +61,6 @@
       "sizes": "76x76",
       "type": "image/png",
       "purpose": "any"
-    }
-  ],
-  "screenshots": [
-    {
-      "src": "/screenshots/dashboard.png",
-      "sizes": "1280x720",
-      "type": "image/png",
-      "form_factor": "wide"
-    },
-    {
-      "src": "/screenshots/mobile.png",
-      "sizes": "750x1334",
-      "type": "image/png",
-      "form_factor": "narrow"
     }
   ],
   "related_applications": [],
