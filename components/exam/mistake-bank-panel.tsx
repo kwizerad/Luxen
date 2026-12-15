@@ -374,7 +374,7 @@ export function MistakeBankModal({
                     <div className="w-full max-w-[220px] rounded-lg border border-border/60 bg-white dark:bg-zinc-950 p-2 overflow-hidden">
                       <SmartImage
                         src={q.question_image}
-                        alt={q.question}
+                        alt={q.question || loc("Ifoto y'ikibazo", "Illustration de la question", "Question illustration")}
                         width={220}
                         className="w-full h-28 object-contain"
                       />

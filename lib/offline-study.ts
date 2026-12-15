@@ -133,9 +133,9 @@ export function extractRoadSignFlashcards(
       } else {
         const media = extractCourseMediaAndCleanContent(lesson, lesson.content);
         const imageUrl = media.images[0] || lessonThumb || "";
-        if (!imageUrl) return;
+        if (!imageUrl) continue;
         const meaning = cleanToReadableMeaning(media.cleanContent) || lesson.title;
-        if (seenIds.has(lesson.id)) return;
+        if (seenIds.has(lesson.id)) continue;
         seenIds.add(lesson.id);
         cards.push({
           id: lesson.id,

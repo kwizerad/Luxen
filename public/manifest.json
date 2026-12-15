@@ -77,14 +77,14 @@
       "name": "My Exams",
       "short_name": "Exams",
       "description": "View your exams",
-      "url": "/dashboard/exam",
+      "url": "/dashboard#exams",
       "icons": [{ "src": "/icons/icon-96x96.png", "sizes": "96x96", "type": "image/png" }]
     },
     {
       "name": "My Courses",
       "short_name": "Courses",
       "description": "View your courses",
-      "url": "/dashboard/course",
+      "url": "/dashboard#course",
       "icons": [{ "src": "/icons/icon-96x96.png", "sizes": "96x96", "type": "image/png" }]
     }
   ],

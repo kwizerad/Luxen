@@ -748,12 +748,12 @@ export function OSDesktopView({
               : "px-3 sm:px-5 pt-1 pb-2 sm:py-4"
           }`}
         >
-          {/* Desktop Live Kigali Clock & Date (Big Devices Only, Top Center) */}
+          {/* Desktop Live Kigali Clock & Date (Big Devices Only, Top Center on lg+, Top Right on tablets to avoid icon overlap) */}
           <div
             className={
               isCenteredLayout
                 ? "hidden sm:block text-center pt-1 space-y-1 pointer-events-none select-none shrink-0"
-                : "hidden sm:block sm:absolute sm:top-5 md:top-7 sm:left-1/2 sm:-translate-x-1/2 sm:text-center space-y-1 pointer-events-none select-none z-10 shrink-0"
+                : "hidden sm:block sm:absolute sm:top-5 sm:right-6 sm:text-right lg:top-7 lg:left-1/2 lg:right-auto lg:-translate-x-1/2 lg:text-center space-y-1 pointer-events-none select-none z-10 shrink-0"
             }
           >
             <div

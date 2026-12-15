@@ -89,7 +89,7 @@ export default async function manifest(): Promise<MetadataRoute.Manifest> {
     theme_color: themeColor,
     orientation: "portrait-primary",
     scope: "/",
-    lang: "en",
+    lang: "rw",
     dir: "ltr",
     categories: ["education", "productivity"],
     icons: logoUrl
@@ -110,14 +110,21 @@ export default async function manifest(): Promise<MetadataRoute.Manifest> {
         short_name: "Dashboard",
         description: "Go to your dashboard",
         url: "/dashboard",
-        icons: [{ "src": "/icons/icon-96x96.svg", "sizes": "96x96" }]
+        icons: [{ src: "/icons/icon-96x96.png", sizes: "96x96", type: "image/png" }]
       },
       {
         name: "My Exams",
         short_name: "Exams",
         description: "View your exams",
-        url: "/dashboard?view=exams",
-        icons: [{ "src": "/icons/icon-96x96.svg", "sizes": "96x96" }]
+        url: "/dashboard#exams",
+        icons: [{ src: "/icons/icon-96x96.png", sizes: "96x96", type: "image/png" }]
+      },
+      {
+        name: "My Courses",
+        short_name: "Courses",
+        description: "View your courses",
+        url: "/dashboard#course",
+        icons: [{ src: "/icons/icon-96x96.png", sizes: "96x96", type: "image/png" }]
       }
     ]
   };

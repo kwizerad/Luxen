@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse, type NextFetchEvent } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 import { buildDevicePayload } from "@/lib/tracking/server-tracker";
-import { isAdmin } from "@/lib/permissions";
+import { isAdmin, isStrictlyStudentEmail } from "@/lib/permissions";
+import { DEFAULT_SUPABASE_URL, DEFAULT_SUPABASE_ANON_KEY } from "@/lib/supabase/constants";
 
 /**
  * Edge-optimized visitor device tracking and Admin route guard middleware.
@@ -30,6 +31,58 @@ export async function middleware(request: NextRequest, event?: NextFetchEvent) {
 
     if (isPrefetch) {
       return NextResponse.next();
+    }
+
+    // Server-side Admin route guard when session cookie is present
+    if (pathname.toLowerCase().startsWith("/admin")) {
+      const hasAuthCookie = request.cookies
+        .getAll()
+        .some((c) => c.name.startsWith("navo-auth-token"));
+
+      if (hasAuthCookie) {
+        try {
+          const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || DEFAULT_SUPABASE_URL;
+          const supabaseKey =
+            process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+            process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
+            DEFAULT_SUPABASE_ANON_KEY;
+
+          const supabase = createServerClient(supabaseUrl, supabaseKey, {
+            cookieOptions: { name: "navo-auth-token" },
+            cookies: {
+              getAll() {
+                return request.cookies.getAll();
+              },
+              setAll() {
+                // Read-only session verification in middleware
+              },
+            },
+          });
+
+          const {
+            data: { user },
+          } = await supabase.auth.getUser();
+
+          if (user) {
+            if (isStrictlyStudentEmail(user.email)) {
+              return NextResponse.redirect(new URL("/dashboard", request.url));
+            }
+            if (!isAdmin(user as any)) {
+              const { data: profile } = await supabase
+                .from("user_profiles")
+                .select("role")
+                .eq("id", user.id)
+                .maybeSingle();
+
+              if (profile?.role?.toLowerCase() !== "admin") {
+                return NextResponse.redirect(new URL("/dashboard", request.url));
+              }
+            }
+          }
+        } catch {
+          // Fall back to client AdminLayout guard if edge check fails
+        }
+      }
     }
 
     // 1. Build edge device telemetry (purely synchronous CPU operation, 0ms latency)
