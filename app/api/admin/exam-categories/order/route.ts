@@ -39,7 +39,7 @@ async function saveOrderHandler(request: NextRequest) {
     }
 
     const parsed = await parseJsonBody<{ orderedIds?: unknown }>(request);
-    if (!parsed.ok || !Array.isArray(parsed.data.orderedIds)) {
+    if (!parsed || !Array.isArray(parsed.orderedIds)) {
       return NextResponse.json(
         { error: "orderedIds array is required." },
         { status: 400 }
@@ -48,7 +48,7 @@ async function saveOrderHandler(request: NextRequest) {
 
     const cleanedIds = Array.from(
       new Set(
-        parsed.data.orderedIds
+        parsed.orderedIds
           .map((id) => String(id || "").trim())
           .filter((id) => id.length > 0 && id.length <= 100)
       )
