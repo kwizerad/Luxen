@@ -51,8 +51,6 @@ import {
   ImageIcon,
   PanelLeftOpen,
   PanelLeftClose,
-  Download,
-  Check,
   Layers2,
 } from "lucide-react";
 import {
@@ -482,11 +480,9 @@ export function CourseView({ navigate, params }: CourseViewProps) {
   const [isLoadingTTS, setIsLoadingTTS] = useState(false);
   const [isTTSDisabled, setIsTTSDisabled] = useState<boolean>(true);
 
-  // Road Signs Flashcards & Offline Study Pack state
+  // Road Signs Flashcards state
   const [isFlashcardMode, setIsFlashcardMode] = useState(false);
-  const [savingOffline, setSavingOffline] = useState(false);
-  const [offlineSavePct, setOfflineSavePct] = useState(0);
-  const [savedOfflineLangs, setSavedOfflineLangs] = useState<Record<string, number>>({});
+  const autoSavedLangsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     let active = true;
@@ -592,50 +588,71 @@ export function CourseView({ navigate, params }: CourseViewProps) {
   }, [isRoadSignsFilter]);
 
   useEffect(() => {
-    void getOfflineStudyManifest()
-      .then((manifest) => {
-        const map: Record<string, number> = {};
-        Object.values(manifest.packs || {}).forEach((p) => {
-          map[p.language] = p.savedAt;
-        });
-        setSavedOfflineLangs(map);
-      })
-      .catch(() => {});
-  }, []);
+    if (!course || !learningLanguage) return;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return;
 
-  const handleSaveCourseOffline = useCallback(async () => {
-    if (!course || !learningLanguage || savingOffline) return;
-    setSavingOffline(true);
-    setOfflineSavePct(5);
-    try {
-      const pack = await saveCourseForOfflineStudy(
-        course,
-        learningLanguage,
-        sequentialUnlockEnabled,
-        (pct) => setOfflineSavePct(pct)
-      );
-      setSavedOfflineLangs((prev) => ({
-        ...prev,
-        [learningLanguage]: pack.savedAt,
-      }));
-      toast.success(
-        interfaceLanguage === "Kinyarwanda" || interfaceLanguage === "rw"
-          ? `Amasomo ya ${learningLanguage} abitswe neza (${pack.lessonsCount} amasomo, amafoto ${pack.imagesCached})!`
-          : interfaceLanguage === "French" || interfaceLanguage === "fr"
-          ? `Cours ${learningLanguage} enregistré hors ligne (${pack.lessonsCount} leçons, ${pack.imagesCached} images) !`
-          : `Saved ${learningLanguage} offline (${pack.lessonsCount} lessons, ${pack.imagesCached} images cached)!`
-      );
-    } catch {
-      toast.error(
-        interfaceLanguage === "Kinyarwanda" || interfaceLanguage === "rw"
-          ? "Ntibyakunze kubika amasomo kuri telefoni/mudasobwa."
-          : "Could not cache course for offline study."
-      );
-    } finally {
-      setSavingOffline(false);
-      setOfflineSavePct(0);
+    const lessonsCount = (course.modules || []).reduce(
+      (sum, m) => sum + (m.lessons?.length || 0),
+      0
+    );
+    const cacheKey = `${learningLanguage}:${lessonsCount}`;
+    if (autoSavedLangsRef.current.has(cacheKey)) return;
+
+    let cancelled = false;
+    let timeoutId: number | null = null;
+    let idleId: number | null = null;
+
+    const runSilentSave = async () => {
+      if (cancelled || autoSavedLangsRef.current.has(cacheKey)) return;
+      try {
+        const manifest = await getOfflineStudyManifest();
+        if (cancelled) return;
+        const existing = manifest.packs?.[learningLanguage];
+        const isFresh =
+          existing &&
+          existing.lessonsCount === lessonsCount &&
+          Date.now() - existing.savedAt < 24 * 60 * 60 * 1000;
+        if (isFresh) {
+          autoSavedLangsRef.current.add(cacheKey);
+          return;
+        }
+        autoSavedLangsRef.current.add(cacheKey);
+        await saveCourseForOfflineStudy(
+          course,
+          learningLanguage,
+          sequentialUnlockEnabled
+        );
+      } catch {
+        // Silent background caching — never surface errors to the user
+      }
+    };
+
+    if (typeof window !== "undefined") {
+      const win = window as Window & {
+        requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+        cancelIdleCallback?: (id: number) => void;
+      };
+      if (typeof win.requestIdleCallback === "function") {
+        idleId = win.requestIdleCallback(() => void runSilentSave(), { timeout: 3000 });
+      } else {
+        timeoutId = window.setTimeout(() => void runSilentSave(), 1500);
+      }
+
+      return () => {
+        cancelled = true;
+        if (idleId !== null && typeof win.cancelIdleCallback === "function") {
+          win.cancelIdleCallback(idleId);
+        }
+        if (timeoutId !== null) {
+          window.clearTimeout(timeoutId);
+        }
+      };
     }
-  }, [course, learningLanguage, savingOffline, sequentialUnlockEnabled, interfaceLanguage]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [course, learningLanguage, sequentialUnlockEnabled]);
 
   const effectiveCourse = useMemo<CourseWithModules | null>(() => {
     if (!course) return null;
@@ -2498,44 +2515,8 @@ export function CourseView({ navigate, params }: CourseViewProps) {
             </p>
           </div>
 
-          {/* Language Switcher & Offline Save Control */}
+          {/* Language Switcher */}
           <div className="flex flex-wrap items-center gap-2 shrink-0 self-start lg:self-center">
-            {learningLanguage && (
-              <button
-                type="button"
-                disabled={savingOffline}
-                onClick={() => void handleSaveCourseOffline()}
-                className={cn(
-                  "inline-flex items-center gap-1.5 min-h-[36px] px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap",
-                  savedOfflineLangs[learningLanguage]
-                    ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                    : "border-border bg-background hover:bg-muted text-foreground"
-                )}
-              >
-                {savingOffline ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                ) : savedOfflineLangs[learningLanguage] ? (
-                  <Check className="w-3.5 h-3.5 shrink-0" />
-                ) : (
-                  <Download className="w-3.5 h-3.5 shrink-0" />
-                )}
-                <span>
-                  {savingOffline
-                    ? `${offlineSavePct}%`
-                    : savedOfflineLangs[learningLanguage]
-                    ? interfaceLanguage === "Kinyarwanda" || interfaceLanguage === "rw"
-                      ? "Bibitse Offline"
-                      : interfaceLanguage === "French" || interfaceLanguage === "fr"
-                      ? "Hors ligne prêt"
-                      : "Saved Offline"
-                    : interfaceLanguage === "Kinyarwanda" || interfaceLanguage === "rw"
-                    ? "Bika Offline"
-                    : interfaceLanguage === "French" || interfaceLanguage === "fr"
-                    ? "Télécharger"
-                    : "Save Offline"}
-                </span>
-              </button>
-            )}
 
             <div className="inline-grid grid-cols-3 sm:inline-flex items-center gap-0.5 bg-muted/70 dark:bg-white/[0.06] rounded-lg p-0.5">
               {(["English", "French", "Kinyarwanda"] as const).map((lang) => (
@@ -2852,39 +2833,6 @@ export function CourseView({ navigate, params }: CourseViewProps) {
                       : "Flashcard Mode"}
                   </span>
                 </button>
-
-                {learningLanguage && (
-                  <button
-                    type="button"
-                    disabled={savingOffline}
-                    onClick={() => void handleSaveCourseOffline()}
-                    className={cn(
-                      "inline-flex items-center gap-1.5 min-h-[36px] px-2.5 py-1 rounded-lg border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap",
-                      savedOfflineLangs[learningLanguage]
-                        ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                        : "border-border bg-background hover:bg-muted text-foreground"
-                    )}
-                  >
-                    {savingOffline ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                    ) : savedOfflineLangs[learningLanguage] ? (
-                      <Check className="w-3.5 h-3.5 shrink-0" />
-                    ) : (
-                      <Download className="w-3.5 h-3.5 shrink-0" />
-                    )}
-                    <span>
-                      {savingOffline
-                        ? `${offlineSavePct}%`
-                        : savedOfflineLangs[learningLanguage]
-                        ? interfaceLanguage === "Kinyarwanda" || interfaceLanguage === "rw"
-                          ? "Offline"
-                          : "Saved Offline"
-                        : interfaceLanguage === "Kinyarwanda" || interfaceLanguage === "rw"
-                        ? "Bika Offline"
-                        : "Save Offline"}
-                    </span>
-                  </button>
-                )}
 
                 <div className="inline-grid grid-cols-3 sm:inline-flex items-center gap-0.5 bg-muted/70 dark:bg-white/[0.06] rounded-lg p-0.5">
                   {(["English", "French", "Kinyarwanda"] as const).map((lang) => (

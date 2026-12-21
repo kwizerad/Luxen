@@ -26,8 +26,8 @@ const nextConfig = {
   compress: true,
   poweredByHeader: false,
   onDemandEntries: {
-    maxInactiveAge: 1000 * 60 * 3,
-    pagesBufferLength: 4,
+    maxInactiveAge: 1000 * 30,
+    pagesBufferLength: 1,
   },
   experimental: {
     webpackBuildWorker: false,

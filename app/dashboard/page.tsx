@@ -27,6 +27,7 @@ import {
   ResultsIcon,
   ExamCenterIcon,
 } from "@/components/ui/agora-icon";
+import { RotaAppIcon } from "@/components/rota/road-sign-svg";
 
 const AgoraWindowGlyph = ({ className }: { className?: string }) => (
   <AgoraIcon variant="glyph" className={className} />
@@ -82,7 +83,9 @@ const GroupExamView = nextDynamic(() => import("@/components/spa-views/group-exa
 const ChatListView = nextDynamic(() => import("@/components/spa-views/chat-list-view").then(m => m.ChatListView), { loading: () => <ChatListViewSkeleton /> });
 const ChatConversationView = nextDynamic(() => import("@/components/spa-views/chat-conversation-view").then(m => m.ChatConversationView), { loading: () => <ChatConversationViewSkeleton /> });
 const NavoLeagueView = nextDynamic(() => import("@/components/spa-views/navo-league-view").then(m => m.NavoLeagueView), { loading: () => <ExamHistorySkeleton /> });
+const RotaView = nextDynamic(() => import("@/components/spa-views/rota-view").then(m => m.RotaView), { loading: () => <GroupExamViewSkeleton /> });
 const PhoneView = nextDynamic(() => import("@/components/spa-views/phone-view").then(m => m.PhoneView), { loading: () => <SettingsViewSkeleton /> });
+const HardAlertGate = nextDynamic(() => import("@/components/hard-alert-gate").then(m => m.HardAlertGate), { ssr: false });
 
 export default function DashboardPage() {
   const { user } = useAuth();
@@ -327,6 +330,23 @@ export default function DashboardPage() {
           </OSWindow>
         );
 
+      case "rota":
+        return (
+          <OSWindow
+            title="Rota"
+            subtitle={loc(
+              "Umukino w'Amategeko y'Umuhanda",
+              "Jeu Multijoueur du Code de la Route",
+              "Multiplayer Traffic-Rules Party Game"
+            )}
+            icon={RotaAppIcon}
+            onMinimize={() => navigate("home")}
+            onClose={() => navigate("home")}
+          >
+            <RotaView navigate={navigate} params={params} />
+          </OSWindow>
+        );
+
       case "phone":
         return (
           <OSWindow
@@ -400,6 +420,7 @@ export default function DashboardPage() {
           {appWindow}
         </ViewTransition>
       )}
+      <HardAlertGate />
     </OSContextMenu>
   );
 }

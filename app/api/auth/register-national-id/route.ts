@@ -4,6 +4,7 @@ import { saveNationalIdRecord } from "@/lib/live-exam/save-record";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient as createServerSupabase } from "@/lib/supabase/server";
 import { isPrimaryAdmin } from "@/lib/permissions";
+import { checkRateLimit, extractRequestIp, parseJsonBody } from "@/lib/safe-request";
 
 export const dynamic = "force-dynamic";
 
@@ -171,15 +172,22 @@ function verifyCitizenMatch(
 }
 
 export async function POST(request: NextRequest) {
-  let body: RegisterNationalIdBody;
-  try {
-    body = await request.json();
-  } catch {
+  const rate = checkRateLimit("auth-register-nid", extractRequestIp(request), 10, 60_000);
+  if (!rate.allowed) {
+    return NextResponse.json(
+      { status: "error", message: "Too many requests. Please wait a minute and try again." },
+      { status: 429, headers: { "Retry-After": "60" } }
+    );
+  }
+
+  const parsed = await parseJsonBody<RegisterNationalIdBody>(request);
+  if (!parsed) {
     return NextResponse.json(
       { status: "error", message: "Invalid request body." },
       { status: 400 }
     );
   }
+  const body = parsed;
 
   const rawId = body.national_id || "";
   const cleanId = rawId.replace(/\D/g, "");

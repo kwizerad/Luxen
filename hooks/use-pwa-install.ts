@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import { SKIP_COOLDOWN_MS } from "@/lib/skip-cooldown";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -55,7 +56,7 @@ export function usePwaInstall() {
         ? parsedTs
         : new Date(installDismissed).getTime();
       if (!Number.isFinite(dismissedMs)) return false;
-      return Date.now() - dismissedMs < 7 * 24 * 60 * 60 * 1000;
+      return Date.now() - dismissedMs < SKIP_COOLDOWN_MS;
     };
 
     const handleBeforeInstallPrompt = (e: Event) => {

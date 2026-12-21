@@ -4,7 +4,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { isAdmin } from "@/lib/permissions";
 import { EXTERNAL_EXAM_CATEGORY_ID } from "@/lib/supabase/external";
 import { CACHE_KEYS, getCached } from "@/lib/server-cache";
-import { prioritizeRwandaPvsCategories } from "@/lib/exam-settings";
+import { applyExamCategoryOrder, EXAM_CATEGORY_ORDER_CONFIG_KEY } from "@/lib/exam-settings";
 
 export const dynamic = "force-dynamic";
 
@@ -161,7 +161,23 @@ export async function GET(req: NextRequest) {
         }
       }
 
-      return { categories: prioritizeRwandaPvsCategories(list), question_counts: questionCounts };
+      let customOrderIds: string[] = [];
+      try {
+        const orderRow = (allConfigs || []).find(
+          (r: any) => r.key === EXAM_CATEGORY_ORDER_CONFIG_KEY
+        );
+        if (orderRow?.value) {
+          const parsedOrder = JSON.parse(String(orderRow.value));
+          if (Array.isArray(parsedOrder)) {
+            customOrderIds = parsedOrder.map((id) => String(id));
+          }
+        }
+      } catch {}
+
+      return {
+        categories: applyExamCategoryOrder(list, customOrderIds),
+        question_counts: questionCounts,
+      };
     });
 
     return NextResponse.json(result, { headers: { "Cache-Control": "no-store" } });

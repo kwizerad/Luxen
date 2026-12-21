@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { fetchCitizenFullDetails, verifyCitizenMatch } from "@/lib/irembo-citizen";
 import { isPrimaryAdmin } from "@/lib/permissions";
+import { checkRateLimit, extractRequestIp, parseJsonBody } from "@/lib/safe-request";
 
 export const dynamic = "force-dynamic";
 
@@ -16,7 +17,15 @@ export interface RecoverNidAccountBody {
 
 export async function POST(request: NextRequest) {
   try {
-    const body: RecoverNidAccountBody = await request.json().catch(() => ({}));
+    const rate = checkRateLimit("auth-recover-nid", extractRequestIp(request), 10, 60_000);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { error: "Too many recovery attempts. Please wait a minute and try again." },
+        { status: 429, headers: { "Retry-After": "60" } }
+      );
+    }
+
+    const body = (await parseJsonBody<RecoverNidAccountBody>(request)) || ({} as RecoverNidAccountBody);
     const cleanId = (body.national_id || "").replace(/\D/g, "");
     const fullName = (body.full_name || "").trim();
     const birthdate = (body.birthdate || "").trim();

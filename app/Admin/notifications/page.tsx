@@ -34,6 +34,7 @@ import { canRead, canWrite, type User as PermUser } from "@/lib/permissions";
 import { AdminAnnouncementWidget } from "@/components/admin-announcement-widget";
 import { AdminDidYouKnowManager } from "@/components/admin/admin-did-you-know-manager";
 import { AdminAgoraInbox } from "@/components/admin/admin-agora-inbox";
+import { AdminHardAlertsPanel } from "@/components/admin/admin-hard-alerts-panel";
 
 interface StudentItem {
   id: string;
@@ -529,6 +530,9 @@ export default function AdminNotificationsPage() {
           </div>
         </form>
       </div>
+
+      {/* Hard In-App Alerts & Web Push Broadcast Panel */}
+      <AdminHardAlertsPanel readOnly={readOnly} />
 
       <AdminSendEmailModal
         open={emailModalOpen}

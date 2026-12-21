@@ -10,8 +10,12 @@ import {
   X,
   Play,
   ArrowRight,
+  Bell,
+  ChevronDown,
   ChevronRight,
+  ChevronUp,
   Loader2,
+  AlertTriangle,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth-context";
@@ -20,7 +24,11 @@ import { useThemeConfig } from "@/lib/theme-config";
 import { createClient } from "@/lib/supabase/client";
 import { authFetch } from "@/lib/e2e-crypto";
 import { getDashboardData, type ContinueLearningData } from "@/app/dashboard/actions/course";
-import { getDefaultNavoLeagueInviteMessage } from "@/lib/navo-league";
+import {
+  getDefaultNavoLeagueInviteMessage,
+  type NavoLeagueSummary,
+} from "@/lib/navo-league";
+import { isPromptInCooldown, setPromptCooldown } from "@/lib/skip-cooldown";
 import type { DidYouKnowTip } from "@/lib/navo-features";
 import {
   AgoraIcon,
@@ -29,6 +37,7 @@ import {
   ExamCenterIcon,
   RoadSignsIcon,
 } from "@/components/ui/agora-icon";
+import { RotaAppIcon } from "@/components/rota/road-sign-svg";
 import { OSContextMenu } from "./os-context-menu";
 import {
   useDidYouKnowState,
@@ -104,8 +113,10 @@ export function OSDesktopView({
   const [phoneModalOpen, setPhoneModalOpen] = useState(false);
   const [phonePromptDismissed, setPhonePromptDismissed] = useState(false);
   const [leagueBannerDismissed, setLeagueBannerDismissed] = useState(false);
+  const [dismissedNoticeIds, setDismissedNoticeIds] = useState<string[]>([]);
   const [joiningLeagueFromDesktop, setJoiningLeagueFromDesktop] = useState(false);
   const [queueIndex, setQueueIndex] = useState(0);
+  const [noticesCollapsed, setNoticesCollapsed] = useState(false);
   const [isCourseHovered, setIsCourseHovered] = useState(false);
   const [isAgoraHovered, setIsAgoraHovered] = useState(false);
   const [desktopTime, setDesktopTime] = useState("12:00");
@@ -313,11 +324,10 @@ export function OSDesktopView({
     }
 
     if (typeof window !== "undefined") {
-      const dismissedSession =
-        sessionStorage.getItem(`navo_phone_prompt_dismissed_${user.id}`) === "true";
+      const inCooldown = isPromptInCooldown(`navo_phone_prompt_cooldown_${user.id}`);
       const dismissedNever =
         localStorage.getItem(`navo_phone_prompt_never_${user.id}`) === "true";
-      setPhonePromptDismissed(dismissedSession || dismissedNever);
+      setPhonePromptDismissed(inCooldown || dismissedNever);
     }
 
     const metaPhone = user.user_metadata?.phone_number as string | undefined;
@@ -370,9 +380,10 @@ export function OSDesktopView({
     (permanent: boolean) => {
       setPhonePromptDismissed(true);
       if (user?.id && typeof window !== "undefined") {
-        sessionStorage.setItem(`navo_phone_prompt_dismissed_${user.id}`, "true");
         if (permanent) {
           localStorage.setItem(`navo_phone_prompt_never_${user.id}`, "true");
+        } else {
+          setPromptCooldown(`navo_phone_prompt_cooldown_${user.id}`);
         }
       }
     },
@@ -385,24 +396,33 @@ export function OSDesktopView({
       seasonName: leagueStatus.seasonName,
       requiredCourses: leagueStatus.requiredCourses,
       requiredDays: leagueStatus.requiredDays,
+      requiredExams: leagueStatus.requiredExams,
       qualificationMonths: leagueStatus.qualificationMonths,
+      countingMode: leagueStatus.countingMode,
     });
 
   useEffect(() => {
     if (typeof window === "undefined" || !user?.id) return;
-    const key = `navo_league_banner_dismissed_${user.id}_${leagueStatus.seasonId}`;
-    setLeagueBannerDismissed(sessionStorage.getItem(key) === "true");
+    const key = `navo_league_banner_cooldown_${user.id}_${leagueStatus.seasonId}`;
+    setLeagueBannerDismissed(isPromptInCooldown(key));
   }, [user?.id, leagueStatus.seasonId]);
 
   const dismissLeagueBanner = useCallback(() => {
     setLeagueBannerDismissed(true);
     if (typeof window !== "undefined" && user?.id) {
-      sessionStorage.setItem(
-        `navo_league_banner_dismissed_${user.id}_${leagueStatus.seasonId}`,
-        "true"
-      );
+      setPromptCooldown(`navo_league_banner_cooldown_${user.id}_${leagueStatus.seasonId}`);
     }
   }, [user?.id, leagueStatus.seasonId]);
+
+  const dismissLeagueNotice = useCallback(
+    (seasonId: string, noticeId: string) => {
+      setDismissedNoticeIds((prev) => (prev.includes(noticeId) ? prev : [...prev, noticeId]));
+      if (typeof window !== "undefined" && user?.id) {
+        setPromptCooldown(`navo_league_notice_cooldown_${user.id}_${seasonId}_${noticeId}`);
+      }
+    },
+    [user?.id]
+  );
 
   const handleDesktopJoinLeague = useCallback(async () => {
     if (joiningLeagueFromDesktop) return;
@@ -411,7 +431,7 @@ export function OSDesktopView({
       const res = await authFetch("/api/navo-league", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "join" }),
+        body: JSON.stringify({ action: "join", seasonId: leagueStatus.seasonId }),
       });
       const json = await res.json().catch(() => null);
       if (!res.ok) {
@@ -422,9 +442,9 @@ export function OSDesktopView({
       }
       toast.success(
         loc(
-          `Winjiye muri ${leagueStatus.seasonName}! Amanota yawe abarwa guhera ku itariki ya 1 y'ukwezi.`,
-          `Vous avez rejoint ${leagueStatus.seasonName} ! Votre progression compte depuis le 1er du mois.`,
-          `Joined ${leagueStatus.seasonName}! Your progress counts from the start of this month.`
+          `Winjiye muri ${leagueStatus.seasonName}!`,
+          `Vous avez rejoint ${leagueStatus.seasonName} !`,
+          `Joined ${leagueStatus.seasonName}!`
         )
       );
       navigate("navo-league");
@@ -433,9 +453,9 @@ export function OSDesktopView({
     } finally {
       setJoiningLeagueFromDesktop(false);
     }
-  }, [joiningLeagueFromDesktop, leagueStatus.seasonName, loc, navigate]);
+  }, [joiningLeagueFromDesktop, leagueStatus.seasonId, leagueStatus.seasonName, loc, navigate]);
 
-  // Notify student once per session when Navo League is ON, active, and not yet joined
+  // Notify student with 3-day cooldown when Navo League is ON, active, and not yet joined
   useEffect(() => {
     if (
       typeof window === "undefined" ||
@@ -445,14 +465,17 @@ export function OSDesktopView({
       !leagueStatus.loaded ||
       !leagueStatus.enabled ||
       leagueStatus.periodEnded ||
-      leagueStatus.hasJoined
+      leagueStatus.joinExpired ||
+      leagueStatus.pendingDeletion ||
+      leagueStatus.hasJoined ||
+      Boolean(leagueStatus.enrolledSeasonId)
     ) {
       return;
     }
 
-    const notifyKey = `navo_league_notified_${user.id}_${leagueStatus.seasonId}`;
-    if (sessionStorage.getItem(notifyKey) === "true") return;
-    sessionStorage.setItem(notifyKey, "true");
+    const notifyKey = `navo_league_toast_cooldown_${user.id}_${leagueStatus.seasonId}`;
+    if (isPromptInCooldown(notifyKey)) return;
+    setPromptCooldown(notifyKey);
 
     toast.info(
       loc(
@@ -476,7 +499,10 @@ export function OSDesktopView({
     leagueStatus.loaded,
     leagueStatus.enabled,
     leagueStatus.periodEnded,
+    leagueStatus.joinExpired,
+    leagueStatus.pendingDeletion,
     leagueStatus.hasJoined,
+    leagueStatus.enrolledSeasonId,
     leagueStatus.seasonId,
     leagueStatus.seasonName,
     leagueInviteMessage,
@@ -554,6 +580,15 @@ export function OSDesktopView({
       gradient: "from-purple-500 to-pink-700",
     },
     {
+      id: "rota",
+      title: "Rota",
+      icon: RotaAppIcon,
+      fullBleedIcon: true,
+      fullBleedBg: "bg-[#18181B]",
+      action: () => navigate("rota"),
+      gradient: "from-zinc-900 to-zinc-800",
+    },
+    {
       id: "results",
       title: getTitle("resultsAnalytics", "Results"),
       icon: ResultsIcon,
@@ -593,18 +628,44 @@ export function OSDesktopView({
     user?.email?.split("@")[0] ||
     loc("Umunyeshuri", "Étudiant", "Student");
 
+  const hasAnyPendingDeletion = leagueStatus.leagues.some((l) => l.pendingDeletion);
+
   type DesktopQueuedMessage =
+    | { kind: "league-warning"; id: string; league: NavoLeagueSummary }
     | { kind: "league"; id: "league" }
     | { kind: "phone"; id: "phone" }
     | { kind: "did-you-know"; id: string; tip: DidYouKnowTip };
 
   const queuedMessages: DesktopQueuedMessage[] = [];
+  if (leagueStatus.loaded && user?.id) {
+    for (const lg of leagueStatus.leagues) {
+      const notice = lg.lastNotice;
+      if (!lg.pendingDeletion && !notice) continue;
+      const noticeId = notice?.id || `del-${lg.seasonId}-${lg.scheduledDeleteAt || ""}`;
+      if (
+        dismissedNoticeIds.includes(noticeId) ||
+        isPromptInCooldown(`navo_league_notice_cooldown_${user.id}_${lg.seasonId}_${noticeId}`)
+      ) {
+        continue;
+      }
+      if (lg.pendingDeletion || notice?.type === "update") {
+        queuedMessages.push({
+          kind: "league-warning",
+          id: `lw:${lg.seasonId}:${noticeId}`,
+          league: lg,
+        });
+      }
+    }
+  }
   if (
     leagueStatus.loaded &&
     leagueStatus.enabled &&
     !leagueStatus.periodEnded &&
+    !leagueStatus.joinExpired &&
+    !leagueStatus.pendingDeletion &&
     !leagueBannerDismissed &&
-    !leagueStatus.hasJoined
+    !leagueStatus.hasJoined &&
+    !leagueStatus.enrolledSeasonId
   ) {
     queuedMessages.push({ kind: "league", id: "league" });
   }
@@ -742,10 +803,10 @@ export function OSDesktopView({
 
         {/* Main Desktop Canvas: Non-scrollable, Top-aligned on mobile, Supports Right-Click Align Left or Align Center on desktop */}
         <div
-          className={`relative z-10 w-full h-full flex flex-col justify-start sm:justify-between gap-2 sm:gap-4 overflow-hidden ${
+          className={`relative z-10 w-full h-full flex flex-col overflow-hidden ${
             isCenteredLayout
-              ? "max-w-4xl mx-auto px-3 sm:px-6 pt-1 pb-2 sm:py-5 items-center"
-              : "px-3 sm:px-5 pt-1 pb-2 sm:py-4"
+              ? "max-w-5xl mx-auto px-3 sm:px-6 pt-1 pb-2 sm:py-5 items-center justify-start gap-2 sm:gap-5"
+              : "justify-start sm:justify-between gap-2 sm:gap-4 px-3 sm:px-5 pt-1 pb-2 sm:py-4"
           }`}
         >
           {/* Desktop Live Kigali Clock & Date (Big Devices Only, Top Center on lg+, Top Right on tablets to avoid icon overlap) */}
@@ -776,7 +837,7 @@ export function OSDesktopView({
           <div
             className={
               isCenteredLayout
-                ? "w-full grid grid-cols-4 gap-x-1.5 gap-y-2 min-[380px]:gap-x-3 min-[380px]:gap-y-2.5 sm:grid-cols-4 md:grid-cols-5 sm:gap-6 justify-items-center items-start content-start pt-1 pb-0.5 sm:py-2 shrink-0"
+                ? "w-full grid grid-cols-4 gap-x-1.5 gap-y-2 min-[380px]:gap-x-3 min-[380px]:gap-y-2.5 justify-items-center items-start content-start pt-1 pb-0.5 sm:py-1 sm:flex sm:flex-wrap sm:justify-center sm:items-start sm:gap-x-3 sm:gap-y-3.5 shrink-0"
                 : "w-full grid grid-cols-4 gap-x-1.5 gap-y-2 min-[380px]:gap-x-3 min-[380px]:gap-y-2.5 pt-1 pb-0.5 justify-items-center items-start content-start shrink-0 sm:w-auto sm:self-start sm:grid-flow-col sm:grid-rows-4 sm:auto-cols-[92px] sm:gap-x-3 sm:gap-y-3.5 sm:justify-start sm:justify-items-center sm:items-start"
             }
           >
@@ -909,6 +970,19 @@ export function OSDesktopView({
                         </span>
                       )}
 
+                      {/* Warning Dot on Navo League Icon when a league is pending removal */}
+                      {app.id === "navo-league" && hasAnyPendingDeletion && (
+                        <span
+                          title={loc("Iburira rya Navo League", "Alerte Navo League", "League Warning")}
+                          className="absolute -top-1 -right-1 z-20 flex h-3.5 w-3.5 items-center justify-center pointer-events-none"
+                        >
+                          {!disableAnimations && (
+                            <span className="absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-80 animate-ping" />
+                          )}
+                          <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-rose-500 ring-2 ring-background dark:ring-zinc-900 shadow-sm" />
+                        </span>
+                      )}
+
                       {"counterBadge" in app && app.counterBadge && (
                         <span className="absolute -top-1.5 -right-1.5 z-20 min-w-[20px] h-5 px-1.5 text-[10px] font-bold font-mono rounded-full bg-rose-500 text-white shadow-sm ring-2 ring-background flex items-center justify-center tabular-nums">
                           {app.counterBadge}
@@ -930,7 +1004,11 @@ export function OSDesktopView({
                         animate={{ opacity: 1, x: 0, scale: 1 }}
                         exit={disableAnimations ? { opacity: 0 } : { opacity: 0, x: -4, scale: 0.97 }}
                         transition={{ duration: disableAnimations ? 0 : 0.16, ease: "easeOut" }}
-                        className="pointer-events-none absolute top-full left-0 mt-2 sm:top-0 sm:left-full sm:mt-0 sm:ml-3 w-64 max-w-[calc(100vw-2rem)] rounded-2xl border border-emerald-500/35 bg-card/95 dark:bg-zinc-900/95 backdrop-blur-xl shadow-2xl p-3 text-left z-40"
+                        className={`pointer-events-none absolute top-full mt-2 w-64 max-w-[calc(100vw-2rem)] rounded-2xl border border-emerald-500/35 bg-card/95 dark:bg-zinc-900/95 backdrop-blur-xl shadow-2xl p-3 text-left z-40 ${
+                          isCenteredLayout
+                            ? "left-0"
+                            : "left-0 sm:top-0 sm:left-full sm:mt-0 sm:ml-3"
+                        }`}
                       >
                         <div className="flex items-start gap-2.5">
                           <span className="w-8 h-8 rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0 mt-0.5">
@@ -959,24 +1037,61 @@ export function OSDesktopView({
             })}
           </div>
 
-          {/* Bottom Stacked Toast-Style Message Queue (No Desktop Scroll) */}
+          {/* Bottom Stacked Toast-Style Message Queue (No Desktop Scroll, Collapsible) */}
           {visibleStack.length > 0 && (
             <div
               className={
                 isCenteredLayout
-                  ? "mt-auto sm:mt-0 w-full max-w-xl shrink-0"
-                  : "mt-auto sm:mt-0 w-full shrink-0 sm:w-[340px] md:w-[400px] lg:w-[430px] sm:absolute sm:bottom-4 sm:right-6 z-20"
+                  ? `mt-auto w-full shrink-0 flex flex-col ${
+                      noticesCollapsed ? "items-center" : "max-w-xl"
+                    }`
+                  : `mt-auto sm:mt-0 shrink-0 sm:absolute sm:bottom-4 sm:right-6 z-20 flex flex-col items-end ${
+                      noticesCollapsed ? "w-auto self-end" : "w-full sm:w-[340px] md:w-[400px] lg:w-[430px]"
+                    }`
               }
             >
-              <div
-                className={`relative w-full ${
-                  visibleStack.length >= 3
-                    ? "pt-5"
-                    : visibleStack.length === 2
-                    ? "pt-2.5"
-                    : "pt-0"
-                }`}
-              >
+              {noticesCollapsed ? (
+                <button
+                  type="button"
+                  onClick={() => setNoticesCollapsed(false)}
+                  className={`inline-flex items-center gap-2 rounded-full border backdrop-blur-xl px-3.5 py-2 text-xs font-semibold shadow-lg transition-colors cursor-pointer ${
+                    hasAnyPendingDeletion
+                      ? "border-rose-500/60 bg-rose-500/15 text-rose-600 dark:text-rose-300 hover:bg-rose-500/25"
+                      : "border-border/80 bg-card/90 dark:bg-zinc-900/90 text-foreground hover:bg-card"
+                  }`}
+                >
+                  {hasAnyPendingDeletion ? (
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  ) : (
+                    <Bell className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+                  )}
+                  <span className="tabular-nums">
+                    {queuedMessages.length}{" "}
+                    {queuedMessages.length === 1
+                      ? loc("ubutumwa", "avis", "notice")
+                      : loc("ubutumwa", "avis", "notices")}
+                  </span>
+                  <ChevronUp className="h-3.5 w-3.5 opacity-70" />
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setNoticesCollapsed(true)}
+                    className="mb-1.5 self-end inline-flex items-center gap-1 rounded-full border border-border/70 bg-card/85 dark:bg-zinc-900/85 backdrop-blur-md px-2.5 py-1 text-[11px] font-medium text-muted-foreground hover:text-foreground hover:bg-card transition-colors cursor-pointer"
+                  >
+                    <span>{loc("Hisha", "Masquer", "Hide")}</span>
+                    <ChevronDown className="h-3 w-3" />
+                  </button>
+                  <div
+                    className={`relative w-full ${
+                      visibleStack.length >= 3
+                        ? "pt-5"
+                        : visibleStack.length === 2
+                        ? "pt-2.5"
+                        : "pt-0"
+                    }`}
+                  >
                 {[...visibleStack].reverse().map((item) => {
                   const stackPos = visibleStack.findIndex((x) => x.id === item.id);
                   const isFront = stackPos === 0;
@@ -1005,6 +1120,136 @@ export function OSDesktopView({
                     ) : null;
 
                   const renderCard = () => {
+                    if (item.kind === "league-warning") {
+                      const lg = item.league;
+                      const isDeletion = lg.pendingDeletion;
+                      const notice = lg.lastNotice;
+                      const noticeId =
+                        notice?.id || `del-${lg.seasonId}-${lg.scheduledDeleteAt || ""}`;
+                      const msLeft = lg.scheduledDeleteAt
+                        ? Math.max(0, new Date(lg.scheduledDeleteAt).getTime() - Date.now())
+                        : 0;
+                      const hrsLeft = Math.floor(msLeft / 3_600_000);
+                      const minsLeft = Math.floor((msLeft % 3_600_000) / 60_000);
+                      const daysLeft = Math.floor(hrsLeft / 24);
+                      const remText =
+                        daysLeft > 0
+                          ? `${daysLeft}d ${hrsLeft % 24}h`
+                          : `${hrsLeft}h ${minsLeft}m`;
+
+                      return (
+                        <section
+                          aria-label={lg.seasonName}
+                          className={`w-full rounded-2xl border-2 backdrop-blur-xl p-3 sm:p-3.5 space-y-2 shadow-xl ${
+                            isDeletion
+                              ? "border-rose-500/70 bg-gradient-to-br from-rose-500/20 via-amber-500/15 to-card/95 dark:from-rose-950/90 dark:via-amber-950/75 dark:to-zinc-900/95"
+                              : "border-amber-500/60 bg-gradient-to-br from-amber-500/20 via-orange-500/10 to-card/95 dark:from-amber-950/85 dark:to-zinc-900/95"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span
+                                className={`h-6 w-6 rounded-lg flex items-center justify-center shrink-0 ${
+                                  isDeletion
+                                    ? "bg-rose-500 text-white"
+                                    : "bg-amber-500 text-white"
+                                }`}
+                              >
+                                <AlertTriangle className="h-3.5 w-3.5" />
+                              </span>
+                              <p
+                                className={`text-xs sm:text-sm font-bold truncate ${
+                                  isDeletion
+                                    ? "text-rose-600 dark:text-rose-300"
+                                    : "text-amber-700 dark:text-amber-300"
+                                }`}
+                              >
+                                {isDeletion
+                                  ? loc(
+                                      `Iburira: ${lg.seasonName}`,
+                                      `Alerte suppression: ${lg.seasonName}`,
+                                      `Removal Warning: ${lg.seasonName}`
+                                    )
+                                  : loc(
+                                      `Impinduka muri ${lg.seasonName}`,
+                                      `Mise à jour: ${lg.seasonName}`,
+                                      `Update: ${lg.seasonName}`
+                                    )}
+                              </p>
+                            </div>
+
+                            <div
+                              className={`flex items-center gap-1 shrink-0 ${
+                                !isFront ? "pointer-events-none" : ""
+                              }`}
+                            >
+                              {queueControls}
+                              <button
+                                type="button"
+                                onClick={() => dismissLeagueNotice(lg.seasonId, noticeId)}
+                                tabIndex={!isFront ? -1 : undefined}
+                                aria-label={loc("Funga", "Fermer", "Dismiss")}
+                                className="h-7 w-7 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+
+                          <p className="text-[11px] sm:text-xs font-medium text-foreground leading-snug line-clamp-2">
+                            {notice?.message ||
+                              loc(
+                                "Iri rushanwa rigiye gukurwaho n'ubuyobozi.",
+                                "Cette ligue va être supprimée.",
+                                "This league is scheduled for removal by Admin."
+                              )}
+                          </p>
+
+                          <div
+                            className={`flex items-center justify-between gap-2 pt-0.5 ${
+                              !isFront ? "pointer-events-none" : ""
+                            }`}
+                          >
+                            <p
+                              className={`text-[10px] font-mono font-bold tabular-nums truncate ${
+                                isDeletion
+                                  ? "text-rose-600 dark:text-rose-400"
+                                  : "text-amber-700 dark:text-amber-400"
+                              }`}
+                            >
+                              {isDeletion
+                                ? `${loc("Kurwaho mu", "Suppression dans", "Removes in")} ${remText}`
+                                : loc("Byahinduwe n'ubuyobozi", "Mis à jour par l'admin", "Updated by Admin")}
+                            </p>
+
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => dismissLeagueNotice(lg.seasonId, noticeId)}
+                                tabIndex={!isFront ? -1 : undefined}
+                                className="px-2 py-1 rounded-lg border border-border bg-background/70 hover:bg-muted text-foreground text-[11px] font-medium transition-colors cursor-pointer"
+                              >
+                                {loc("Simbuka", "Plus tard", "Skip")}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => navigate("navo-league")}
+                                tabIndex={!isFront ? -1 : undefined}
+                                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-white text-xs font-semibold transition-colors cursor-pointer shrink-0 ${
+                                  isDeletion
+                                    ? "bg-rose-600 hover:bg-rose-700"
+                                    : "bg-amber-600 hover:bg-amber-700"
+                                }`}
+                              >
+                                <span>{loc("Reba", "Voir", "Open")}</span>
+                                <ArrowRight className="h-3 w-3" />
+                              </button>
+                            </div>
+                          </div>
+                        </section>
+                      );
+                    }
+
                     if (item.kind === "league") {
                       return (
                         <section
@@ -1053,12 +1298,9 @@ export function OSDesktopView({
                             }`}
                           >
                             <p className="text-[10px] font-mono text-amber-600 dark:text-amber-400 tabular-nums truncate">
-                              {loc("Bibarwa kuva ku 1 y'ukwezi", "Depuis le 1er du mois", "From month start")}
-                              {` · ${leagueStatus.coursesPassed}/${leagueStatus.requiredCourses} ${loc(
-                                "amasomo",
-                                "cours",
-                                "courses"
-                              )}`}
+                              {leagueStatus.countingMode === "after_join"
+                                ? loc("Bibarwa nyuma yo kwinjira", "Compté après inscription", "Counts after join")
+                                : loc("Bibarwa mu gihe cy'irushanwa", "Dans la fenêtre active", "In season window")}
                             </p>
 
                             <div className="flex items-center gap-1.5 shrink-0">
@@ -1190,7 +1432,9 @@ export function OSDesktopView({
                     </div>
                   );
                 })}
-              </div>
+                  </div>
+                </>
+              )}
             </div>
           )}
         </div>

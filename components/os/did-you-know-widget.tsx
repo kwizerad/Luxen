@@ -13,6 +13,7 @@ import {
   type EmojiAnimationPreset,
 } from "@/lib/navo-features";
 import { spaCache } from "@/lib/spa-cache";
+import { isPromptInCooldown, setPromptCooldown } from "@/lib/skip-cooldown";
 
 const TIPS_CACHE_KEY = "navo_did_you_know_tips_v1";
 
@@ -72,8 +73,12 @@ export function useDidYouKnowState() {
   const lastFetchedAtRef = useRef<number>(0);
 
   const userScope = user?.id || "guest";
-  const widgetDismissKey = `navo_waruziko_widget_closed_${userScope}`;
-  const popoutSeenKey = `navo_waruziko_popout_seen_${userScope}`;
+  const widgetDismissKey = `navo_waruziko_widget_cooldown_${userScope}`;
+  const popoutSeenKey = `navo_waruziko_popout_cooldown_${userScope}`;
+  const tipCooldownKey = useCallback(
+    (tipId: string) => `navo_waruziko_tip_cooldown_${userScope}_${tipId}`,
+    [userScope]
+  );
 
   const fetchActiveTips = useCallback(
     async (isInitial: boolean) => {
@@ -94,11 +99,12 @@ export function useDidYouKnowState() {
         setTips(list);
         setLoaded(true);
 
-        if (isInitial && list.length > 0) {
+        const activeTips = list.filter((t) => !isPromptInCooldown(tipCooldownKey(t.id)));
+        if (isInitial && activeTips.length > 0) {
           try {
-            const alreadySeen = sessionStorage.getItem(popoutSeenKey) === "1";
-            const widgetWasClosed = sessionStorage.getItem(widgetDismissKey) === "1";
-            if (!alreadySeen && !widgetWasClosed) {
+            const popoutInCooldown = isPromptInCooldown(popoutSeenKey);
+            const widgetInCooldown = isPromptInCooldown(widgetDismissKey);
+            if (!popoutInCooldown && !widgetInCooldown) {
               setPopoutOpen(true);
             }
           } catch {
@@ -109,15 +115,17 @@ export function useDidYouKnowState() {
         setLoaded(true);
       }
     },
-    [popoutSeenKey, widgetDismissKey]
+    [popoutSeenKey, tipCooldownKey, widgetDismissKey]
   );
 
   useEffect(() => {
     try {
-      if (sessionStorage.getItem(widgetDismissKey) === "1") {
-        setWidgetClosed(true);
-      } else {
-        setWidgetClosed(false);
+      setWidgetClosed(isPromptInCooldown(widgetDismissKey));
+      const cached = spaCache.get<DidYouKnowTip[]>(TIPS_CACHE_KEY);
+      if (cached) {
+        setDismissedTipIds(
+          cached.filter((t) => isPromptInCooldown(tipCooldownKey(t.id))).map((t) => t.id)
+        );
       }
     } catch {
       // ignore storage errors
@@ -138,11 +146,16 @@ export function useDidYouKnowState() {
       window.removeEventListener("focus", handleRefreshIfStale);
       document.removeEventListener("visibilitychange", handleRefreshIfStale);
     };
-  }, [fetchActiveTips, widgetDismissKey]);
+  }, [fetchActiveTips, tipCooldownKey, widgetDismissKey]);
 
   const visibleTips = useMemo(
-    () => (widgetClosed ? [] : tips.filter((t) => !dismissedTipIds.includes(t.id))),
-    [tips, widgetClosed, dismissedTipIds]
+    () =>
+      widgetClosed
+        ? []
+        : tips.filter(
+            (t) => !dismissedTipIds.includes(t.id) && !isPromptInCooldown(tipCooldownKey(t.id))
+          ),
+    [tips, widgetClosed, dismissedTipIds, tipCooldownKey]
   );
 
   useEffect(() => {
@@ -163,41 +176,32 @@ export function useDidYouKnowState() {
   const closeWidget = useCallback(() => {
     setWidgetClosed(true);
     setPopoutOpen(false);
-    try {
-      sessionStorage.setItem(widgetDismissKey, "1");
-      sessionStorage.setItem(popoutSeenKey, "1");
-    } catch {
-      // ignore
-    }
+    setPromptCooldown(widgetDismissKey);
+    setPromptCooldown(popoutSeenKey);
   }, [widgetDismissKey, popoutSeenKey]);
 
   const dismissTip = useCallback(
     (tipId: string) => {
+      setPromptCooldown(tipCooldownKey(tipId));
       setDismissedTipIds((prev) => {
         const next = prev.includes(tipId) ? prev : [...prev, tipId];
-        const remaining = tips.filter((t) => !next.includes(t.id));
+        const remaining = tips.filter(
+          (t) => !next.includes(t.id) && !isPromptInCooldown(tipCooldownKey(t.id))
+        );
         if (remaining.length === 0) {
           setWidgetClosed(true);
-          try {
-            sessionStorage.setItem(widgetDismissKey, "1");
-            sessionStorage.setItem(popoutSeenKey, "1");
-          } catch {
-            // ignore
-          }
+          setPromptCooldown(widgetDismissKey);
+          setPromptCooldown(popoutSeenKey);
         }
         return next;
       });
     },
-    [tips, widgetDismissKey, popoutSeenKey]
+    [tips, tipCooldownKey, widgetDismissKey, popoutSeenKey]
   );
 
   const closePopout = useCallback(() => {
     setPopoutOpen(false);
-    try {
-      sessionStorage.setItem(popoutSeenKey, "1");
-    } catch {
-      // ignore
-    }
+    setPromptCooldown(popoutSeenKey);
   }, [popoutSeenKey]);
 
   return {

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAuthUserFromRequest } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { syncExternalStudyData } from "@/lib/study-ledger";
+import { parseJsonBody } from "@/lib/safe-request";
 import {
   getStudentNavoLeagueOverview,
   joinNavoLeagueSeason,
@@ -19,8 +20,34 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
+    const { searchParams } = new URL(request.url);
+    const seasonId = searchParams.get("seasonId")?.trim() || undefined;
+    const rawPage = searchParams.get("candidatePage");
+    const rawPageSize = searchParams.get("candidatePageSize");
+    const candidateSearch = searchParams.get("candidateSearch")?.trim() || undefined;
+    const rawTab = searchParams.get("candidateTab")?.trim();
+    const candidateTab =
+      rawTab === "ready" || rawTab === "studying" ? rawTab : undefined;
+
+    const candidateOptions =
+      rawPage || rawPageSize || candidateSearch || candidateTab
+        ? {
+            page: rawPage ? Math.max(1, Number(rawPage) || 1) : 1,
+            pageSize: rawPageSize
+              ? Math.min(100, Math.max(5, Number(rawPageSize) || 15))
+              : 15,
+            search: candidateSearch,
+            tab: candidateTab,
+          }
+        : undefined;
+
     const adminSupabase = createAdminClient();
-    const overview = await getStudentNavoLeagueOverview(adminSupabase, user.id);
+    const overview = await getStudentNavoLeagueOverview(
+      adminSupabase,
+      user.id,
+      seasonId,
+      candidateOptions
+    );
 
     return NextResponse.json(overview, {
       headers: { "Cache-Control": "no-store" },
@@ -39,24 +66,39 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const body = await request.json().catch(() => null);
-    if (!body || typeof body !== "object") {
+    const body = await parseJsonBody<Record<string, any>>(request);
+    if (!body) {
       return NextResponse.json({ error: "Invalid request payload" }, { status: 400 });
     }
 
     const action = String((body as any).action || "").trim();
+    const seasonId =
+      typeof (body as any).seasonId === "string" && (body as any).seasonId.trim()
+        ? (body as any).seasonId.trim()
+        : undefined;
     const adminSupabase = createAdminClient();
 
     if (action === "join") {
-      await joinNavoLeagueSeason(adminSupabase, user.id);
-      const overview = await getStudentNavoLeagueOverview(adminSupabase, user.id);
-      return NextResponse.json({ success: true, overview });
+      const switchActive = Boolean((body as any).switchActive);
+      const result = await joinNavoLeagueSeason(adminSupabase, user.id, seasonId, {
+        switchActive,
+      });
+      const overview = await getStudentNavoLeagueOverview(
+        adminSupabase,
+        user.id,
+        result.seasonId
+      );
+      return NextResponse.json({ success: true, seasonId: result.seasonId, overview });
     }
 
     if (action === "quit") {
-      await quitNavoLeagueSeason(adminSupabase, user.id);
-      const overview = await getStudentNavoLeagueOverview(adminSupabase, user.id);
-      return NextResponse.json({ success: true, overview });
+      const result = await quitNavoLeagueSeason(adminSupabase, user.id, seasonId);
+      const overview = await getStudentNavoLeagueOverview(
+        adminSupabase,
+        user.id,
+        result.seasonId
+      );
+      return NextResponse.json({ success: true, seasonId: result.seasonId, overview });
     }
 
     if (action === "sync_external") {
@@ -68,13 +110,18 @@ export async function POST(request: NextRequest) {
           ? (body as any).passedModuleIds
           : [],
       });
-      const overview = await getStudentNavoLeagueOverview(adminSupabase, user.id);
+      const overview = await getStudentNavoLeagueOverview(adminSupabase, user.id, seasonId);
       return NextResponse.json({ success: true, overview });
     }
 
     if (action === "start") {
       const language = String((body as any).language || "Kinyarwanda");
-      const session = await startNavoLeagueExamSession(adminSupabase, user.id, language);
+      const session = await startNavoLeagueExamSession(
+        adminSupabase,
+        user.id,
+        language,
+        seasonId
+      );
       return NextResponse.json({ success: true, ...session });
     }
 

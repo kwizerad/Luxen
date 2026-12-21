@@ -43,6 +43,7 @@ import {
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth-context";
+import { isPromptInCooldown, setPromptCooldown } from "@/lib/skip-cooldown";
 import { useLanguage } from "@/lib/language-context";
 import { useBrandingConfig } from "@/lib/branding-config";
 import { useNavigationVisibility } from "@/hooks/use-navigation-visibility";
@@ -272,7 +273,8 @@ export function HomeView({ navigate }: HomeViewProps) {
   useEffect(() => {
     if (!user?.id || typeof window === "undefined") return;
     setPhonePromptDismissedForever(
-      localStorage.getItem(`navo_phone_prompt_never_${user.id}`) === "true"
+      localStorage.getItem(`navo_phone_prompt_never_${user.id}`) === "true" ||
+        isPromptInCooldown(`navo_phone_prompt_cooldown_${user.id}`)
     );
   }, [user?.id]);
   const pendingFriendRequests = usePendingFriendRequests();
@@ -783,10 +785,11 @@ export function HomeView({ navigate }: HomeViewProps) {
 
         // Check if hash requests set password modal
         const isHashTriggered = typeof window !== "undefined" && window.location.hash === "#set-password";
-        const sessionSkipped = typeof window !== "undefined" && sessionStorage.getItem(`luxen_pwd_skipped_${user.id}`);
+        const pwdInCooldown =
+          typeof window !== "undefined" && isPromptInCooldown(`luxen_pwd_skipped_cooldown_${user.id}`);
 
         if (prof?.national_id && !prof?.has_custom_password) {
-          if (isHashTriggered || !sessionSkipped) {
+          if (isHashTriggered || !pwdInCooldown) {
             setShowSetPasswordModal(true);
           }
           // Dispatch 2x/week background reminder notification
@@ -827,7 +830,8 @@ export function HomeView({ navigate }: HomeViewProps) {
 
     if (typeof window !== "undefined") {
       setPhonePromptDismissedForever(
-        localStorage.getItem(`navo_phone_prompt_never_${user.id}`) === "true"
+        localStorage.getItem(`navo_phone_prompt_never_${user.id}`) === "true" ||
+          isPromptInCooldown(`navo_phone_prompt_cooldown_${user.id}`)
       );
     }
 
@@ -1102,7 +1106,7 @@ export function HomeView({ navigate }: HomeViewProps) {
     });
 
     return list.sort((a, b) => b.attemptsCount - a.attemptsCount);
-  }, [allAttempts]);
+  }, [allAttempts, t]);
 
   // Weakest category needing practice
   const weakestCategory = useMemo(() => {
@@ -1917,7 +1921,8 @@ export function HomeView({ navigate }: HomeViewProps) {
             localStorage.setItem(`navo_phone_prompt_never_${user.id}`, "true");
             setPhonePromptDismissedForever(true);
           } else if (user?.id && typeof window !== "undefined") {
-            sessionStorage.setItem(`navo_phone_prompt_dismissed_${user.id}`, "true");
+            setPromptCooldown(`navo_phone_prompt_cooldown_${user.id}`);
+            setPhonePromptDismissedForever(true);
           }
         }}
       />
@@ -1935,7 +1940,7 @@ export function HomeView({ navigate }: HomeViewProps) {
         onSkip={() => {
           setShowSetPasswordModal(false);
           if (user?.id && typeof window !== "undefined") {
-            sessionStorage.setItem(`luxen_pwd_skipped_${user.id}`, "true");
+            setPromptCooldown(`luxen_pwd_skipped_cooldown_${user.id}`);
           }
         }}
       />

@@ -4,6 +4,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { isAdmin } from "@/lib/permissions";
 
 import { CACHE_KEYS, getCached, invalidateCache, invalidateCachePrefix } from "@/lib/server-cache";
+import { parseJsonBody } from "@/lib/safe-request";
 
 // GET system config value by key (all authenticated users can read; public configs can be read anonymously)
 export async function GET(
@@ -113,7 +114,10 @@ export async function PUT(
       return NextResponse.json({ error: "Forbidden: Admin access required" }, { status: 403 });
     }
 
-    const body = await request.json();
+    const body = await parseJsonBody<Record<string, any>>(request);
+    if (!body) {
+      return NextResponse.json({ error: "Invalid JSON payload" }, { status: 400 });
+    }
     const { value, description } = body;
     
     // Upsert the config value

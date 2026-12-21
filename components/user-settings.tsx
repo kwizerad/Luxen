@@ -1180,10 +1180,10 @@ export default function UserSettings({
                   {offlinePacks.length === 0 ? (
                     <p className="text-xs text-muted-foreground rounded-lg border border-dashed border-border p-3">
                       {language === "rw"
-                        ? "Nta masomo arabikwa kuri telefoni. Fungura Isomo (Courses) maze ukande 'Bika Offline'."
+                        ? "Nta masomo arabikwa kuri telefoni. Amasomo abikwa mu buryo bwikora iyo ufunguye Isomo (Courses)."
                         : language === "fr"
-                        ? "Aucun cours hors ligne. Ouvrez Cours et appuyez sur Enregistrer hors ligne."
-                        : "No offline courses saved yet. Open Courses and tap Save Offline."}
+                        ? "Aucun cours hors ligne pour le moment. Les cours sont enregistrés automatiquement lorsque vous les ouvrez."
+                        : "No offline courses saved yet. Courses are automatically saved for offline study as you open them."}
                     </p>
                   ) : (
                     <div className="space-y-2">

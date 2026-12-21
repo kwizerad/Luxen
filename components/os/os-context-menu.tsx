@@ -18,6 +18,7 @@ import {
   AlignCenter,
 } from "lucide-react";
 import { AgoraIcon, CoursesIcon, ResultsIcon, ExamCenterIcon } from "@/components/ui/agora-icon";
+import { RotaAppIcon } from "@/components/rota/road-sign-svg";
 import { useAuth } from "@/lib/auth-context";
 import { useNavoLeagueStudentStatus } from "@/hooks/use-navo-league-enabled";
 import { useDesktopIconAlignment } from "@/hooks/use-desktop-alignment";
@@ -296,6 +297,18 @@ export function OSContextMenu({ children, navigate, onOpenSpotlight }: OSContext
               >
                 <AgoraIcon variant="glyph" className="w-4 h-4 shrink-0" />
                 <span>{loc("Agora (Umuryango n'Ibiganiro)", "Agora (Communauté & Chat)", "Agora (Community & Chat)")}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  navigate("rota");
+                  setIsOpen(false);
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-xs hover:bg-accent hover:text-accent-foreground dark:hover:bg-white/10 dark:hover:text-white transition-colors cursor-pointer text-left"
+              >
+                <RotaAppIcon className="w-4 h-4 shrink-0" />
+                <span>Rota</span>
               </button>
 
               <button

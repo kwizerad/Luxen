@@ -189,6 +189,8 @@ export function OSSystemBar({ activeView, navigate, onOpenSpotlight }: OSSystemB
       case "exam":
       case "exams":
         return t("examCenter") || "Exams";
+      case "rota":
+        return "Rota";
       case "navo-league":
         return "Navo League";
       case "phone":

@@ -21,8 +21,9 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { FileText, Plus, BookOpen, CheckCircle, Image as ImageIcon, X, Edit, Trash2, Loader2, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Settings, Eye, EyeOff, AlertTriangle, Trophy, Users, Globe, Lock, ArrowUpDown, Database, Flag, Check } from "lucide-react";
+import { FileText, Plus, BookOpen, CheckCircle, Image as ImageIcon, X, Edit, Trash2, Loader2, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Settings, Eye, EyeOff, AlertTriangle, Trophy, Users, Globe, Lock, ArrowUpDown, ArrowLeft, ArrowRight, Database, Flag, Check } from "lucide-react";
 import { Watermark } from "@/components/watermark";
+import { RotaCategoriesManager } from "@/components/admin/rota-categories-manager";
 import { toast } from "sonner";
 import type { ExamCategory, ExamQuestion, ExamQuestionSortingMode } from "@/lib/database.types";
 import { authFetch } from "@/lib/e2e-crypto";
@@ -35,6 +36,7 @@ import {
   updateExamCategory,
   deleteExamCategory,
   toggleCategoryPublishStatus,
+  saveExamCategoryOrder,
   createExamQuestion,
   updateExamQuestion,
   deleteExamQuestion,
@@ -101,6 +103,7 @@ export default function ExamManagementPage() {
   const [deletingCategory, setDeletingCategory] = useState<string | null>(null);
   const [showEditCategoryModal, setShowEditCategoryModal] = useState(false);
   const [editCategoryName, setEditCategoryName] = useState("");
+  const [savingCategoryOrder, setSavingCategoryOrder] = useState(false);
   
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -560,6 +563,33 @@ export default function ExamManagementPage() {
       toast.error(t("failedToDeleteCategory") + ": " + error.message);
     } finally {
       setDeletingCategory(null);
+    }
+  };
+
+  const handleMoveExamCategory = async (
+    index: number,
+    direction: -1 | 1,
+    e: React.MouseEvent
+  ) => {
+    e.stopPropagation();
+    const targetIndex = index + direction;
+    if (targetIndex < 0 || targetIndex >= categories.length || savingCategoryOrder) return;
+    const prev = [...categories];
+    const next = [...categories];
+    const [moved] = next.splice(index, 1);
+    next.splice(targetIndex, 0, moved);
+    setCategories(next);
+    cachedExamCategories = next;
+    setSavingCategoryOrder(true);
+    try {
+      await saveExamCategoryOrder(next.map((c) => c.id));
+      toast.success("Exam category order updated");
+    } catch (error: any) {
+      setCategories(prev);
+      cachedExamCategories = prev;
+      toast.error(error?.message || "Failed to save category arrangement");
+    } finally {
+      setSavingCategoryOrder(false);
     }
   };
 
@@ -1194,9 +1224,15 @@ export default function ExamManagementPage() {
           </DialogContent>
         </Dialog>
 
+        {/* Rota Traffic Categories (Create & Arrange) */}
+        <RotaCategoriesManager
+          canManage={isPrimaryAdmin || canManageSettings}
+          onSyncExamCategories={loadCategories}
+        />
+
         {/* Categories List */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {categories.map((category) => {
+          {categories.map((category, categoryIndex) => {
             const isPrimaryAdmin = currentUser?.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase();
             
             return (
@@ -1233,6 +1269,35 @@ export default function ExamManagementPage() {
                       </div>
                     </div>
                     <div className="flex items-center gap-1">
+                      {/* Arrange Order */}
+                      {(isPrimaryAdmin || canManageSettings) && categories.length > 1 && (
+                        <>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            disabled={categoryIndex === 0 || savingCategoryOrder}
+                            onClick={(e) => handleMoveExamCategory(categoryIndex, -1, e)}
+                            className="h-8 w-8 text-[var(--admin-muted)]"
+                            title="Move earlier"
+                            aria-label="Move category earlier"
+                          >
+                            <ArrowLeft className="h-3.5 w-3.5" />
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            disabled={categoryIndex === categories.length - 1 || savingCategoryOrder}
+                            onClick={(e) => handleMoveExamCategory(categoryIndex, 1, e)}
+                            className="h-8 w-8 text-[var(--admin-muted)]"
+                            title="Move later"
+                            aria-label="Move category later"
+                          >
+                            <ArrowRight className="h-3.5 w-3.5" />
+                          </Button>
+                        </>
+                      )}
                       {/* Publish Toggle */}
                       {(isPrimaryAdmin || canManageSettings) && (
                         <Button

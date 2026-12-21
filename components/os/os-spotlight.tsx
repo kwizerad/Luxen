@@ -19,6 +19,7 @@ import {
   ExamCenterIcon,
   RoadSignsIcon,
 } from "@/components/ui/agora-icon";
+import { RotaAppIcon } from "@/components/rota/road-sign-svg";
 import { useAuth } from "@/lib/auth-context";
 import { useNavoLeagueStudentStatus } from "@/hooks/use-navo-league-enabled";
 import { useLanguage } from "@/lib/language-context";
@@ -160,6 +161,17 @@ export function OSSpotlight({ isOpen, onClose, navigate }: OSSpotlightProps) {
         onClose();
       },
       badge: loc("Ibyapa", "Signalisation", "Visual Code"),
+    },
+    {
+      id: "app-rota",
+      title: loc("Rota — Umukino w'Amategeko", "Rota — Jeu du Code de la Route", "Rota — Traffic Rules Party"),
+      category: appsLabel as SpotlightItem["category"],
+      icon: RotaAppIcon,
+      action: () => {
+        navigate("rota");
+        onClose();
+      },
+      badge: loc("Umukino", "Jeu", "Party Game"),
     },
     {
       id: "app-phone",

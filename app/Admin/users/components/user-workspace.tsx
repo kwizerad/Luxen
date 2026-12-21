@@ -32,10 +32,9 @@ import {
 import { useLanguage } from "@/lib/language-context";
 import { createClient } from "@/lib/supabase/client";
 import type { UserWithStatus, UserStats, GrowthPoint } from "./types";
+import dynamic from "next/dynamic";
 import { UserTable } from "./user-table";
 import { UserProfileDrawer } from "./user-profile-drawer";
-import { OverviewTab } from "./overview-tab";
-import { AnalyticsTab } from "./analytics-tab";
 import { ActivityTab } from "./activity-tab";
 import { UsersWithIdTab } from "./users-with-id-tab";
 import { UserInfoDetailDialog } from "./user-info-detail-dialog";
@@ -50,6 +49,20 @@ import { AllUserPerformanceView } from "@/components/admin/all-user-performance-
 import { AdminSendEmailModal, type EmailRecipient } from "@/components/admin/admin-send-email-modal";
 import { useAdminSpa } from "@/lib/admin-spa-router";
 import { getUserStats, getUsersWorkspaceData } from "../../actions/users";
+
+const TabChartSkeleton = () => (
+  <div className="h-[320px] w-full animate-pulse rounded-xl border border-border/50 bg-muted/30" />
+);
+
+const OverviewTab = dynamic(
+  () => import("./overview-tab").then((m) => m.OverviewTab),
+  { ssr: false, loading: TabChartSkeleton }
+);
+
+const AnalyticsTab = dynamic(
+  () => import("./analytics-tab").then((m) => m.AnalyticsTab),
+  { ssr: false, loading: TabChartSkeleton }
+);
 
 let cachedWorkspaceUsers: UserWithStatus[] | null = null;
 let cachedWorkspaceStats: UserStats | null = null;

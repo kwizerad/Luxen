@@ -3,12 +3,22 @@ import { createClient as createServerSupabase } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { DEFAULT_ADMIN_EMAIL } from "@/lib/server-config";
 import { isPrimaryAdmin, isStrictlyStudentEmail } from "@/lib/permissions";
+import { checkRateLimit, extractRequestIp, parseJsonBody } from "@/lib/safe-request";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(request: NextRequest) {
   try {
-    const { identifier, password } = await request.json().catch(() => ({}));
+    const rate = checkRateLimit("auth-login", extractRequestIp(request), 15, 60_000);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { status: "error", message: "Too many login attempts. Please wait a minute and try again." },
+        { status: 429, headers: { "Retry-After": "60" } }
+      );
+    }
+
+    const body = await parseJsonBody<{ identifier?: unknown; password?: unknown }>(request);
+    const { identifier, password } = body || {};
 
     if (!identifier || typeof identifier !== "string" || !identifier.trim()) {
       return NextResponse.json(

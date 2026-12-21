@@ -179,6 +179,17 @@ export function ExamView({ navigate, params }: ExamViewProps) {
   const [pendingTranslationIds, setPendingTranslationIds] = useState<string[]>([]);
   const [missedQuestionsCount, setMissedQuestionsCount] = useState(0);
   const [showMistakeBank, setShowMistakeBank] = useState(false);
+
+  useEffect(() => {
+    try {
+      if (typeof window !== "undefined" && sessionStorage.getItem("navo_open_mistake_bank") === "true") {
+        sessionStorage.removeItem("navo_open_mistake_bank");
+        setShowMistakeBank(true);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
   const [readinessReport, setReadinessReport] = useState<RnpReadinessReport | null>(null);
   const [isMissedPractice, setIsMissedPractice] = useState(false);
 

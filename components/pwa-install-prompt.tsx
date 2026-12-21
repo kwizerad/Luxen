@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { X, Download, Smartphone } from "lucide-react";
 import { useLanguage } from "@/lib/language-context";
 import { usePwaInstall } from "@/hooks/use-pwa-install";
+import { SKIP_COOLDOWN_MS } from "@/lib/skip-cooldown";
 
 export function PWAInstallPrompt() {
   const { t } = useLanguage();
@@ -35,8 +36,7 @@ export function PWAInstallPrompt() {
 
     const dismissed = localStorage.getItem("navo-pwa-dismissed");
     const dismissedTime = dismissed ? Number(dismissed) : 0;
-    const oneWeek = 7 * 24 * 60 * 60 * 1000;
-    if (dismissed && Number.isFinite(dismissedTime) && Date.now() - dismissedTime < oneWeek) {
+    if (dismissed && Number.isFinite(dismissedTime) && Date.now() - dismissedTime < SKIP_COOLDOWN_MS) {
       return;
     }
 

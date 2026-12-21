@@ -3,7 +3,7 @@
 import { createClient } from "./client";
 import { isAdmin, isPrimaryAdmin, canAddQuestions, hasReadWriteQuestionAccess, canManageExamSettings, PRIMARY_ADMIN_EMAIL } from "@/lib/permissions";
 import { getCurrentUser } from "@/lib/auth-utils";
-import { normalizeExamSettings, isWithinAvailabilityWindow, questionHasAnyImage, shuffle, prioritizeRwandaPvsCategories, normalizeCanonicalExamLanguage } from "@/lib/exam-settings";
+import { normalizeExamSettings, isWithinAvailabilityWindow, questionHasAnyImage, shuffle, applyExamCategoryOrder, EXAM_CATEGORY_ORDER_CONFIG_KEY, normalizeCanonicalExamLanguage } from "@/lib/exam-settings";
 import { EXTERNAL_EXAM_CATEGORY_ID, isExternalExamCategoryId, isExternalModuleId, isExternalLessonId } from "@/lib/supabase/external";
 import { secureApiPost, authFetch } from "@/lib/e2e-crypto";
 import { invalidateServicesConfigCache } from "@/lib/feature-flags";
@@ -148,6 +148,7 @@ export async function getExamCategories(): Promise<{
     question_count: settingsMap.get(c.id)?.question_count ?? undefined,
   }));
 
+  let customOrderIds: string[] = [];
   // Also check if External DB Exam is published (or if admin is viewing categories)
   try {
     const extKeys = [
@@ -155,6 +156,7 @@ export async function getExamCategories(): Promise<{
       "external_exam_title",
       "external_exam_duration_minutes",
       "external_exam_question_count",
+      EXAM_CATEGORY_ORDER_CONFIG_KEY,
     ];
     let extCfgRows: Array<{ key: string; value: string }> | null = null;
 
@@ -186,6 +188,15 @@ export async function getExamCategories(): Promise<{
       if (r.key && r.value !== undefined && r.value !== null) {
         extMap.set(String(r.key), String(r.value));
       }
+    }
+    const orderRaw = extMap.get(EXAM_CATEGORY_ORDER_CONFIG_KEY);
+    if (orderRaw) {
+      try {
+        const parsedOrder = JSON.parse(orderRaw);
+        if (Array.isArray(parsedOrder)) {
+          customOrderIds = parsedOrder.map((id) => String(id));
+        }
+      } catch {}
     }
     const extPublished = extMap.get("external_exam_published") === "true";
     const rawExtTitle = extMap.get("external_exam_title") || "Rwanda PVS Exam";
@@ -252,10 +263,23 @@ export async function getExamCategories(): Promise<{
   }
 
   return {
-    categories: prioritizeRwandaPvsCategories<ExamCategory>(categoriesWithSettings),
+    categories: applyExamCategoryOrder<ExamCategory>(categoriesWithSettings, customOrderIds),
     question_counts: questionCounts,
     is_admin: isUserAdmin,
   };
+}
+
+export async function saveExamCategoryOrder(orderedIds: string[]) {
+  const res = await authFetch("/api/admin/exam-categories/order", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ orderedIds }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || "Failed to save category arrangement");
+  }
+  return data;
 }
 
 export async function createExamCategory(name: string, is_published = false) {

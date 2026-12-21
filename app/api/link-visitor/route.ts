@@ -1,10 +1,23 @@
 import { NextResponse } from "next/server";
 import { createAdminClient, isSupabaseAdminConfigured } from "@/lib/supabase/admin";
+import { checkRateLimit, extractRequestIp, parseJsonBody } from "@/lib/safe-request";
 
 export async function POST(req: Request) {
   try {
-    const body = await req.json();
-    const { fingerprint, userId } = body || {};
+    const rate = checkRateLimit("link-visitor", extractRequestIp(req), 20, 60_000);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { ok: false, error: "Too many requests" },
+        { status: 429, headers: { "Retry-After": "60" } }
+      );
+    }
+
+    const body = await parseJsonBody<Record<string, any>>(req);
+    if (!body) {
+      return NextResponse.json({ ok: false, ignored: true }, { status: 200 });
+    }
+
+    const { fingerprint, userId } = body;
 
     if (!fingerprint || !userId) {
       return NextResponse.json({ error: "Missing fingerprint or userId" }, { status: 400 });

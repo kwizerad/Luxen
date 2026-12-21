@@ -205,7 +205,6 @@ export async function POST(request: NextRequest) {
         {
           id: EXTERNAL_EXAM_CATEGORY_ID,
           name: extCfgMap.get("external_exam_title") || existingCat?.name || "Rwanda PVS Exam",
-          description: "Official Traffic Rules & Road Signs Mock Exam from External Question Bank",
           is_published: resolvedPublished,
           updated_at: now,
         },

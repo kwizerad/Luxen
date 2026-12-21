@@ -2,10 +2,15 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAuthUserFromRequest } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import {
+  formatGroupExamNavoCode,
   getChallengeLanguage,
   getChallengeParticipantScores,
   getChallengeQuestionIds,
   getChallengeSharePreferences,
+  isChallengePlayroom,
+  isChallengePublic,
+  setChallengePublic,
+  touchChallengeUpdatedAt,
 } from "@/lib/group-exam-privacy";
 
 export async function GET(
@@ -57,11 +62,13 @@ export async function GET(
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
-    const [sharePrefs, storedChallengeLang, storedQuestionIds, challengeScoreSummaries] = await Promise.all([
+    const [sharePrefs, storedChallengeLang, storedQuestionIds, challengeScoreSummaries, isPlayroom, isPublicRoom] = await Promise.all([
       getChallengeSharePreferences(adminClient, params.id, participants),
       getChallengeLanguage(adminClient, params.id),
       getChallengeQuestionIds(adminClient, params.id),
       getChallengeParticipantScores(adminClient, params.id),
+      isChallengePlayroom(adminClient, params.id),
+      isChallengePublic(adminClient, params.id),
     ]);
 
     const allUserIds = new Set<string>();
@@ -249,6 +256,9 @@ export async function GET(
         creator_profile: profileMap[challenge.creator_id] || null,
         attempted_participants_count: attemptedCount,
         is_solo_attempt: isSoloAttempt,
+        is_playroom: isPlayroom,
+        is_public: isPublicRoom,
+        room_code: formatGroupExamNavoCode(challenge.id),
       },
       participants: enrichedParticipants,
       attempted_participants_count: attemptedCount,
@@ -313,3 +323,49 @@ export async function DELETE(
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }
+
+export async function PATCH(
+  request: NextRequest,
+  { params }: { params: { id: string } }
+) {
+  try {
+    const user = await getAuthUserFromRequest(request);
+    if (!user) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const body = await request.json().catch(() => ({}));
+    if (typeof body?.is_public !== "boolean") {
+      return NextResponse.json({ error: "is_public boolean is required" }, { status: 400 });
+    }
+
+    const adminClient = createAdminClient();
+    const { data: challenge } = await adminClient
+      .from("exam_challenges")
+      .select("creator_id, status")
+      .eq("id", params.id)
+      .maybeSingle();
+
+    if (!challenge) {
+      return NextResponse.json({ error: "Challenge not found" }, { status: 404 });
+    }
+    if (challenge.creator_id !== user.id) {
+      return NextResponse.json({ error: "Only the room host can change visibility" }, { status: 403 });
+    }
+    if (challenge.status === "completed" || challenge.status === "cancelled") {
+      return NextResponse.json({ error: "This room has already ended" }, { status: 400 });
+    }
+
+    await setChallengePublic(adminClient, params.id, body.is_public);
+    await touchChallengeUpdatedAt(adminClient, params.id);
+
+    return NextResponse.json({
+      status: "success",
+      is_public: body.is_public,
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Failed to update room visibility.";
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+

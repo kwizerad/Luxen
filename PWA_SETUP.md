@@ -10,12 +10,10 @@ This project has been configured as a Progressive Web App (PWA) called "Navo" wi
 
 ## Files Created/Updated
 
-### 1. `next.config.ts` (Updated)
-```typescript
-// PWA configuration with next-pwa
-// - Runtime caching for static assets, images, and API calls
-// - Excludes Supabase auth endpoints from caching
-// - Fallback to /offline page when network unavailable
+### 1. `next.config.mjs`
+```javascript
+// Service-worker bundling via next-pwa has been removed to keep builds lightweight.
+// Static PWA assets (manifest.json, icons, and /offline fallback page) remain available.
 ```
 
 ### 2. `public/manifest.json` (Created)
@@ -66,17 +64,9 @@ This project has been configured as a Progressive Web App (PWA) called "Navo" wi
 - Supabase auth endpoints (`/auth/v1/*`)
 - User tokens and sensitive data
 
-## Installation
+## Service Worker Status
 
-### Install next-pwa dependency:
-```bash
-npm install next-pwa --save-dev --legacy-peer-deps
-```
-
-Or if you have peer dependency issues:
-```bash
-npm install next-pwa@5.6.0 --save-dev --legacy-peer-deps
-```
+The `next-pwa` package has been removed from this project to reduce dependency weight and dev-server memory usage. The app still ships with `public/manifest.json`, SVG icons, install prompt metadata, and the `/offline` fallback page. If offline caching is needed in the future, prefer a lightweight custom service worker in `public/sw.js` or a modern maintained tool such as `@serwist/next`.
 
 ## Icon Conversion (SVG to PNG)
 

@@ -2,6 +2,11 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { authFetch } from "@/lib/e2e-crypto";
+import type {
+  NavoLeagueCountingMode,
+  NavoLeagueNotice,
+  NavoLeagueSummary,
+} from "@/lib/navo-league";
 
 const STORAGE_KEY = "navo_league_student_enabled_v1";
 const FRESH_TTL_MS = 15_000;
@@ -18,6 +23,8 @@ export interface NavoLeagueStudentStatus {
   requiredCourses: number;
   studyDays: number;
   requiredDays: number;
+  examsPassed: number;
+  requiredExams: number;
   scheduledAt: string | null;
   seasonId: string;
   seasonName: string;
@@ -26,7 +33,16 @@ export interface NavoLeagueStudentStatus {
   periodStartAt: string | null;
   periodEndAt: string | null;
   periodEnded: boolean;
+  joinDeadlineAt: string | null;
+  joinExpired: boolean;
+  countingMode: NavoLeagueCountingMode;
+  pendingDeletion: boolean;
+  scheduledDeleteAt: string | null;
+  deleteDelayLabel: string | null;
+  lastNotice: NavoLeagueNotice | null;
   attemptsCount: number;
+  enrolledSeasonId: string | null;
+  leagues: NavoLeagueSummary[];
 }
 
 const DEFAULT_STATUS: NavoLeagueStudentStatus = {
@@ -41,6 +57,8 @@ const DEFAULT_STATUS: NavoLeagueStudentStatus = {
   requiredCourses: 6,
   studyDays: 0,
   requiredDays: 6,
+  examsPassed: 0,
+  requiredExams: 0,
   scheduledAt: null,
   seasonId: "season-1",
   seasonName: "Navo League",
@@ -49,7 +67,16 @@ const DEFAULT_STATUS: NavoLeagueStudentStatus = {
   periodStartAt: null,
   periodEndAt: null,
   periodEnded: false,
+  joinDeadlineAt: null,
+  joinExpired: false,
+  countingMode: "window",
+  pendingDeletion: false,
+  scheduledDeleteAt: null,
+  deleteDelayLabel: null,
+  lastNotice: null,
   attemptsCount: 0,
+  enrolledSeasonId: null,
+  leagues: [],
 };
 
 function readInitialEnabled(): boolean {
@@ -126,7 +153,16 @@ async function fetchLeagueStatusShared(userId?: string | null, force = false): P
         return;
       }
 
-      const isEnabled = json.disabled === true ? false : json.config?.enabled !== false;
+      const leaguesList: NavoLeagueSummary[] = Array.isArray(json.leagues)
+        ? json.leagues
+        : [];
+      const isEnabled =
+        json.disabled === true
+          ? false
+          : leaguesList.length > 0
+          ? leaguesList.some((l) => l.enabled)
+          : json.config?.enabled !== false;
+
       try {
         sessionStorage.setItem(STORAGE_KEY, isEnabled ? "true" : "false");
       } catch {
@@ -135,6 +171,9 @@ async function fetchLeagueStatusShared(userId?: string | null, force = false): P
 
       const q = json.qualification;
       const p = json.period;
+      const jd = json.joinDeadline;
+      const del = json.deletion;
+
       if (storeUserKey === targetKey) {
         const hasJoined = Boolean(q?.hasJoined);
         sharedStatus = {
@@ -149,6 +188,8 @@ async function fetchLeagueStatusShared(userId?: string | null, force = false): P
           requiredCourses: Number(q?.requiredCourses ?? json.config?.requiredCourses ?? 6),
           studyDays: Number(q?.studyDays ?? 0),
           requiredDays: Number(q?.requiredDays ?? json.config?.requiredDays ?? 6),
+          examsPassed: Number(q?.examsPassed ?? 0),
+          requiredExams: Number(q?.requiredExams ?? json.config?.requiredExams ?? 0),
           scheduledAt: json.config?.scheduledAt ?? null,
           seasonId: String(json.config?.seasonId || "season-1"),
           seasonName: json.config?.seasonName || "Navo League",
@@ -160,9 +201,19 @@ async function fetchLeagueStatusShared(userId?: string | null, force = false): P
             p?.qualificationMonths ?? json.config?.qualificationMonths ?? 1
           ),
           periodStartAt: p?.periodStartAt ?? json.config?.periodStartAt ?? null,
-          periodEndAt: p?.periodEndAt ?? null,
+          periodEndAt: p?.periodEndAt ?? json.config?.periodEndAt ?? null,
           periodEnded: Boolean(p?.isEnded),
+          joinDeadlineAt: jd?.joinDeadlineAt ?? json.config?.joinDeadlineAt ?? null,
+          joinExpired: Boolean(jd?.isExpired),
+          countingMode:
+            json.config?.countingMode === "after_join" ? "after_join" : "window",
+          pendingDeletion: Boolean(del?.pendingDeletion),
+          scheduledDeleteAt: del?.scheduledDeleteAt ?? json.config?.scheduledDeleteAt ?? null,
+          deleteDelayLabel: del?.deleteDelayLabel ?? json.config?.deleteDelayLabel ?? null,
+          lastNotice: json.config?.lastNotice ?? null,
           attemptsCount: Number(q?.attemptsCount ?? 0),
+          enrolledSeasonId: json.enrolledSeasonId ?? null,
+          leagues: leaguesList,
         };
         settledForKey = targetKey;
         lastFetchedAt = Date.now();

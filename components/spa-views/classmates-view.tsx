@@ -1,8 +1,10 @@
 "use client";
 
 import { useState, useEffect, useRef, useCallback } from "react";
-import { Search, Send, Loader2, Users, UserPlus, MessageCircle, Trophy, X, Check, CheckCheck, ArrowLeft, ChevronRight, Eye, EyeOff, Bell, Clock, Play, Smile, Heart, Sparkles, CheckCircle2, Globe, ShieldCheck } from "lucide-react";
+import { Search, Send, Loader2, Users, UserPlus, MessageCircle, Trophy, X, Check, CheckCheck, ArrowLeft, ChevronRight, Eye, EyeOff, Bell, Clock, Play, Smile, Heart, Sparkles, CheckCircle2, Globe, ShieldCheck, KeyRound, DoorOpen, RotateCcw, Lock } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
+import { RoomCodeShare, getPublicShareOrigin } from "@/components/room-code-share";
+import { PublicRoomsList, type PublicRoomSummary } from "@/components/public-rooms-list";
 
 const REACTION_EMOJIS = ["👍", "❤️", "😂", "🔥", "😮", "👏"] as const;
 import { Button } from "@/components/ui/button";
@@ -10,6 +12,7 @@ import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Switch } from "@/components/ui/switch";
 import { useLanguage } from "@/lib/language-context";
 import { getExamResultLanguageName } from "@/lib/exam-settings";
 import { canViewUserAvatar, getDisplayAvatarUrl } from "@/lib/avatar-helper";
@@ -1083,7 +1086,22 @@ export function ClassmatesView({ navigate, params }: ClassmatesViewProps) {
   const [selectedInvitees, setSelectedInvitees] = useState<Set<string>>(new Set());
   const [creatingChallenge, setCreatingChallenge] = useState(false);
   const [inviteSearchQuery, setInviteSearchQuery] = useState("");
-  const [inviteTab, setInviteTab] = useState<"friends" | "classmates">("friends");
+  const [inviteTab, setInviteTab] = useState<"friends" | "room">("friends");
+  const [createdRoomModal, setCreatedRoomModal] = useState<{
+    id: string;
+    roomCode: string;
+    categoryId: string;
+    categoryName: string;
+    language: string;
+    isPublic: boolean;
+  } | null>(null);
+  const [modalMakePublic, setModalMakePublic] = useState(false);
+  const [togglingModalPublic, setTogglingModalPublic] = useState(false);
+  const [publicRooms, setPublicRooms] = useState<PublicRoomSummary[]>([]);
+  const [joiningPublicId, setJoiningPublicId] = useState<string | null>(null);
+  const [creatingRoomModal, setCreatingRoomModal] = useState(false);
+  const [modalJoinCode, setModalJoinCode] = useState("");
+  const [joiningModalRoom, setJoiningModalRoom] = useState(false);
   const [pictureViewer, setPictureViewer] = useState<{ url: string; name: string } | null>(null);
   const [isFriendTyping, setIsFriendTyping] = useState(false);
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -2089,10 +2107,39 @@ export function ClassmatesView({ navigate, params }: ClassmatesViewProps) {
     }
   };
 
+  const fetchPublicRooms = useCallback(async () => {
+    try {
+      const res = await fetch("/api/exam-challenges/join-code", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data?.publicRooms)) {
+        setPublicRooms(data.publicRooms);
+      }
+    } catch {
+      // ignore transient error
+    }
+  }, []);
+
   const openInviteModal = async () => {
+    const isRw = language === "Kinyarwanda" || language === "rw";
+    const isFr = language === "French" || language === "fr";
     setShowInviteModal(true);
     setInviteSearchQuery("");
-    setInviteTab("friends");
+    setCreatedRoomModal(null);
+    setModalJoinCode("");
+    void fetchPublicRooms();
+    if (friends.length === 0) {
+      setInviteTab("room");
+      toast.warning(
+        isRw
+          ? "Nta nshuti uragira — kora kode y'icyumba cyangwa ushake inshuti."
+          : isFr
+          ? "Aucun ami — créez un code de salle ou ajoutez des amis."
+          : "No friends yet — create a room code or add classmates."
+      );
+    } else {
+      setInviteTab("friends");
+    }
     if (examCategories.length === 0) {
       try {
         const { data, error } = await supabase
@@ -2105,17 +2152,148 @@ export function ClassmatesView({ navigate, params }: ClassmatesViewProps) {
         }
         const cats = data || [];
         setExamCategories(cats);
-        if (cats.length === 1) {
+        if (cats.length > 0 && !selectedCategory) {
           setSelectedCategory(cats[0].id);
         }
       } catch {
         // ignore
       }
-    } else if (examCategories.length === 1) {
+    } else if (examCategories.length > 0 && !selectedCategory) {
       setSelectedCategory(examCategories[0].id);
     }
     if (selectedFriend) {
       setSelectedInvitees(new Set([selectedFriend.id]));
+    }
+  };
+
+  const handleCreateRoomInModal = async () => {
+    const catId = selectedCategory || examCategories[0]?.id;
+    const catObj = examCategories.find((c) => c.id === catId) || examCategories[0];
+    if (!catId) {
+      toast.error(t("selectExamCategory"));
+      return;
+    }
+    setCreatingRoomModal(true);
+    try {
+      const res = await fetch("/api/exam-challenges", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          category_id: catId,
+          category_name: catObj?.name || "",
+          invite_user_ids: [],
+          language: selectedExamLanguage,
+          mode: "playroom",
+          is_public: modalMakePublic,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.challenge?.id) {
+        toast.error(data?.error || t("failedToCreateChallenge"));
+        return;
+      }
+      const code =
+        data.room_code ||
+        data.challenge?.room_code ||
+        `NAVO-${String(data.challenge.id).replace(/-/g, "").slice(0, 8).toUpperCase()}`;
+      setCreatedRoomModal({
+        id: data.challenge.id,
+        roomCode: code,
+        categoryId: catId,
+        categoryName: catObj?.name || "",
+        language: data.challenge.language || selectedExamLanguage,
+        isPublic: Boolean(data.challenge.is_public ?? modalMakePublic),
+      });
+      toast.success(code);
+      if (modalMakePublic) void fetchPublicRooms();
+    } catch {
+      toast.error(t("failedToCreateChallenge"));
+    } finally {
+      setCreatingRoomModal(false);
+    }
+  };
+
+  const handleToggleModalPublic = async (nextPublic: boolean) => {
+    if (!createdRoomModal || togglingModalPublic) return;
+    setTogglingModalPublic(true);
+    setCreatedRoomModal((prev) => (prev ? { ...prev, isPublic: nextPublic } : prev));
+    try {
+      const res = await fetch(`/api/exam-challenges/${createdRoomModal.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ is_public: nextPublic }),
+      });
+      if (!res.ok) {
+        setCreatedRoomModal((prev) => (prev ? { ...prev, isPublic: !nextPublic } : prev));
+        toast.error("Could not update room visibility.");
+        return;
+      }
+      void fetchPublicRooms();
+    } catch {
+      setCreatedRoomModal((prev) => (prev ? { ...prev, isPublic: !nextPublic } : prev));
+      toast.error("Could not update room visibility.");
+    } finally {
+      setTogglingModalPublic(false);
+    }
+  };
+
+  const handleJoinPublicRoom = async (room: PublicRoomSummary) => {
+    setJoiningPublicId(room.id);
+    try {
+      const res = await fetch("/api/exam-challenges/join-code", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ challenge_id: room.id }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.challenge?.id) {
+        toast.error(data?.error || "Could not join room.");
+        void fetchPublicRooms();
+        return;
+      }
+      setShowInviteModal(false);
+      navigate("exam", {
+        challenge_id: data.challenge.id,
+        category_id: data.challenge.category_id || room.category_id || "",
+        language: data.challenge.language || room.language || selectedExamLanguage,
+        from: "classmates",
+      });
+    } catch {
+      toast.error("Failed to join room.");
+    } finally {
+      setJoiningPublicId(null);
+    }
+  };
+
+  const handleJoinRoomInModal = async () => {
+    const cleaned = modalJoinCode.trim().toUpperCase();
+    if (!cleaned) {
+      toast.warning("Enter a room code.");
+      return;
+    }
+    setJoiningModalRoom(true);
+    try {
+      const res = await fetch("/api/exam-challenges/join-code", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code: cleaned }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.challenge?.id) {
+        toast.error(data?.error || "Room not found.");
+        return;
+      }
+      setShowInviteModal(false);
+      navigate("exam", {
+        challenge_id: data.challenge.id,
+        category_id: data.challenge.category_id || "",
+        language: data.challenge.language || selectedExamLanguage,
+        from: "classmates",
+      });
+    } catch {
+      toast.error("Failed to join room.");
+    } finally {
+      setJoiningModalRoom(false);
     }
   };
 
@@ -2125,7 +2303,7 @@ export function ClassmatesView({ navigate, params }: ClassmatesViewProps) {
       return;
     }
     if (selectedInvitees.size === 0) {
-      toast.error(t("selectAtLeastOneFriend"));
+      toast.warning(t("selectAtLeastOneFriend"));
       return;
     }
     setCreatingChallenge(true);
@@ -3059,255 +3237,419 @@ export function ClassmatesView({ navigate, params }: ClassmatesViewProps) {
         )}
       </div>
 
-      {/* Invite to Group Exam Modal */}
+      {/* Invite / Room Group Exam Modal */}
       {groupExamEnabled && (
       <Dialog open={showInviteModal} onOpenChange={setShowInviteModal}>
         <DialogContent className="max-w-md">
-          {friends.length === 0 ? (
-            <>
-              <DialogHeader>
-                <DialogTitle className="flex items-center gap-2">
-                  <UserPlus className="h-5 w-5 text-primary" />
-                  {t("noFriendsGroupExamTitle") !== "noFriendsGroupExamTitle"
-                    ? t("noFriendsGroupExamTitle")
-                    : "Find Friends to Take a Group Exam"}
-                </DialogTitle>
-              </DialogHeader>
+          {(() => {
+            const isRw = language === "Kinyarwanda" || language === "rw";
+            const isFr = language === "French" || language === "fr";
+            const friendsLabel = isRw ? "Inshuti" : isFr ? "Amis" : t("friends") || "Friends";
+            const roomLabel = isRw ? "Icyumba" : isFr ? "Salle" : "Room";
 
-              <div className="py-4 text-center space-y-3">
-                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/10 border border-primary/20 text-primary">
-                  <Users className="h-6 w-6" />
-                </div>
-                <p className="text-sm text-muted-foreground leading-relaxed">
-                  {t("noFriendsGroupExamDesc") !== "noFriendsGroupExamDesc"
-                    ? t("noFriendsGroupExamDesc")
-                    : "You don't have any friends yet. Please find and add classmates as friends first so you have someone to take the group exam with."}
-                </p>
-              </div>
+            return (
+              <>
+                <DialogHeader>
+                  <DialogTitle className="flex items-center gap-2 text-base">
+                    <Trophy className="h-4 w-4 text-primary shrink-0" />
+                    <span>{t("inviteToGroupExam")}</span>
+                  </DialogTitle>
+                </DialogHeader>
 
-              <DialogFooter className="gap-2 sm:gap-2">
-                <Button variant="outline" onClick={() => setShowInviteModal(false)} className="rounded-xl h-10 text-xs sm:text-sm">
-                  {t("cancel") || "Cancel"}
-                </Button>
-                <Button
-                  onClick={() => {
-                    setShowInviteModal(false);
-                    setActiveTab("classmates");
-                    setSelectedFriend(null);
-                    setShowRequestsPanel(false);
-                  }}
-                  className="rounded-xl h-10 text-xs sm:text-sm font-semibold"
-                >
-                  <Users className="h-4 w-4 mr-1.5" />
-                  {t("findFriends") !== "findFriends" ? t("findFriends") : "Find Friends"}
-                </Button>
-              </DialogFooter>
-            </>
-          ) : (
-            <>
-              <DialogHeader>
-                <DialogTitle className="flex items-center gap-2">
-                  <Trophy className="h-5 w-5 text-primary" />
-                  {t("inviteToGroupExam")}
-                </DialogTitle>
-              </DialogHeader>
-
-              <div className="space-y-4 py-2 max-h-[60vh] overflow-y-auto">
-                {/* 1. Category */}
-                <div>
-                  <label className="text-sm font-medium mb-1.5 block">{t("selectExamCategory")}</label>
-                  {examCategories.length === 1 ? (
-                    <div className="p-2.5 rounded-lg border border-primary bg-primary/5">
-                      <p className="text-sm font-medium">{examCategories[0].name}</p>
-                    </div>
-                  ) : (
-                    <select
-                      value={selectedCategory}
-                      onChange={(e) => setSelectedCategory(e.target.value)}
-                      className="w-full rounded-lg border bg-background px-3 py-2 text-sm outline-none focus:border-primary"
-                    >
-                      <option value="">—</option>
-                      {examCategories.map((cat) => (
-                        <option key={cat.id} value={cat.id}>
-                          {cat.name}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                </div>
-
-                {/* 1b. Exam Language */}
-                <div>
-                  <label className="text-sm font-medium mb-1.5 flex items-center gap-1.5">
-                    <Globe className="h-3.5 w-3.5 text-primary" />
-                    <span>
-                      {language === "Kinyarwanda" || language === "rw"
-                        ? "Ururimi rw'Ikizamini"
-                        : language === "French" || language === "fr"
-                        ? "Langue de l'examen"
-                        : "Exam Language"}
-                    </span>
-                  </label>
-                  <div className="grid grid-cols-3 gap-2">
-                    {([
-                      { value: "Kinyarwanda", label: "Kinyarwanda", flag: "🇷🇼" },
-                      { value: "English", label: "English", flag: "🇬🇧" },
-                      { value: "French", label: "Français", flag: "🇫🇷" },
-                    ] as const).map((opt) => {
-                      const isSelected = selectedExamLanguage === opt.value;
-                      return (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          onClick={() => setSelectedExamLanguage(opt.value)}
-                          className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
-                            isSelected
-                              ? "bg-primary text-primary-foreground border-primary"
-                              : "bg-background text-foreground border-border hover:bg-muted/50"
-                          }`}
-                        >
-                          <span aria-hidden="true">{opt.flag}</span>
-                          <span className="truncate">{opt.label}</span>
-                        </button>
-                      );
-                    })}
+                <div className="space-y-4 py-1 max-h-[65vh] overflow-y-auto">
+                  {/* Category */}
+                  <div>
+                    <label className="text-xs font-medium text-muted-foreground mb-1.5 block">
+                      {t("selectExamCategory")}
+                    </label>
+                    {examCategories.length === 1 ? (
+                      <div className="px-3 py-2 rounded-lg border border-border bg-muted/30 text-sm font-medium">
+                        {examCategories[0].name}
+                      </div>
+                    ) : (
+                      <select
+                        value={selectedCategory}
+                        onChange={(e) => setSelectedCategory(e.target.value)}
+                        className="w-full rounded-lg border bg-background px-3 py-2 text-sm outline-none focus:border-primary"
+                      >
+                        <option value="">—</option>
+                        {examCategories.map((cat) => (
+                          <option key={cat.id} value={cat.id}>
+                            {cat.name}
+                          </option>
+                        ))}
+                      </select>
+                    )}
                   </div>
-                </div>
 
-                {/* 2. Search bar */}
-                <div>
-                  <div className="relative">
-                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                    <input
-                      type="text"
-                      value={inviteSearchQuery}
-                      onChange={(e) => setInviteSearchQuery(e.target.value)}
-                      placeholder={t("searchFriends") || "Search friends..."}
-                      className="w-full rounded-lg border bg-background pl-9 pr-3 py-2 text-sm outline-none focus:border-primary"
-                    />
-                  </div>
-                </div>
-
-                {/* 3. Friends Header and Bulk Selection */}
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between px-1">
-                    <span className="text-xs sm:text-sm font-semibold text-foreground">
-                      {t("friends") || "Friends"} ({friends.length})
-                    </span>
-                    {(() => {
-                      const filtered = friends.filter((item) => {
-                        if (!inviteSearchQuery) return true;
-                        const q = inviteSearchQuery.toLowerCase();
-                        return item.full_name?.toLowerCase().includes(q) || item.username?.toLowerCase().includes(q);
-                      });
-                      if (filtered.length === 0) return null;
-                      const allSelected = filtered.every((i) => selectedInvitees.has(i.id));
-
-                      return (
-                        <div className="flex items-center gap-3 text-xs text-muted-foreground">
-                          <span>
-                            {selectedInvitees.size} {t("selected") || "selected"}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedInvitees((prev) => {
-                                const next = new Set(prev);
-                                if (allSelected) {
-                                  filtered.forEach((i) => next.delete(i.id));
-                                } else {
-                                  filtered.forEach((i) => next.add(i.id));
-                                }
-                                return next;
-                              });
-                            }}
-                            className="text-xs font-semibold text-primary hover:underline"
-                          >
-                            {allSelected ? t("deselectAll") || "Deselect All" : t("selectAll") || "Select All"}
-                          </button>
-                        </div>
-                      );
-                    })()}
-                  </div>
-                </div>
-
-                {/* 4. Friends list */}
-                <div>
-                  <div className="max-h-52 overflow-y-auto rounded-xl border divide-y divide-border/60">
-                    {friends
-                      .filter((f) => {
-                        if (!inviteSearchQuery) return true;
-                        const q = inviteSearchQuery.toLowerCase();
-                        return f.full_name?.toLowerCase().includes(q) || f.username?.toLowerCase().includes(q);
-                      })
-                      .map((friend) => {
-                        const isSelected = selectedInvitees.has(friend.id);
+                  {/* Exam Language */}
+                  <div>
+                    <label className="text-xs font-medium text-muted-foreground mb-1.5 flex items-center gap-1.5">
+                      <Globe className="h-3.5 w-3.5 text-primary" />
+                      <span>
+                        {isRw ? "Ururimi" : isFr ? "Langue" : "Language"}
+                      </span>
+                    </label>
+                    <div className="grid grid-cols-3 gap-2">
+                      {([
+                        { value: "Kinyarwanda", label: "Kinyarwanda", flag: "🇷🇼" },
+                        { value: "English", label: "English", flag: "🇬🇧" },
+                        { value: "French", label: "Français", flag: "🇫🇷" },
+                      ] as const).map((opt) => {
+                        const isSelected = selectedExamLanguage === opt.value;
                         return (
-                          <div
-                            key={friend.id}
-                            onClick={() => {
-                              setSelectedInvitees((prev) => {
-                                const next = new Set(prev);
-                                if (isSelected) next.delete(friend.id);
-                                else next.add(friend.id);
-                                return next;
-                              });
-                            }}
-                            className={`flex items-center gap-3 p-2.5 hover:bg-muted/50 cursor-pointer select-none transition-colors ${
-                              isSelected ? "bg-primary/5" : ""
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => setSelectedExamLanguage(opt.value)}
+                            className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
+                              isSelected
+                                ? "bg-primary text-primary-foreground border-primary"
+                                : "bg-background text-foreground border-border hover:bg-muted/50"
                             }`}
                           >
-                            <Checkbox
-                              checked={isSelected}
-                              onCheckedChange={(checked) => {
-                                setSelectedInvitees((prev) => {
-                                  const next = new Set(prev);
-                                  if (checked) next.add(friend.id);
-                                  else next.delete(friend.id);
-                                  return next;
-                                });
-                              }}
-                              onClick={(e) => e.stopPropagation()}
-                            />
-                            <ProfileAvatar profile={friend} size="h-8 w-8" />
-                            <div className="min-w-0 flex-1">
-                              <span className="text-xs sm:text-sm font-medium block leading-snug break-words">
-                                {friend.full_name || friend.username}
-                              </span>
-                              <span className="text-[11px] text-muted-foreground break-words block">
-                                @{friend.username || "student"}
-                              </span>
-                            </div>
-                          </div>
+                            <span aria-hidden="true">{opt.flag}</span>
+                            <span className="truncate">{opt.label}</span>
+                          </button>
                         );
                       })}
+                    </div>
                   </div>
-                </div>
-              </div>
 
-              <DialogFooter className="gap-2 sm:gap-0 pt-2 border-t">
-                <Button variant="outline" onClick={() => setShowInviteModal(false)} className="rounded-xl h-10 text-xs sm:text-sm">
-                  {t("cancel") || "Cancel"}
-                </Button>
-                <Button
-                  onClick={handleCreateChallenge}
-                  disabled={creatingChallenge || !selectedCategory || selectedInvitees.size === 0}
-                  className="rounded-xl h-10 text-xs sm:text-sm font-bold bg-amber-600 hover:bg-amber-700 text-white shadow-sm gap-2"
-                >
-                  {creatingChallenge ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
+                  {/* Segmented Tabs: Friends | Room */}
+                  <div className="flex items-center gap-1 p-1 rounded-xl border border-border/70 bg-muted/40">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setInviteTab("friends");
+                        if (friends.length === 0) {
+                          toast.warning(
+                            isRw
+                              ? "Nta nshuti uragira — kora kode y'icyumba cyangwa ushake inshuti."
+                              : isFr
+                              ? "Aucun ami — créez un code de salle ou ajoutez des amis."
+                              : "No friends yet — create a room code or add classmates."
+                          );
+                        }
+                      }}
+                      className={`flex-1 inline-flex items-center justify-center gap-1.5 h-8 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                        inviteTab === "friends"
+                          ? "bg-background text-foreground shadow-xs border border-border/60"
+                          : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      <Users className="h-3.5 w-3.5" />
+                      <span>{friendsLabel}</span>
+                      {friends.length > 0 && (
+                        <span className="text-[11px] text-muted-foreground tabular-nums">
+                          ({friends.length})
+                        </span>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setInviteTab("room");
+                        void fetchPublicRooms();
+                      }}
+                      className={`flex-1 inline-flex items-center justify-center gap-1.5 h-8 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                        inviteTab === "room"
+                          ? "bg-background text-foreground shadow-xs border border-border/60"
+                          : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      <KeyRound className="h-3.5 w-3.5" />
+                      <span>{roomLabel}</span>
+                    </button>
+                  </div>
+
+                  {inviteTab === "room" ? (
+                    <div className="space-y-3">
+                      {createdRoomModal ? (
+                        <div className="space-y-2">
+                          <RoomCodeShare
+                            roomCode={createdRoomModal.roomCode}
+                            shareUrl={`${getPublicShareOrigin()}/dashboard#exam?challenge_id=${encodeURIComponent(
+                              createdRoomModal.id
+                            )}&category_id=${encodeURIComponent(
+                              createdRoomModal.categoryId
+                            )}&language=${encodeURIComponent(createdRoomModal.language)}`}
+                            categoryName={createdRoomModal.categoryName}
+                            examLanguage={createdRoomModal.language}
+                            isPublic={createdRoomModal.isPublic}
+                            togglingPublic={togglingModalPublic}
+                            onTogglePublic={(next) => void handleToggleModalPublic(next)}
+                            onEnterRoom={() => {
+                              setShowInviteModal(false);
+                              navigate("exam", {
+                                challenge_id: createdRoomModal.id,
+                                category_id: createdRoomModal.categoryId,
+                                language: createdRoomModal.language,
+                                from: "classmates",
+                              });
+                            }}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => void handleCreateRoomInModal()}
+                            disabled={creatingRoomModal}
+                            className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground cursor-pointer"
+                          >
+                            <RotateCcw className="h-3 w-3" />
+                            <span>{isRw ? "Kora indi kode" : isFr ? "Nouveau code" : "New code"}</span>
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="space-y-2.5">
+                          <div className="flex items-center justify-between gap-3 rounded-lg border border-border/60 bg-background/50 px-3 py-2">
+                            <div className="flex items-center gap-2 text-xs font-medium text-foreground min-w-0">
+                              {modalMakePublic ? (
+                                <Globe className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+                              ) : (
+                                <Lock className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                              )}
+                              <span className="truncate">
+                                {modalMakePublic
+                                  ? isRw
+                                    ? "Rusange · Buri wese yinjira"
+                                    : isFr
+                                    ? "Public · Ouvert à tous"
+                                    : "Public · Open to all"
+                                  : isRw
+                                  ? "Ibanga · Bisaba kode"
+                                  : isFr
+                                  ? "Privé · Code requis"
+                                  : "Private · Code only"}
+                              </span>
+                            </div>
+                            <Switch
+                              checked={modalMakePublic}
+                              onCheckedChange={setModalMakePublic}
+                              aria-label="Make room public"
+                            />
+                          </div>
+                          <Button
+                            type="button"
+                            onClick={() => void handleCreateRoomInModal()}
+                            disabled={creatingRoomModal || examCategories.length === 0}
+                            className="w-full h-10 rounded-xl text-xs font-semibold"
+                          >
+                            {creatingRoomModal ? (
+                              <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                            ) : (
+                              <KeyRound className="h-4 w-4 mr-2" />
+                            )}
+                            <span>
+                              {isRw ? "Kora Kode y'Icyumba" : isFr ? "Créer un code" : "Create Room Code"}
+                            </span>
+                          </Button>
+                        </div>
+                      )}
+
+                      <div className="pt-2 border-t border-border/50 space-y-2">
+                        <label className="text-xs font-medium text-muted-foreground block">
+                          {isRw ? "Injira ukoresheje Kode" : isFr ? "Rejoindre par code" : "Join Room"}
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            value={modalJoinCode}
+                            onChange={(e) => setModalJoinCode(e.target.value.toUpperCase())}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                void handleJoinRoomInModal();
+                              }
+                            }}
+                            placeholder="NAVO-A1B2C3D4"
+                            className="flex-1 rounded-lg border bg-background px-3 py-2 text-xs font-mono uppercase outline-none focus:border-primary"
+                          />
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            disabled={joiningModalRoom || !modalJoinCode.trim()}
+                            onClick={() => void handleJoinRoomInModal()}
+                            className="h-9 px-3 text-xs font-semibold shrink-0"
+                          >
+                            {joiningModalRoom ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : isRw ? (
+                              "Injira"
+                            ) : isFr ? (
+                              "Rejoindre"
+                            ) : (
+                              "Join"
+                            )}
+                          </Button>
+                        </div>
+                      </div>
+
+                      <PublicRoomsList
+                        rooms={publicRooms}
+                        joiningRoomId={joiningPublicId}
+                        onJoin={(room) => void handleJoinPublicRoom(room)}
+                        className="pt-2 border-t border-border/50"
+                      />
+                    </div>
+                  ) : friends.length === 0 ? (
+                    <div className="py-6 text-center space-y-3 rounded-xl border border-border/60 bg-muted/20">
+                      <p className="text-xs font-medium text-muted-foreground">
+                        {isRw ? "Nta nshuti uragira" : isFr ? "Aucun ami" : "No friends yet"}
+                      </p>
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => {
+                          setShowInviteModal(false);
+                          setActiveTab("classmates");
+                          setSelectedFriend(null);
+                          setShowRequestsPanel(false);
+                        }}
+                        className="rounded-xl h-9 px-4 text-xs font-semibold"
+                      >
+                        <Users className="h-3.5 w-3.5 mr-1.5" />
+                        {t("findFriends") !== "findFriends" ? t("findFriends") : "Find Friends"}
+                      </Button>
+                    </div>
                   ) : (
-                    <Trophy className="h-4 w-4" />
+                    <>
+                      <div className="relative">
+                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                        <input
+                          type="text"
+                          value={inviteSearchQuery}
+                          onChange={(e) => setInviteSearchQuery(e.target.value)}
+                          placeholder={t("searchFriends") || "Search friends..."}
+                          className="w-full rounded-lg border bg-background pl-9 pr-3 py-2 text-sm outline-none focus:border-primary"
+                        />
+                      </div>
+
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between px-1">
+                          <span className="text-xs font-semibold text-foreground">
+                            {friendsLabel} ({friends.length})
+                          </span>
+                          {(() => {
+                            const filtered = friends.filter((item) => {
+                              if (!inviteSearchQuery) return true;
+                              const q = inviteSearchQuery.toLowerCase();
+                              return (
+                                item.full_name?.toLowerCase().includes(q) ||
+                                item.username?.toLowerCase().includes(q)
+                              );
+                            });
+                            if (filtered.length === 0) return null;
+                            const allSelected = filtered.every((i) => selectedInvitees.has(i.id));
+
+                            return (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedInvitees((prev) => {
+                                    const next = new Set(prev);
+                                    if (allSelected) filtered.forEach((i) => next.delete(i.id));
+                                    else filtered.forEach((i) => next.add(i.id));
+                                    return next;
+                                  });
+                                }}
+                                className="text-xs font-semibold text-primary hover:underline"
+                              >
+                                {allSelected
+                                  ? t("deselectAll") || "Deselect All"
+                                  : t("selectAll") || "Select All"}
+                              </button>
+                            );
+                          })()}
+                        </div>
+
+                        <div className="max-h-48 overflow-y-auto rounded-xl border divide-y divide-border/60">
+                          {friends
+                            .filter((f) => {
+                              if (!inviteSearchQuery) return true;
+                              const q = inviteSearchQuery.toLowerCase();
+                              return (
+                                f.full_name?.toLowerCase().includes(q) ||
+                                f.username?.toLowerCase().includes(q)
+                              );
+                            })
+                            .map((friend) => {
+                              const isSelected = selectedInvitees.has(friend.id);
+                              return (
+                                <div
+                                  key={friend.id}
+                                  onClick={() => {
+                                    setSelectedInvitees((prev) => {
+                                      const next = new Set(prev);
+                                      if (isSelected) next.delete(friend.id);
+                                      else next.add(friend.id);
+                                      return next;
+                                    });
+                                  }}
+                                  className={`flex items-center gap-3 p-2.5 hover:bg-muted/50 cursor-pointer select-none transition-colors ${
+                                    isSelected ? "bg-primary/5" : ""
+                                  }`}
+                                >
+                                  <Checkbox
+                                    checked={isSelected}
+                                    onCheckedChange={(checked) => {
+                                      setSelectedInvitees((prev) => {
+                                        const next = new Set(prev);
+                                        if (checked) next.add(friend.id);
+                                        else next.delete(friend.id);
+                                        return next;
+                                      });
+                                    }}
+                                    onClick={(e) => e.stopPropagation()}
+                                  />
+                                  <ProfileAvatar profile={friend} size="h-8 w-8" />
+                                  <div className="min-w-0 flex-1">
+                                    <span className="text-xs sm:text-sm font-medium block leading-snug truncate">
+                                      {friend.full_name || friend.username}
+                                    </span>
+                                    <span className="text-[11px] text-muted-foreground truncate block">
+                                      @{friend.username || "student"}
+                                    </span>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                        </div>
+                      </div>
+                    </>
                   )}
-                  <span>
-                    {selectedInvitees.size > 0
-                      ? `${t("createChallenge") || "Create Challenge"} (${selectedInvitees.size})`
-                      : t("createChallenge") || "Create Challenge"}
-                  </span>
-                </Button>
-              </DialogFooter>
-            </>
-          )}
+                </div>
+
+                {inviteTab === "friends" && friends.length > 0 && (
+                  <DialogFooter className="gap-2 sm:gap-0 pt-2 border-t">
+                    <Button
+                      variant="outline"
+                      onClick={() => setShowInviteModal(false)}
+                      className="rounded-xl h-10 text-xs sm:text-sm"
+                    >
+                      {t("cancel") || "Cancel"}
+                    </Button>
+                    <Button
+                      onClick={handleCreateChallenge}
+                      disabled={creatingChallenge || !selectedCategory || selectedInvitees.size === 0}
+                      className="rounded-xl h-10 text-xs sm:text-sm font-bold bg-amber-600 hover:bg-amber-700 text-white shadow-sm gap-2"
+                    >
+                      {creatingChallenge ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Trophy className="h-4 w-4" />
+                      )}
+                      <span>
+                        {selectedInvitees.size > 0
+                          ? `${t("createChallenge") || "Create Challenge"} (${selectedInvitees.size})`
+                          : t("createChallenge") || "Create Challenge"}
+                      </span>
+                    </Button>
+                  </DialogFooter>
+                )}
+              </>
+            );
+          })()}
         </DialogContent>
       </Dialog>
       )}

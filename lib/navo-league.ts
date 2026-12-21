@@ -1,17 +1,61 @@
+export type NavoLeagueCountingMode = "window" | "after_join";
+
+export interface NavoLeagueNotice {
+  id: string;
+  type: "update" | "deletion";
+  message: string;
+  createdAt: string;
+}
+
 export interface NavoLeagueConfig {
   enabled: boolean;
   seasonId: string;
   seasonName: string;
   requiredCourses: number;
   requiredDays: number;
+  requiredExams: number;
   qualificationMonths: number;
   periodStartAt: string | null;
+  periodEndAt: string | null;
+  joinDeadlineAt: string | null;
+  countingMode: NavoLeagueCountingMode;
   customMessage: string | null;
   scheduledAt: string | null;
   questionCount: number;
   durationMinutes: number;
   passingPercentage: number;
+  lastNotice: NavoLeagueNotice | null;
+  notices?: NavoLeagueNotice[];
+  scheduledDeleteAt: string | null;
+  deleteDelayLabel: string | null;
+  createdAt?: string;
   updatedAt: string;
+}
+
+export interface NavoLeagueArchive {
+  archiveId: string;
+  seasonId: string;
+  seasonName: string;
+  archivedAt: string;
+  reason: "scheduled_removal" | "manual_archive";
+  removalMessage: string | null;
+  periodStartAt: string | null;
+  periodEndAt: string | null;
+  requiredCourses: number;
+  requiredDays: number;
+  requiredExams: number;
+  countingMode: NavoLeagueCountingMode;
+  leaderboard: NavoLeagueLeaderboardEntry[];
+  notices: NavoLeagueNotice[];
+  totalParticipants: number;
+  totalWinners: number;
+}
+
+export interface NavoLeaguePagination {
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
 }
 
 export const DEFAULT_NAVO_LEAGUE_CONFIG: NavoLeagueConfig = {
@@ -20,13 +64,21 @@ export const DEFAULT_NAVO_LEAGUE_CONFIG: NavoLeagueConfig = {
   seasonName: "Navo League Championship",
   requiredCourses: 6,
   requiredDays: 6,
+  requiredExams: 0,
   qualificationMonths: 1,
   periodStartAt: null,
+  periodEndAt: null,
+  joinDeadlineAt: null,
+  countingMode: "window",
   customMessage: null,
   scheduledAt: null,
   questionCount: 20,
   durationMinutes: 20,
   passingPercentage: 70,
+  lastNotice: null,
+  notices: [],
+  scheduledDeleteAt: null,
+  deleteDelayLabel: null,
   updatedAt: new Date(0).toISOString(),
 };
 
@@ -52,6 +104,8 @@ export interface NavoLeagueQualification {
   requiredCourses: number;
   studyDays: number;
   requiredDays: number;
+  examsPassed: number;
+  requiredExams: number;
   readinessPercent: number;
   autoQualified: boolean;
   adminUnlocked: boolean;
@@ -74,6 +128,8 @@ export interface NavoLeagueCandidatePublic {
   requiredCourses: number;
   studyDays: number;
   requiredDays: number;
+  examsPassed: number;
+  requiredExams: number;
   readinessPercent: number;
   isReady: boolean;
   adminUnlocked: boolean;
@@ -95,6 +151,8 @@ export interface NavoLeagueAdminStudentRow {
   requiredCourses: number;
   studyDays: number;
   requiredDays: number;
+  examsPassed: number;
+  requiredExams: number;
   readinessPercent: number;
   autoQualified: boolean;
   adminUnlocked: boolean;
@@ -154,6 +212,36 @@ export interface NavoLeagueAttemptResult {
   }>;
 }
 
+export interface NavoLeagueSummary {
+  seasonId: string;
+  seasonName: string;
+  enabled: boolean;
+  requiredCourses: number;
+  requiredDays: number;
+  requiredExams: number;
+  qualificationMonths: number;
+  periodStartAt: string | null;
+  periodEndAt: string | null;
+  joinDeadlineAt: string | null;
+  countingMode: NavoLeagueCountingMode;
+  scheduledAt: string | null;
+  hasJoined: boolean;
+  joinedAt: string | null;
+  isQualified: boolean;
+  isWinner: boolean;
+  readinessPercent: number;
+  coursesPassed: number;
+  studyDays: number;
+  examsPassed: number;
+  pendingDeletion: boolean;
+  scheduledDeleteAt: string | null;
+  deleteDelayLabel: string | null;
+  lastNotice: NavoLeagueNotice | null;
+  periodEnded: boolean;
+  joinExpired: boolean;
+  customMessage: string | null;
+}
+
 export interface NavoLeagueScheduleState {
   hasSchedule: boolean;
   scheduledAt: string | null;
@@ -173,7 +261,76 @@ export interface NavoLeaguePeriodState {
   msRemaining: number;
 }
 
+export interface NavoLeagueJoinDeadlineState {
+  hasDeadline: boolean;
+  joinDeadlineAt: string | null;
+  joinDeadlineMs: number | null;
+  isExpired: boolean;
+  msRemaining: number;
+}
+
+export interface NavoLeagueDeletionState {
+  pendingDeletion: boolean;
+  isExpiredForRemoval: boolean;
+  scheduledDeleteAt: string | null;
+  scheduledDeleteMs: number | null;
+  msRemaining: number;
+  deleteDelayLabel: string | null;
+}
+
+export const KIGALI_TIMEZONE = "Africa/Kigali";
+export const KIGALI_TZ_LABEL = "CAT / Kigali";
 const KIGALI_OFFSET_MS = 2 * 60 * 60 * 1000;
+
+export function formatKigaliDate(
+  input: string | number | null | undefined,
+  includeLabel = false
+): string {
+  if (input === null || input === undefined || input === "") return "—";
+  const d = new Date(input);
+  if (Number.isNaN(d.getTime())) return "—";
+  const formatted = new Intl.DateTimeFormat("en-GB", {
+    timeZone: KIGALI_TIMEZONE,
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  }).format(d);
+  return includeLabel ? `${formatted} (${KIGALI_TZ_LABEL})` : formatted;
+}
+
+export function formatKigaliDateTime(
+  input: string | number | null | undefined,
+  includeLabel = true
+): string {
+  if (input === null || input === undefined || input === "") return "—";
+  const d = new Date(input);
+  if (Number.isNaN(d.getTime())) return "—";
+  const formatted = new Intl.DateTimeFormat("en-GB", {
+    timeZone: KIGALI_TIMEZONE,
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(d);
+  return includeLabel ? `${formatted} (${KIGALI_TZ_LABEL})` : formatted;
+}
+
+export function getDeadlineReminderState(
+  input: string | null | undefined,
+  nowMs: number = Date.now(),
+  thresholdMs: number = 24 * 60 * 60 * 1000
+): { withinWindow: boolean; msRemaining: number } {
+  if (!input) return { withinWindow: false, msRemaining: 0 };
+  const targetMs = new Date(input).getTime();
+  if (!Number.isFinite(targetMs)) return { withinWindow: false, msRemaining: 0 };
+  const msRemaining = targetMs - nowMs;
+  if (msRemaining <= 0 || msRemaining > thresholdMs) {
+    return { withinWindow: false, msRemaining: Math.max(0, msRemaining) };
+  }
+  return { withinWindow: true, msRemaining };
+}
 
 export function getCurrentKigaliMonthStartIso(nowMs: number = Date.now()): string {
   const kigali = new Date(nowMs + KIGALI_OFFSET_MS);
@@ -194,7 +351,9 @@ export function addKigaliMonthsMs(startMs: number, months: number): number {
 }
 
 export function getParticipationPeriodState(
-  config: Pick<NavoLeagueConfig, "qualificationMonths" | "periodStartAt">,
+  config: Pick<NavoLeagueConfig, "qualificationMonths" | "periodStartAt"> & {
+    periodEndAt?: string | null;
+  },
   nowMs: number = Date.now()
 ): NavoLeaguePeriodState {
   const qualificationMonths = Math.min(
@@ -202,22 +361,20 @@ export function getParticipationPeriodState(
     Math.max(1, Math.round(Number(config?.qualificationMonths) || 1))
   );
   const parsedStart = config?.periodStartAt ? new Date(config.periodStartAt).getTime() : NaN;
-  const currentMonthStartIso = getCurrentKigaliMonthStartIso(nowMs);
-  // Always align qualification start to the 1st of the Kigali month
-  const anchoredStartMs = Number.isFinite(parsedStart)
-    ? new Date(getCurrentKigaliMonthStartIso(parsedStart)).getTime()
-    : new Date(currentMonthStartIso).getTime();
-  const rawEndMs = addKigaliMonthsMs(anchoredStartMs, qualificationMonths);
+  const parsedEnd = config?.periodEndAt ? new Date(config.periodEndAt).getTime() : NaN;
 
-  // When a 1-month window has rolled past month-end, automatically roll forward to current month start
-  const shouldRollToCurrentMonth =
-    qualificationMonths === 1 && nowMs >= rawEndMs;
-  const periodStartMs = shouldRollToCurrentMonth
-    ? new Date(currentMonthStartIso).getTime()
-    : anchoredStartMs;
-  const periodEndMs = shouldRollToCurrentMonth
-    ? addKigaliMonthsMs(periodStartMs, 1)
-    : rawEndMs;
+  const hasExplicitStart = Number.isFinite(parsedStart);
+  const hasExplicitEnd = Number.isFinite(parsedEnd);
+
+  const periodStartMs = hasExplicitStart
+    ? parsedStart
+    : new Date(getCurrentKigaliMonthStartIso(nowMs)).getTime();
+
+  const periodEndMs =
+    hasExplicitEnd && parsedEnd > periodStartMs
+      ? parsedEnd
+      : addKigaliMonthsMs(periodStartMs, qualificationMonths);
+
   const isEnded = nowMs >= periodEndMs;
   const msRemaining = Math.max(0, periodEndMs - nowMs);
 
@@ -233,13 +390,84 @@ export function getParticipationPeriodState(
   };
 }
 
+export function getJoinDeadlineState(
+  joinDeadlineAt: string | null | undefined,
+  nowMs: number = Date.now()
+): NavoLeagueJoinDeadlineState {
+  if (!joinDeadlineAt) {
+    return {
+      hasDeadline: false,
+      joinDeadlineAt: null,
+      joinDeadlineMs: null,
+      isExpired: false,
+      msRemaining: 0,
+    };
+  }
+  const ms = new Date(joinDeadlineAt).getTime();
+  if (!Number.isFinite(ms)) {
+    return {
+      hasDeadline: false,
+      joinDeadlineAt: null,
+      joinDeadlineMs: null,
+      isExpired: false,
+      msRemaining: 0,
+    };
+  }
+  const remaining = Math.max(0, ms - nowMs);
+  return {
+    hasDeadline: true,
+    joinDeadlineAt: new Date(ms).toISOString(),
+    joinDeadlineMs: ms,
+    isExpired: nowMs >= ms,
+    msRemaining: remaining,
+  };
+}
+
+export function getDeletionWarningState(
+  config: Pick<NavoLeagueConfig, "scheduledDeleteAt" | "deleteDelayLabel"> | null | undefined,
+  nowMs: number = Date.now()
+): NavoLeagueDeletionState {
+  if (!config?.scheduledDeleteAt) {
+    return {
+      pendingDeletion: false,
+      isExpiredForRemoval: false,
+      scheduledDeleteAt: null,
+      scheduledDeleteMs: null,
+      msRemaining: 0,
+      deleteDelayLabel: config?.deleteDelayLabel || null,
+    };
+  }
+  const ms = new Date(config.scheduledDeleteAt).getTime();
+  if (!Number.isFinite(ms)) {
+    return {
+      pendingDeletion: false,
+      isExpiredForRemoval: false,
+      scheduledDeleteAt: null,
+      scheduledDeleteMs: null,
+      msRemaining: 0,
+      deleteDelayLabel: null,
+    };
+  }
+  const remaining = Math.max(0, ms - nowMs);
+  return {
+    pendingDeletion: remaining > 0,
+    isExpiredForRemoval: remaining === 0,
+    scheduledDeleteAt: new Date(ms).toISOString(),
+    scheduledDeleteMs: ms,
+    msRemaining: remaining,
+    deleteDelayLabel: config.deleteDelayLabel || null,
+  };
+}
+
 export function getDefaultNavoLeagueInviteMessage(
   language: string,
   opts: {
     seasonName?: string;
     requiredCourses: number;
     requiredDays: number;
+    requiredExams?: number;
     qualificationMonths: number;
+    countingMode?: NavoLeagueCountingMode;
   }
 ): string {
   const lang = String(language || "").toLowerCase();
@@ -248,35 +476,60 @@ export function getDefaultNavoLeagueInviteMessage(
   const months = Math.max(1, Math.round(Number(opts.qualificationMonths) || 1));
   const courses = Math.max(1, Math.round(Number(opts.requiredCourses) || 6));
   const days = Math.max(1, Math.round(Number(opts.requiredDays) || 6));
+  const exams = Math.max(0, Math.round(Number(opts.requiredExams) || 0));
 
   if (isRw) {
+    const examPart = exams > 0 ? ` n'ibizamini by'imyitozo ${exams}` : "";
+    if (opts.countingMode === "after_join") {
+      return `Injira muri ${opts.seasonName || "Navo League"}! Tsinda amasomo ${courses}, wige iminsi ${days}${examPart} nyuma yo kwinjira.`;
+    }
     return months === 1
-      ? `Injira muri ${opts.seasonName || "Navo League"}! Tsinda amasomo ${courses} kandi wige iminsi ${days} muri uku kwezi kugira ngo winjire mu irushanwa rya Navo League.`
-      : `Injira muri ${opts.seasonName || "Navo League"}! Tsinda amasomo ${courses} kandi wige iminsi ${days} mu mezi ${months} kugira ngo winjire mu irushanwa rya Navo League.`;
+      ? `Injira muri ${opts.seasonName || "Navo League"}! Tsinda amasomo ${courses}, wige iminsi ${days}${examPart} kugira ngo winjire mu irushanwa.`
+      : `Injira muri ${opts.seasonName || "Navo League"}! Tsinda amasomo ${courses}, wige iminsi ${days}${examPart} mu mezi ${months} kugira ngo winjire mu irushanwa.`;
   }
   if (isFr) {
+    const examPart = exams > 0 ? ` et réussir ${exams} examen(s) blanc(s)` : "";
+    if (opts.countingMode === "after_join") {
+      return `Rejoignez ${opts.seasonName || "Navo League"} ! Réussissez ${courses} cours, étudiez ${days} jours${examPart} après inscription.`;
+    }
     return months === 1
-      ? `Rejoignez ${opts.seasonName || "Navo League"} ! Réussissez ${courses} cours et étudiez ${days} jours ce mois-ci pour participer à la compétition.`
-      : `Rejoignez ${opts.seasonName || "Navo League"} ! Réussissez ${courses} cours et étudiez ${days} jours sur ${months} mois pour participer à la compétition.`;
+      ? `Rejoignez ${opts.seasonName || "Navo League"} ! Réussissez ${courses} cours, étudiez ${days} jours${examPart} ce mois-ci pour participer.`
+      : `Rejoignez ${opts.seasonName || "Navo League"} ! Réussissez ${courses} cours, étudiez ${days} jours${examPart} sur ${months} mois pour participer.`;
+  }
+  const examPart = exams > 0 ? `, and pass ${exams} practice exam${exams === 1 ? "" : "s"}` : "";
+  if (opts.countingMode === "after_join") {
+    return `Join ${opts.seasonName || "Navo League"}! Pass ${courses} courses, study ${days} days${examPart} after joining to qualify.`;
   }
   return months === 1
-    ? `Join ${opts.seasonName || "Navo League"}! Pass ${courses} courses and study ${days} days this month to qualify for the championship exam and compete on the leaderboard.`
-    : `Join ${opts.seasonName || "Navo League"}! Pass ${courses} courses and study ${days} days within this ${months}-month period to qualify for the championship exam.`;
+    ? `Join ${opts.seasonName || "Navo League"}! Pass ${courses} courses, study ${days} days${examPart} to qualify for the championship exam.`
+    : `Join ${opts.seasonName || "Navo League"}! Pass ${courses} courses, study ${days} days${examPart} within this ${months}-month period to qualify.`;
 }
 
 export function computeReadinessPercent(
   coursesPassed: number,
   requiredCourses: number,
   studyDays: number,
-  requiredDays: number
+  requiredDays: number,
+  examsPassed: number = 0,
+  requiredExams: number = 0
 ): number {
   const reqC = Math.max(1, Number(requiredCourses) || 1);
   const reqD = Math.max(1, Number(requiredDays) || 1);
-  if (coursesPassed >= reqC && studyDays >= reqD) {
+  const reqE = Math.max(0, Number(requiredExams) || 0);
+
+  const coursesDone = coursesPassed >= reqC;
+  const daysDone = studyDays >= reqD;
+  const examsDone = reqE === 0 || examsPassed >= reqE;
+
+  if (coursesDone && daysDone && examsDone) {
     return 100;
   }
   const cRatio = Math.min(1, Math.max(0, coursesPassed) / reqC);
   const dRatio = Math.min(1, Math.max(0, studyDays) / reqD);
+  if (reqE > 0) {
+    const eRatio = Math.min(1, Math.max(0, examsPassed) / reqE);
+    return Math.min(99, Math.max(0, Math.round(((cRatio + dRatio + eRatio) / 3) * 100)));
+  }
   return Math.min(99, Math.max(0, Math.round((cRatio * 0.5 + dRatio * 0.5) * 100)));
 }
 

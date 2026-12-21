@@ -76,6 +76,36 @@ export function isRwandaPvsCategory(category: {
   return /rwanda\s*pvs/i.test(name);
 }
 
+export const EXAM_CATEGORY_ORDER_CONFIG_KEY = "navo_exam_category_order";
+
+export function applyExamCategoryOrder<
+  T extends { id?: string | null; name?: string | null }
+>(categories: T[], orderedIds?: string[] | null): T[] {
+  const prioritized = prioritizeRwandaPvsCategories(categories);
+  if (!Array.isArray(orderedIds) || orderedIds.length === 0 || prioritized.length <= 1) {
+    return prioritized;
+  }
+  const orderMap = new Map<string, number>();
+  orderedIds.forEach((id, idx) => {
+    if (typeof id === "string" && id.trim() && !orderMap.has(id.trim())) {
+      orderMap.set(id.trim(), idx);
+    }
+  });
+  if (orderMap.size === 0) return prioritized;
+
+  const arranged: T[] = [];
+  const rest: T[] = [];
+  for (const cat of prioritized) {
+    if (cat.id && orderMap.has(cat.id)) {
+      arranged.push(cat);
+    } else {
+      rest.push(cat);
+    }
+  }
+  arranged.sort((a, b) => (orderMap.get(a.id || "") ?? 0) - (orderMap.get(b.id || "") ?? 0));
+  return [...arranged, ...rest];
+}
+
 export function prioritizeRwandaPvsCategories<
   T extends { id?: string | null; name?: string | null }
 >(categories: T[]): T[] {

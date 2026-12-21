@@ -6,6 +6,7 @@ import { normalizeCanonicalExamLanguage } from "@/lib/exam-settings";
 import { getBuiltinFallbackQuestions } from "@/lib/exam-question-utils";
 import { EXTERNAL_EXAM_CATEGORY_ID } from "@/lib/supabase/external";
 import { isUUID } from "@/lib/utils";
+import { parseJsonBody } from "@/lib/safe-request";
 import type { ExamAnswer } from "@/lib/database.types";
 
 export const dynamic = "force-dynamic";
@@ -17,7 +18,10 @@ async function secureJsonResponse(data: unknown, status = 200) {
 
 export async function POST(req: NextRequest) {
   try {
-    const rawBody = await req.json();
+    const rawBody = await parseJsonBody<any>(req);
+    if (!rawBody) {
+      return secureJsonResponse({ error: "Invalid JSON payload" }, 400);
+    }
     const body = isEncryptedEnvelope(rawBody) ? await decryptPayload(rawBody) : rawBody;
     const attemptData = body?.attemptData || body || {};
 
@@ -252,7 +256,10 @@ export async function POST(req: NextRequest) {
 
 export async function PATCH(req: NextRequest) {
   try {
-    const rawBody = await req.json();
+    const rawBody = await parseJsonBody<any>(req);
+    if (!rawBody) {
+      return secureJsonResponse({ error: "Invalid JSON payload" }, 400);
+    }
     const body = isEncryptedEnvelope(rawBody) ? await decryptPayload(rawBody) : rawBody;
     const attemptId = String(body?.attemptId || "").trim();
     const rawLanguage = body?.language;

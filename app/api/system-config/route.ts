@@ -3,6 +3,7 @@ import { getAuthUserFromRequest } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isAdmin, isStrictlyStudentEmail } from "@/lib/permissions";
 import { CACHE_KEYS, getCached, invalidateCache, invalidateCachePrefix } from "@/lib/server-cache";
+import { parseJsonBody } from "@/lib/safe-request";
 
 export const dynamic = "force-dynamic";
 
@@ -98,7 +99,10 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Forbidden: Admin access required" }, { status: 403 });
     }
 
-    const body = await request.json();
+    const body = await parseJsonBody<Record<string, any>>(request);
+    if (!body) {
+      return NextResponse.json({ error: "Invalid JSON payload" }, { status: 400 });
+    }
     const now = new Date().toISOString();
 
     // Support batch updates: { items: [{ key, value, description }] } or single { key, value, description }

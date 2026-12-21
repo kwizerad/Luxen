@@ -3,12 +3,11 @@
 import { createContext, useContext, useState, ReactNode, useEffect, useCallback } from "react";
 import { usePathname } from "next/navigation";
 import en from "./translations/en";
-import rw from "./translations/rw";
-import fr from "./translations/fr";
 import { createClient } from "./supabase/client";
 import { getCachedSystemConfigRows } from "./feature-flags";
 
 type Language = string;
+type LangCode = "en" | "rw" | "fr";
 
 interface LanguageContextType {
   language: Language;
@@ -20,14 +19,36 @@ interface LanguageContextType {
 
 const LanguageContext = createContext<LanguageContextType | undefined>(undefined);
 
-const translations: Record<Language, Record<string, string>> = {
-  English: en,
-  en: en,
-  Kinyarwanda: rw,
-  rw: rw,
-  French: fr,
-  fr: fr,
+const dictionaryCache: Partial<Record<LangCode, Record<string, string>>> = {
+  en,
 };
+const pendingLoads = new Map<LangCode, Promise<Record<string, string>>>();
+
+function loadDictionary(code: LangCode): Promise<Record<string, string>> {
+  const cached = dictionaryCache[code];
+  if (cached) return Promise.resolve(cached);
+  const existing = pendingLoads.get(code);
+  if (existing) return existing;
+
+  const loader =
+    code === "rw"
+      ? import("./translations/rw").then((m) => m.default)
+      : import("./translations/fr").then((m) => m.default);
+
+  const tracked = loader
+    .then((dict) => {
+      dictionaryCache[code] = dict;
+      pendingLoads.delete(code);
+      return dict;
+    })
+    .catch(() => {
+      pendingLoads.delete(code);
+      return en;
+    });
+
+  pendingLoads.set(code, tracked);
+  return tracked;
+}
 
 const ALL_LANGUAGES = [
   { value: "English", label: "English", flag: "🇬🇧", configKey: "english" },
@@ -115,7 +136,30 @@ export function LanguageProvider({
 
   // Admin panel is English-only; other areas use the selected language
   const effectiveLanguage: Language = isAdminRoute ? "English" : language;
+  const effectiveCode = languageToCode(effectiveLanguage);
   const effectiveIsRTL = false;
+
+  const [activeDict, setActiveDict] = useState<Record<string, string>>(
+    () => dictionaryCache[effectiveCode] || en
+  );
+
+  // Lazy-load non-English dictionaries on demand and retain previous text during transition
+  useEffect(() => {
+    const cached = dictionaryCache[effectiveCode];
+    if (cached) {
+      setActiveDict(cached);
+      return;
+    }
+    let cancelled = false;
+    void loadDictionary(effectiveCode).then((dict) => {
+      if (!cancelled) {
+        setActiveDict(dict);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [effectiveCode]);
 
   const normalizeLanguage = useCallback((lang?: string | null): Language => {
     return normalizeLanguageValue(lang);
@@ -286,9 +330,8 @@ export function LanguageProvider({
     if (key === "navo") {
       return mounted ? systemName : "Navo";
     }
-    const langTranslations = translations[effectiveLanguage] || translations["Kinyarwanda"];
-    return langTranslations[key] || translations["English"][key] || key;
-  }, [effectiveLanguage, mounted, systemName]);
+    return activeDict[key] || en[key] || key;
+  }, [activeDict, mounted, systemName]);
 
   return (
     <LanguageContext.Provider value={{ language: effectiveLanguage, setLanguage, t, isRTL: effectiveIsRTL, availableLanguages }}>

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createAdminClient, isSupabaseAdminConfigured } from "@/lib/supabase/admin";
+import { checkRateLimit, extractRequestIp, parseJsonBody } from "@/lib/safe-request";
 
 function isPrivateIp(ip: string): boolean {
   if (!ip) return false;
@@ -227,7 +228,19 @@ function parseBrowserInfo(userAgent: string, chPlatformVersion?: string | null, 
 
 export async function POST(req: Request) {
   try {
-    const body = await req.json();
+    const rate = checkRateLimit("track-visit", extractRequestIp(req), 30, 60_000);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { ok: false, error: "Too many requests" },
+        { status: 429, headers: { "Retry-After": "60" } }
+      );
+    }
+
+    const body = await parseJsonBody<Record<string, any>>(req);
+    if (!body) {
+      return NextResponse.json({ ok: false, ignored: true }, { status: 200 });
+    }
+
     const {
       fingerprint,
       screenWidth,

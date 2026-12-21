@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { checkRateLimit, extractRequestIp, parseJsonBody } from "@/lib/safe-request";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import {
@@ -216,7 +217,18 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const rawBody = await req.json();
+    const rate = checkRateLimit("guest-exam", extractRequestIp(req), 25, 60_000);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { error: "Too many requests. Please wait a moment and try again." },
+        { status: 429, headers: { "Retry-After": "60" } }
+      );
+    }
+
+    const rawBody = await parseJsonBody<Record<string, any>>(req);
+    if (!rawBody) {
+      return NextResponse.json({ error: "Invalid request payload" }, { status: 400 });
+    }
     const body = isEncryptedEnvelope(rawBody)
       ? await decryptPayload(rawBody)
       : rawBody;

@@ -3,9 +3,14 @@ import { createClient, getAuthUserFromRequest } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { triggerOpportunisticExamCleanup } from "@/lib/exam-cleanup";
 import {
+  formatGroupExamNavoCode,
   getChallengeLanguagesMap,
+  getChallengePlayroomMap,
+  getChallengePublicMap,
   getChallengesSharePreferences,
   setChallengeLanguage,
+  setChallengePlayroom,
+  setChallengePublic,
 } from "@/lib/group-exam-privacy";
 
 export async function GET(request: NextRequest) {
@@ -29,13 +34,32 @@ export async function GET(request: NextRequest) {
         .eq("status", "active")
         .lt("created_at", activeCutoff);
 
-      // 2. Any pending challenge older than 2 minutes where no one took the exam is cancelled
+      // 2. Any pending challenge older than 2 minutes (10 minutes for Playrooms) is cancelled
       const pendingCutoff = new Date(now - 2 * 60 * 1000).toISOString();
-      await adminClient
+      const { data: stalePending } = await adminClient
         .from("exam_challenges")
-        .update({ status: "cancelled", updated_at: new Date().toISOString() })
+        .select("id, created_at")
         .eq("status", "pending")
         .lt("created_at", pendingCutoff);
+      if (Array.isArray(stalePending) && stalePending.length > 0) {
+        const playroomFlags = await getChallengePlayroomMap(
+          adminClient,
+          stalePending.map((c) => c.id)
+        );
+        const idsToCancel = stalePending
+          .filter((c) => {
+            const ageMs = now - new Date(c.created_at).getTime();
+            const isPlayroom = Boolean(playroomFlags[c.id]);
+            return isPlayroom ? ageMs > 10 * 60 * 1000 : ageMs > 2 * 60 * 1000;
+          })
+          .map((c) => c.id);
+        if (idsToCancel.length > 0) {
+          await adminClient
+            .from("exam_challenges")
+            .update({ status: "cancelled", updated_at: new Date().toISOString() })
+            .in("id", idsToCancel);
+        }
+      }
     } catch (cleanupErr) {
       console.error("Failed to auto-update stale challenges status:", cleanupErr);
     }
@@ -140,13 +164,21 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    const [sharePrefsMap, challengeLangMap] = await Promise.all([
+    const [sharePrefsMap, challengeLangMap, playroomMap, publicRoomMap] = await Promise.all([
       getChallengesSharePreferences(
         adminClient,
         (challenges || []).map((c) => c.id),
         participants || []
       ),
       getChallengeLanguagesMap(
+        adminClient,
+        (challenges || []).map((c) => c.id)
+      ),
+      getChallengePlayroomMap(
+        adminClient,
+        (challenges || []).map((c) => c.id)
+      ),
+      getChallengePublicMap(
         adminClient,
         (challenges || []).map((c) => c.id)
       ),
@@ -219,6 +251,9 @@ export async function GET(request: NextRequest) {
       return {
         ...c,
         language: c.language || challengeLangMap[c.id] || undefined,
+        is_playroom: Boolean(playroomMap[c.id]),
+        is_public: Boolean(publicRoomMap[c.id]),
+        room_code: formatGroupExamNavoCode(c.id),
         participants: parts,
         creator_profile: profileMap[c.creator_id] || null,
         attempted_participants_count: attemptedCount,
@@ -242,7 +277,16 @@ export async function POST(request: NextRequest) {
     }
 
     const body = await request.json();
-    const { category_id, category_name, invite_user_ids, language: rawLanguage } = body;
+    const {
+      category_id,
+      category_name,
+      invite_user_ids,
+      language: rawLanguage,
+      mode: rawMode,
+      is_public: rawIsPublic,
+    } = body;
+    const isPlayroom = String(rawMode || "").toLowerCase() === "playroom";
+    const isPublicRoom = Boolean(rawIsPublic);
 
     const normalizeExamLanguage = (val?: string | null): string => {
       const lower = (val || "").trim().toLowerCase();
@@ -264,7 +308,7 @@ export async function POST(request: NextRequest) {
       )
     );
 
-    if (cleanInviteUserIds.length === 0) {
+    if (!isPlayroom && cleanInviteUserIds.length === 0) {
       return NextResponse.json({ error: "At least one classmate or friend must be invited (cannot invite yourself)" }, { status: 400 });
     }
 
@@ -359,6 +403,12 @@ export async function POST(request: NextRequest) {
     if (challengeError) throw new Error(challengeError.message || "Failed to create challenge");
 
     await setChallengeLanguage(adminClient, challenge.id, examLanguage);
+    if (isPlayroom) {
+      await setChallengePlayroom(adminClient, challenge.id, true);
+    }
+    if (isPublicRoom) {
+      await setChallengePublic(adminClient, challenge.id, true);
+    }
 
     const participants = [
       { challenge_id: challenge.id, user_id: user.id, status: "ready", ready_at: new Date().toISOString() },
@@ -398,7 +448,18 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    return NextResponse.json({ challenge: { ...challenge, language: challenge?.language || examLanguage }, status: "success" });
+    return NextResponse.json({
+      challenge: {
+        ...challenge,
+        language: challenge?.language || examLanguage,
+        is_playroom: isPlayroom,
+        is_public: isPublicRoom,
+        room_code: formatGroupExamNavoCode(challenge.id),
+      },
+      room_code: formatGroupExamNavoCode(challenge.id),
+      is_public: isPublicRoom,
+      status: "success",
+    });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to create exam challenge.";
     return NextResponse.json({ error: message }, { status: 500 });

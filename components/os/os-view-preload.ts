@@ -11,6 +11,7 @@ const VIEW_IMPORTERS: Record<string, () => Promise<unknown>> = {
   results: () => import("@/components/spa-views/exam-history-view"),
   phone: () => import("@/components/spa-views/phone-view"),
   "navo-league": () => import("@/components/spa-views/navo-league-view"),
+  rota: () => import("@/components/spa-views/rota-view"),
   agora: () => import("@/components/spa-views/classmates-view"),
   classmates: () => import("@/components/spa-views/classmates-view"),
   settings: () => import("@/components/spa-views/settings-view"),
@@ -55,6 +56,7 @@ export function preloadOSAppModules(): Promise<void> {
       preloadOSViewChunk("results"),
       preloadOSViewChunk("phone"),
       preloadOSViewChunk("navo-league"),
+      preloadOSViewChunk("rota"),
       preloadOSViewChunk("classmates"),
       preloadOSViewChunk("settings"),
     ]).then(() => {});

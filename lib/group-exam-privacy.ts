@@ -329,3 +329,141 @@ export async function getChallengeQuestionIds(
   } catch {}
   return [];
 }
+
+const PLAYROOM_KEY_PREFIX = "group_playroom:";
+
+export function formatGroupExamNavoCode(challengeId: string): string {
+  const clean = String(challengeId || "")
+    .replace(/-/g, "")
+    .slice(0, 8)
+    .toUpperCase();
+  return clean ? `NAVO-${clean}` : "";
+}
+
+export async function setChallengePlayroom(
+  adminClient: SupabaseClient,
+  challengeId: string,
+  isPlayroom: boolean
+): Promise<void> {
+  if (!challengeId) return;
+  try {
+    await adminClient.from("system_config").upsert(
+      {
+        key: `${PLAYROOM_KEY_PREFIX}${challengeId}`,
+        value: isPlayroom ? "true" : "false",
+        description: "Group exam open playroom flag (shareable NAVO code)",
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "key" }
+    );
+  } catch (err) {
+    console.warn("[group-exam-privacy] Failed storing playroom flag:", err);
+  }
+}
+
+export async function isChallengePlayroom(
+  adminClient: SupabaseClient,
+  challengeId: string
+): Promise<boolean> {
+  if (!challengeId) return false;
+  try {
+    const { data, error } = await adminClient
+      .from("system_config")
+      .select("value")
+      .eq("key", `${PLAYROOM_KEY_PREFIX}${challengeId}`)
+      .maybeSingle();
+    return !error && String(data?.value).toLowerCase() === "true";
+  } catch {
+    return false;
+  }
+}
+
+export async function getChallengePlayroomMap(
+  adminClient: SupabaseClient,
+  challengeIds: string[]
+): Promise<Record<string, boolean>> {
+  const map: Record<string, boolean> = {};
+  if (!challengeIds.length) return map;
+  try {
+    const keys = challengeIds.map((id) => `${PLAYROOM_KEY_PREFIX}${id}`);
+    const { data, error } = await adminClient
+      .from("system_config")
+      .select("key, value")
+      .in("key", keys);
+    if (!error && Array.isArray(data)) {
+      for (const row of data) {
+        if (typeof row.key === "string" && row.key.startsWith(PLAYROOM_KEY_PREFIX)) {
+          const cid = row.key.slice(PLAYROOM_KEY_PREFIX.length);
+          map[cid] = String(row.value).toLowerCase() === "true";
+        }
+      }
+    }
+  } catch {}
+  return map;
+}
+
+const PUBLIC_ROOM_KEY_PREFIX = "group_public_room:";
+
+export async function setChallengePublic(
+  adminClient: SupabaseClient,
+  challengeId: string,
+  isPublic: boolean
+): Promise<void> {
+  if (!challengeId) return;
+  try {
+    await adminClient.from("system_config").upsert(
+      {
+        key: `${PUBLIC_ROOM_KEY_PREFIX}${challengeId}`,
+        value: isPublic ? "true" : "false",
+        description: "Group exam public room flag (listed for everyone to join without a code)",
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "key" }
+    );
+  } catch (err) {
+    console.warn("[group-exam-privacy] Failed storing public room flag:", err);
+  }
+}
+
+export async function isChallengePublic(
+  adminClient: SupabaseClient,
+  challengeId: string
+): Promise<boolean> {
+  if (!challengeId) return false;
+  try {
+    const { data, error } = await adminClient
+      .from("system_config")
+      .select("value")
+      .eq("key", `${PUBLIC_ROOM_KEY_PREFIX}${challengeId}`)
+      .maybeSingle();
+    return !error && String(data?.value).toLowerCase() === "true";
+  } catch {
+    return false;
+  }
+}
+
+export async function getChallengePublicMap(
+  adminClient: SupabaseClient,
+  challengeIds: string[]
+): Promise<Record<string, boolean>> {
+  const map: Record<string, boolean> = {};
+  if (!challengeIds.length) return map;
+  try {
+    const keys = challengeIds.map((id) => `${PUBLIC_ROOM_KEY_PREFIX}${id}`);
+    const { data, error } = await adminClient
+      .from("system_config")
+      .select("key, value")
+      .in("key", keys);
+    if (!error && Array.isArray(data)) {
+      for (const row of data) {
+        if (typeof row.key === "string" && row.key.startsWith(PUBLIC_ROOM_KEY_PREFIX)) {
+          const cid = row.key.slice(PUBLIC_ROOM_KEY_PREFIX.length);
+          map[cid] = String(row.value).toLowerCase() === "true";
+        }
+      }
+    }
+  } catch {}
+  return map;
+}
+
+

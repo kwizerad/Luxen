@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { checkRateLimit, extractRequestIp, parseJsonBody } from "@/lib/safe-request";
 import {
   fetchRegistrationCodes,
   fetchCodeDetails,
@@ -144,16 +145,26 @@ function checkDobMatch(
 }
 
 export async function POST(request: NextRequest) {
-  let body: {
+  const rate = checkRateLimit("check-marks", extractRequestIp(request), 15, 60_000);
+  if (!rate.allowed) {
+    return NextResponse.json<CheckMarksResponse>(
+      {
+        status: "error",
+        code: "INVALID_REQUEST",
+        message: "Too many requests. Please wait a minute and try again.",
+      },
+      { status: 429, headers: { "Retry-After": "60" } }
+    );
+  }
+
+  const parsed = await parseJsonBody<{
     national_id?: string;
     verification_type?: "name" | "dob";
     verification_value?: string;
     name?: string;
     dob?: string;
-  };
-  try {
-    body = await request.json();
-  } catch {
+  }>(request);
+  if (!parsed) {
     return NextResponse.json<CheckMarksResponse>(
       {
         status: "error",
@@ -164,6 +175,7 @@ export async function POST(request: NextRequest) {
       { status: 400 }
     );
   }
+  const body = parsed;
 
   const nationalId = (body.national_id || "").trim().replace(/\D/g, "");
   if (!nationalId || nationalId.length !== 16) {

@@ -160,3 +160,66 @@ self.addEventListener("fetch", (event) => {
     })
   );
 });
+
+// Web Push: display urgent & scheduled system notifications
+self.addEventListener("push", (event) => {
+  let payload = {};
+  try {
+    payload = event.data ? event.data.json() : {};
+  } catch {
+    payload = { title: "Navo Alert", body: event.data ? event.data.text() : "" };
+  }
+
+  const title = typeof payload.title === "string" && payload.title.trim() ? payload.title.trim() : "Navo Alert";
+  const body = typeof payload.body === "string" ? payload.body : "";
+  const severity = payload.severity || "warning";
+  const rawUrl = typeof payload.url === "string" ? payload.url.trim() : "/dashboard";
+  const safeUrl =
+    rawUrl.startsWith("/") && !rawUrl.startsWith("//")
+      ? rawUrl
+      : rawUrl.startsWith("https://") || rawUrl.startsWith("http://")
+      ? rawUrl
+      : "/dashboard";
+
+  const options = {
+    body,
+    icon: "/icons/icon-192x192.svg",
+    badge: "/icons/icon-96x96.svg",
+    tag: payload.tag || "navo-hard-alert",
+    renotify: severity === "critical" || severity === "warning",
+    requireInteraction: payload.requireInteraction !== false,
+    vibrate: severity === "critical" ? [240, 120, 240, 120, 320] : [180, 100, 180],
+    data: { url: safeUrl, alertId: payload.id || null },
+    actions: [{ action: "open", title: "Open Navo" }],
+  };
+
+  event.waitUntil(self.registration.showNotification(title, options));
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const data = event.notification.data || {};
+  const rawUrl = typeof data.url === "string" ? data.url : "/dashboard";
+  const targetUrl =
+    rawUrl.startsWith("/") && !rawUrl.startsWith("//")
+      ? new URL(rawUrl, self.location.origin).toString()
+      : rawUrl;
+
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((windowClients) => {
+      for (const client of windowClients) {
+        if ("focus" in client && client.url.startsWith(self.location.origin)) {
+          if ("navigate" in client && targetUrl) {
+            client.navigate(targetUrl).catch(() => {});
+          }
+          return client.focus();
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(targetUrl);
+      }
+      return undefined;
+    })
+  );
+});
+
