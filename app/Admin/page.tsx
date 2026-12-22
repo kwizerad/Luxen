@@ -4,7 +4,7 @@ export const dynamic = "force-dynamic";
 
 import Link from "next/link";
 import nextDynamic from "next/dynamic";
-import { useEffect, useState, useMemo, useCallback, useRef } from "react";
+import { Suspense, useEffect, useState, useMemo, useCallback, useRef } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import {
   Users, Settings, GraduationCap, FileText, Activity,
@@ -148,7 +148,7 @@ interface RealtimeEventItem {
 let cachedDashboardStats: AdminStats | null = null;
 let cachedCurrentUser: PermUser | null = null;
 
-export default function AdminDashboard() {
+function AdminDashboardContent() {
   const { t } = useLanguage();
   const searchParams = useSearchParams();
   const router = useRouter();
@@ -3441,5 +3441,13 @@ export default function AdminDashboard() {
         onClose={() => setAuditReportOpen(false)}
       />
     </div>
+  );
+}
+
+export default function AdminDashboard() {
+  return (
+    <Suspense fallback={null}>
+      <AdminDashboardContent />
+    </Suspense>
   );
 }

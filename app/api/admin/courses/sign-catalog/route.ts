@@ -4,6 +4,8 @@ import path from "path";
 import { GoogleGenAI } from "@google/genai";
 import { getGeminiApiKey } from "@/lib/ai/gemini-client";
 
+export const dynamic = "force-dynamic";
+
 interface SignCatalogItem {
   path: string;
   publicUrl: string;

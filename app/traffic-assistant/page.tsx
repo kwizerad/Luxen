@@ -41,9 +41,10 @@ export const metadata: Metadata = {
 export default async function TrafficAssistantPage({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string }>;
+  searchParams?: Promise<{ q?: string }> | { q?: string };
 }) {
-  const { q } = await searchParams;
+  const resolvedParams = searchParams ? await Promise.resolve(searchParams) : {};
+  const q = resolvedParams?.q;
 
   const jsonLd = {
     "@context": "https://schema.org",

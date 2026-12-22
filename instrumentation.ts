@@ -1,6 +1,10 @@
 export async function register() {
-  if (process.env.NEXT_RUNTIME === "nodejs") {
-    // Defer non-critical background jobs so dev server startup is instantaneous
+  if (
+    process.env.NEXT_RUNTIME === "nodejs" &&
+    process.env.NODE_ENV === "production" &&
+    process.env.VERCEL !== "1"
+  ) {
+    // Defer non-critical background jobs on long-lived Node servers
     setTimeout(async () => {
       try {
         const [

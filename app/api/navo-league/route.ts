@@ -26,7 +26,7 @@ export async function GET(request: NextRequest) {
     const rawPageSize = searchParams.get("candidatePageSize");
     const candidateSearch = searchParams.get("candidateSearch")?.trim() || undefined;
     const rawTab = searchParams.get("candidateTab")?.trim();
-    const candidateTab =
+    const candidateTab: "ready" | "studying" | undefined =
       rawTab === "ready" || rawTab === "studying" ? rawTab : undefined;
 
     const candidateOptions =

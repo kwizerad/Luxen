@@ -144,7 +144,7 @@ export async function generateMetadata(): Promise<Metadata> {
       title: configuredSystemName,
       startupImage: [
         { url: logoUrl || "/icons/icon-192x192.png", media: "(device-width: 320px)" },
-        { url: logoUrl || "/icons/icon-180x180.png", media: "(device-width: 375px)" },
+        { url: logoUrl || "/icons/apple-touch-icon.png", media: "(device-width: 375px)" },
       ],
     },
     other: {
@@ -217,11 +217,6 @@ export default async function RootLayout({
   return (
     <html lang={initialLangCode} suppressHydrationWarning className={inter.variable}>
       <head>
-        <link rel="preload" as="image" type="image/webp" href="/assets/aistudio/courses-icon-160.webp" />
-        <link rel="preload" as="image" type="image/webp" href="/assets/aistudio/agora-icon-160.webp" />
-        <link rel="preload" as="image" type="image/webp" href="/assets/aistudio/results-icon-160.webp" />
-        <link rel="preload" as="image" type="image/webp" href="/assets/aistudio/exam-center-icon-160.webp" />
-        <link rel="preload" as="image" type="image/webp" href="/assets/aistudio/road-signs-icon-160.webp" />
         <script src="https://accounts.google.com/gsi/client" async defer></script>
       </head>
       <body suppressHydrationWarning className={`${inter.className} antialiased min-h-[100dvh]`}>

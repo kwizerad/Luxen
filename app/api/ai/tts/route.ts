@@ -5,6 +5,8 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { CACHE_KEYS, getCached, invalidateCache } from "@/lib/server-cache";
 import crypto from "crypto";
 
+export const dynamic = "force-dynamic";
+
 const TTS_AUDIO_INDEX_CACHE_KEY = "tts:audio_index";
 
 async function getTTSAudioIndex(supabase: ReturnType<typeof createAdminClient>): Promise<Set<string>> {

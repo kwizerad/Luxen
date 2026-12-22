@@ -70,21 +70,21 @@ function CourseDynamicSkeleton() {
   return isSignsRoute ? <RoadSignsSkeleton /> : <CourseViewSkeleton />;
 }
 
-const CourseView = nextDynamic(() => import("@/components/spa-views/course-view").then(m => m.CourseView), { loading: () => <CourseDynamicSkeleton /> });
-const ServicesView = nextDynamic(() => import("@/components/spa-views/services-view").then(m => m.ServicesView), { loading: () => <ServicesViewSkeleton /> });
-const LiveExamView = nextDynamic(() => import("@/components/spa-views/live-exam-view").then(m => m.LiveExamView), { loading: () => <LiveExamViewSkeleton /> });
-const SettingsView = nextDynamic(() => import("@/components/spa-views/settings-view").then(m => m.SettingsView), { loading: () => <SettingsViewSkeleton /> });
-const RequestCodeView = nextDynamic(() => import("@/components/spa-views/request-code-view").then(m => m.RequestCodeView), { loading: () => <RequestCodeViewSkeleton /> });
-const ExamHistoryView = nextDynamic(() => import("@/components/spa-views/exam-history-view").then(m => m.ExamHistoryView), { loading: () => <ExamHistorySkeleton /> });
-const MyReportsView = nextDynamic(() => import("@/components/spa-views/my-reports-view").then(m => m.MyReportsView), { loading: () => <MyReportsViewSkeleton /> });
-const ClassmatesView = nextDynamic(() => import("@/components/spa-views/classmates-view").then(m => m.ClassmatesView), { loading: () => <ClassmatesViewSkeleton /> });
-const GroupExamResultsView = nextDynamic(() => import("@/components/group-exam-results-view").then(m => m.GroupExamResultsView), { loading: () => <GroupExamResultsSkeleton /> });
-const GroupExamView = nextDynamic(() => import("@/components/spa-views/group-exam-view").then(m => m.GroupExamView), { loading: () => <GroupExamViewSkeleton /> });
-const ChatListView = nextDynamic(() => import("@/components/spa-views/chat-list-view").then(m => m.ChatListView), { loading: () => <ChatListViewSkeleton /> });
-const ChatConversationView = nextDynamic(() => import("@/components/spa-views/chat-conversation-view").then(m => m.ChatConversationView), { loading: () => <ChatConversationViewSkeleton /> });
-const NavoLeagueView = nextDynamic(() => import("@/components/spa-views/navo-league-view").then(m => m.NavoLeagueView), { loading: () => <ExamHistorySkeleton /> });
-const RotaView = nextDynamic(() => import("@/components/spa-views/rota-view").then(m => m.RotaView), { loading: () => <GroupExamViewSkeleton /> });
-const PhoneView = nextDynamic(() => import("@/components/spa-views/phone-view").then(m => m.PhoneView), { loading: () => <SettingsViewSkeleton /> });
+const CourseView = nextDynamic(() => import("@/components/spa-views/course-view").then(m => m.CourseView), { ssr: false, loading: () => <CourseDynamicSkeleton /> });
+const ServicesView = nextDynamic(() => import("@/components/spa-views/services-view").then(m => m.ServicesView), { ssr: false, loading: () => <ServicesViewSkeleton /> });
+const LiveExamView = nextDynamic(() => import("@/components/spa-views/live-exam-view").then(m => m.LiveExamView), { ssr: false, loading: () => <LiveExamViewSkeleton /> });
+const SettingsView = nextDynamic(() => import("@/components/spa-views/settings-view").then(m => m.SettingsView), { ssr: false, loading: () => <SettingsViewSkeleton /> });
+const RequestCodeView = nextDynamic(() => import("@/components/spa-views/request-code-view").then(m => m.RequestCodeView), { ssr: false, loading: () => <RequestCodeViewSkeleton /> });
+const ExamHistoryView = nextDynamic(() => import("@/components/spa-views/exam-history-view").then(m => m.ExamHistoryView), { ssr: false, loading: () => <ExamHistorySkeleton /> });
+const MyReportsView = nextDynamic(() => import("@/components/spa-views/my-reports-view").then(m => m.MyReportsView), { ssr: false, loading: () => <MyReportsViewSkeleton /> });
+const ClassmatesView = nextDynamic(() => import("@/components/spa-views/classmates-view").then(m => m.ClassmatesView), { ssr: false, loading: () => <ClassmatesViewSkeleton /> });
+const GroupExamResultsView = nextDynamic(() => import("@/components/group-exam-results-view").then(m => m.GroupExamResultsView), { ssr: false, loading: () => <GroupExamResultsSkeleton /> });
+const GroupExamView = nextDynamic(() => import("@/components/spa-views/group-exam-view").then(m => m.GroupExamView), { ssr: false, loading: () => <GroupExamViewSkeleton /> });
+const ChatListView = nextDynamic(() => import("@/components/spa-views/chat-list-view").then(m => m.ChatListView), { ssr: false, loading: () => <ChatListViewSkeleton /> });
+const ChatConversationView = nextDynamic(() => import("@/components/spa-views/chat-conversation-view").then(m => m.ChatConversationView), { ssr: false, loading: () => <ChatConversationViewSkeleton /> });
+const NavoLeagueView = nextDynamic(() => import("@/components/spa-views/navo-league-view").then(m => m.NavoLeagueView), { ssr: false, loading: () => <ExamHistorySkeleton /> });
+const RotaView = nextDynamic(() => import("@/components/spa-views/rota-view").then(m => m.RotaView), { ssr: false, loading: () => <GroupExamViewSkeleton /> });
+const PhoneView = nextDynamic(() => import("@/components/spa-views/phone-view").then(m => m.PhoneView), { ssr: false, loading: () => <SettingsViewSkeleton /> });
 const HardAlertGate = nextDynamic(() => import("@/components/hard-alert-gate").then(m => m.HardAlertGate), { ssr: false });
 
 export default function DashboardPage() {
@@ -343,7 +343,7 @@ export default function DashboardPage() {
             onMinimize={() => navigate("home")}
             onClose={() => navigate("home")}
           >
-            <RotaView navigate={navigate} params={params} />
+            <RotaView navigate={navigate} params={Object.fromEntries(params.entries())} />
           </OSWindow>
         );
 

@@ -82,7 +82,7 @@ interface NavoLeagueViewProps {
 const CANDIDATE_PAGE_SIZE = 15;
 
 export function NavoLeagueView({ navigate }: NavoLeagueViewProps) {
-  const { user, profile } = useAuth();
+  const { user } = useAuth();
   const { language } = useLanguage();
   const langLower = String(language || "Kinyarwanda").toLowerCase();
   const isRw = langLower === "kinyarwanda" || langLower === "rw";
@@ -664,8 +664,12 @@ export function NavoLeagueView({ navigate }: NavoLeagueViewProps) {
     myLeaderboardIndex >= 0 ? overview.leaderboard[myLeaderboardIndex] : null;
   const myRank = myLeaderboardIndex >= 0 ? myLeaderboardIndex + 1 : null;
   const displayStudentName =
-    profile?.full_name?.trim() ||
-    [profile?.first_name, profile?.last_name].filter(Boolean).join(" ").trim() ||
+    String(user?.user_metadata?.full_name || "").trim() ||
+    [user?.user_metadata?.first_name, user?.user_metadata?.last_name]
+      .filter(Boolean)
+      .join(" ")
+      .trim() ||
+    String(user?.user_metadata?.name || "").trim() ||
     user?.email?.split("@")[0] ||
     "Student";
 
@@ -707,7 +711,7 @@ export function NavoLeagueView({ navigate }: NavoLeagueViewProps) {
                 }`}
               >
                 <span className="truncate max-w-[180px]">{lg.seasonName}</span>
-                {lg.userHasJoined && (
+                {lg.hasJoined && (
                   <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
                 )}
               </button>
@@ -1047,7 +1051,7 @@ export function NavoLeagueView({ navigate }: NavoLeagueViewProps) {
               </p>
               <p className="text-xs text-slate-600 dark:text-slate-300 tabular-nums">
                 {formatDuration(latestResult.durationSeconds)} ·{" "}
-                {formatKigaliDateTime(latestResult.submittedAt, true)}
+                {formatKigaliDateTime(latestResult.completedAt, true)}
               </p>
             </div>
           </div>
@@ -1061,7 +1065,7 @@ export function NavoLeagueView({ navigate }: NavoLeagueViewProps) {
                   openCertificateFor({
                     score: latestResult.scorePercentage,
                     durationSeconds: latestResult.durationSeconds,
-                    achievedAt: latestResult.submittedAt,
+                    achievedAt: latestResult.completedAt,
                     rank: myRank,
                   })
                 }
@@ -1565,7 +1569,7 @@ export function NavoLeagueView({ navigate }: NavoLeagueViewProps) {
                       {formatDuration(att.durationSeconds)}
                     </p>
                     <p className="text-slate-500 dark:text-slate-400 tabular-nums">
-                      {formatKigaliDateTime(att.submittedAt, true)}
+                      {formatKigaliDateTime(att.completedAt, true)}
                     </p>
                   </div>
                   <div className="flex items-center gap-2 shrink-0 tabular-nums">

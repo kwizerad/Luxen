@@ -1,7 +1,6 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   distDir: process.env.NODE_ENV === 'production' ? '.next' : '.next-dev',
-  output: 'standalone',
   images: {
     unoptimized: false,
     formats: ['image/avif', 'image/webp'],
@@ -28,11 +27,6 @@ const nextConfig = {
   onDemandEntries: {
     maxInactiveAge: 1000 * 30,
     pagesBufferLength: 1,
-  },
-  experimental: {
-    webpackBuildWorker: false,
-    cpus: 1,
-    workerThreads: false,
   },
   async headers() {
     return [

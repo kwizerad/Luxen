@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
+export const dynamic = "force-dynamic";
+
 /**
  * Handles Google Identity Services redirect POST callback.
  * When GIS runs with ux_mode: "redirect", Google POSTs form data with

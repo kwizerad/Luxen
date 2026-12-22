@@ -6,13 +6,15 @@ import { isAdmin } from "@/lib/permissions";
 import { CACHE_KEYS, getCached, invalidateCache, invalidateCachePrefix } from "@/lib/server-cache";
 import { parseJsonBody } from "@/lib/safe-request";
 
+export const dynamic = "force-dynamic";
+
 // GET system config value by key (all authenticated users can read; public configs can be read anonymously)
 export async function GET(
   request: NextRequest,
-  { params }: { params: Promise<{ key: string }> }
+  { params }: { params: Promise<{ key: string }> | { key: string } }
 ) {
   try {
-    const { key } = await params;
+    const { key } = await Promise.resolve(params);
 
     const PUBLIC_CONFIG_KEYS = [
       "theme_config",
@@ -81,10 +83,10 @@ export async function GET(
 // PUT/UPDATE system config value (admin only)
 export async function PUT(
   request: NextRequest,
-  { params }: { params: Promise<{ key: string }> }
+  { params }: { params: Promise<{ key: string }> | { key: string } }
 ) {
   try {
-    const { key } = await params;
+    const { key } = await Promise.resolve(params);
     const user = await getAuthUserFromRequest(request);
 
     if (!user) {

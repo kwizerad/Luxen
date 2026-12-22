@@ -3,7 +3,7 @@
 import { createClient } from "./client";
 import { isAdmin, isPrimaryAdmin, canAddQuestions, hasReadWriteQuestionAccess, canManageExamSettings, PRIMARY_ADMIN_EMAIL } from "@/lib/permissions";
 import { getCurrentUser } from "@/lib/auth-utils";
-import { normalizeExamSettings, isWithinAvailabilityWindow, questionHasAnyImage, shuffle, applyExamCategoryOrder, EXAM_CATEGORY_ORDER_CONFIG_KEY, normalizeCanonicalExamLanguage } from "@/lib/exam-settings";
+import { normalizeExamSettings, isWithinAvailabilityWindow, questionHasAnyImage, shuffle, applyExamCategoryOrder, prioritizeRwandaPvsCategories, EXAM_CATEGORY_ORDER_CONFIG_KEY, normalizeCanonicalExamLanguage } from "@/lib/exam-settings";
 import { EXTERNAL_EXAM_CATEGORY_ID, isExternalExamCategoryId, isExternalModuleId, isExternalLessonId } from "@/lib/supabase/external";
 import { secureApiPost, authFetch } from "@/lib/e2e-crypto";
 import { invalidateServicesConfigCache } from "@/lib/feature-flags";

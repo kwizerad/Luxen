@@ -22,64 +22,79 @@ function AdminViewSkeleton({ label }: { label: string }) {
   );
 }
 
-// Dynamically import every Admin workspace module so all views live inside a unified client-side SPA
+// Dynamically import every Admin workspace module on the client so SSR never compiles all 15 heavy views at once
 const AdminDashboardView = dynamic(() => import("@/app/Admin/page"), {
+  ssr: false,
   loading: () => <AdminViewSkeleton label="Command Center" />,
 });
 
 const AdminCourseHubView = dynamic(() => import("@/app/Admin/course/page"), {
+  ssr: false,
   loading: () => <AdminViewSkeleton label="Course Hub" />,
 });
 
 const AdminCourseStudioView = dynamic(() => import("@/app/Admin/course-studio/page"), {
+  ssr: false,
   loading: () => <AdminViewSkeleton label="Course Studio" />,
 });
 
 const AdminCourseManagementView = dynamic(() => import("@/app/Admin/course-management/page"), {
+  ssr: false,
   loading: () => <AdminViewSkeleton label="Course Curriculum Manager" />,
 });
 
 const AdminExamsView = dynamic(() => import("@/app/Admin/exams/page"), {
+  ssr: false,
   loading: () => <AdminViewSkeleton label="Exams & Categories" />,
 });
 
 const AdminQuestionsView = dynamic(() => import("@/app/Admin/questions/page"), {
+  ssr: false,
   loading: () => <AdminViewSkeleton label="Question Bank" />,
 });
 
 const AdminRetakeRequestsView = dynamic(() => import("@/app/Admin/retake-requests/page"), {
+  ssr: false,
   loading: () => <AdminViewSkeleton label="Retake Approvals" />,
 });
 
 const AdminUsersView = dynamic(() => import("@/app/Admin/users/page"), {
+  ssr: false,
   loading: () => <AdminViewSkeleton label="User Management" />,
 });
 
 const AdminReportsView = dynamic(() => import("@/app/Admin/reports/page"), {
+  ssr: false,
   loading: () => <AdminViewSkeleton label="Safety & Incident Reports" />,
 });
 
 const AdminNotificationsView = dynamic(() => import("@/app/Admin/notifications/page"), {
+  ssr: false,
   loading: () => <AdminViewSkeleton label="Broadcast & Notifications" />,
 });
 
 const AdminAuditView = dynamic(() => import("@/app/Admin/audit/page"), {
+  ssr: false,
   loading: () => <AdminViewSkeleton label="Security Audit Trail" />,
 });
 
 const AdminGazetteView = dynamic(() => import("@/app/Admin/gazette/page"), {
+  ssr: false,
   loading: () => <AdminViewSkeleton label="Official Gazette Manager" />,
 });
 
 const AdminNavoLeagueView = dynamic(() => import("@/app/Admin/navo-league/page"), {
+  ssr: false,
   loading: () => <AdminViewSkeleton label="Navo League" />,
 });
 
 const AdminContactView = dynamic(() => import("@/app/Admin/contact/page"), {
+  ssr: false,
   loading: () => <AdminViewSkeleton label="Contact Directory" />,
 });
 
 const AdminSettingsView = dynamic(() => import("@/app/Admin/settings/page"), {
+  ssr: false,
   loading: () => <AdminViewSkeleton label="System Settings" />,
 });
 

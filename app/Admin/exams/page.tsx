@@ -1,6 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+export const dynamic = "force-dynamic";
+
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
@@ -56,7 +58,7 @@ const ADMIN_EMAIL = DEFAULT_ADMIN_EMAIL;
 let cachedExamCategories: ExamCategory[] | null = null;
 let cachedCategoryQuestionCounts: Record<string, number> | null = null;
 
-export default function ExamManagementPage() {
+function ExamManagementPageContent() {
   const { config } = useBrandingConfig();
   const { t } = useLanguage();
   const [categories, setCategories] = useState<ExamCategory[]>(cachedExamCategories || []);
@@ -2345,5 +2347,13 @@ export default function ExamManagementPage() {
       </Dialog>
       </div>
     </>
+  );
+}
+
+export default function ExamManagementPage() {
+  return (
+    <Suspense fallback={null}>
+      <ExamManagementPageContent />
+    </Suspense>
   );
 }

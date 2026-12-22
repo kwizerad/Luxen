@@ -74,7 +74,7 @@ export function LeagueSwitchDialog({
                 <div className="flex items-center justify-between gap-2">
                   <span>{loc("Progress", "Iterambere", "Progrès")}</span>
                   <span className="font-bold text-slate-900 dark:text-white">
-                    {currentLeague.userReadinessPercent}%
+                    {currentLeague.readinessPercent}%
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-2">

@@ -42,7 +42,13 @@ export async function GET(request: NextRequest) {
     const rawPageSize = searchParams.get("studentPageSize");
     const studentSearch = searchParams.get("studentSearch")?.trim() || undefined;
     const rawFilter = searchParams.get("studentFilter")?.trim();
-    const studentFilter =
+    const studentFilter:
+      | "all"
+      | "qualified"
+      | "in_progress"
+      | "not_joined"
+      | "winners"
+      | undefined =
       rawFilter === "all" ||
       rawFilter === "qualified" ||
       rawFilter === "in_progress" ||

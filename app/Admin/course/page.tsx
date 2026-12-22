@@ -2,7 +2,7 @@
 
 export const dynamic = "force-dynamic";
 
-import { useEffect, useState, useCallback } from "react";
+import { Suspense, useEffect, useState, useCallback } from "react";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
 import { BookOpen, Layers, Languages, Loader2, Database } from "lucide-react";
 import { useLanguage } from "@/lib/language-context";
@@ -19,7 +19,7 @@ type CourseTab = "management" | "translation" | "studio" | "external";
 
 const VALID_TABS: CourseTab[] = ["management", "translation", "studio", "external"];
 
-export default function CoursePage() {
+function CoursePageContent() {
   const { t } = useLanguage();
   const router = useRouter();
   const pathname = usePathname();
@@ -219,5 +219,13 @@ export default function CoursePage() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function CoursePage() {
+  return (
+    <Suspense fallback={null}>
+      <CoursePageContent />
+    </Suspense>
   );
 }

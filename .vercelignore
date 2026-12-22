@@ -1,13 +1,21 @@
 # Build artifacts
+.next
+.next-dev
 out
 dist
+tsconfig.tsbuildinfo
 
 # Dependencies
 node_modules
 
-# Cache
+# Cache & logs
 .cache
 .turbo
+*.log
+
+# Local scripts & env
+scripts
+.env*.local
 
 # IDE
 .idea

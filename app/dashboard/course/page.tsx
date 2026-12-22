@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect } from "react";
+import { Suspense, useEffect } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 
-export default function CourseRedirect() {
+function CourseRedirectContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
 
@@ -26,4 +26,12 @@ export default function CourseRedirect() {
   }, [router, searchParams]);
 
   return null;
+}
+
+export default function CourseRedirect() {
+  return (
+    <Suspense fallback={null}>
+      <CourseRedirectContent />
+    </Suspense>
+  );
 }
