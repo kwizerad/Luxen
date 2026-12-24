@@ -20,6 +20,8 @@ import { GroupExamResults } from "@/components/group-exam-results";
 import { ExamCategorySkeleton, ExamChoiceSkeleton } from "@/components/skeletons";
 import { ExamStartVerificationCard } from "@/components/exam-start-verification-card";
 import { OSExamLauncher } from "@/components/os-exam/os-exam-launcher";
+import { ScenarioPracticeHub } from "@/components/scenario-practice/scenario-practice-hub";
+import { SCENARIO_PUZZLES } from "@/lib/scenario-practice/catalog";
 import {
   OSExamWorkspace,
   type TakeExamQuestion,
@@ -34,8 +36,11 @@ import { useAuth } from "@/lib/auth-context";
 import { useLanguage } from "@/lib/language-context";
 import {
   getCachedGroupExamEnabled,
+  getCachedScenarioPuzzlesConfig,
+  getScenarioPuzzlesConfig,
   isGroupExamEnabled,
   isStandaloneExamEnabled,
+  type ScenarioPuzzlesConfig,
 } from "@/lib/feature-flags";
 import { authFetch, secureApiPost } from "@/lib/e2e-crypto";
 import {
@@ -83,6 +88,13 @@ import {
   invalidateStudentExamHistoryCache,
   studentCache,
 } from "@/lib/student-cache";
+import { getIsOfflineNow, useIsOffline } from "@/lib/offline-status";
+import {
+  OFFLINE_MIN_VIEWED_QUESTIONS,
+  getOfflineRepeatQuestions,
+  recordViewedQuestions,
+  useOfflineVault,
+} from "@/lib/offline-vault";
 import { isUUID } from "@/lib/utils";
 import { toast } from "sonner";
 
@@ -136,6 +148,8 @@ function buildFallbackCategory(language: string): ExamCategory {
 export function ExamView({ navigate, params }: ExamViewProps) {
   const { t, language } = useLanguage();
   const { user, loading: authLoading } = useAuth();
+  const isOffline = useIsOffline();
+  const { vault: offlineVault, summary: offlineVaultSummary } = useOfflineVault(user?.id);
 
   const paramChallengeId = params?.get("challenge_id") || "";
   const paramCategoryId = params?.get("category_id") || "";
@@ -162,7 +176,12 @@ export function ExamView({ navigate, params }: ExamViewProps) {
   );
   const [hasExamHistory, setHasExamHistory] = useState(hotMeta?.hasExamHistory ?? false);
 
-  const [examMode, setExamMode] = useState<"launcher" | "group" | "lobby">(
+  const cachedScenarioCfg = getCachedScenarioPuzzlesConfig();
+  const [scenarioConfig, setScenarioConfig] = useState<ScenarioPuzzlesConfig>(
+    cachedScenarioCfg || { enabled: false, disabledIds: [], verifiedIds: [] }
+  );
+
+  const [examMode, setExamMode] = useState<"launcher" | "group" | "lobby" | "scenario">(
     paramChallengeId ? "lobby" : paramMode === "group" ? "group" : "launcher"
   );
   const [selectedExamLanguage, setSelectedExamLanguage] =
@@ -192,6 +211,7 @@ export function ExamView({ navigate, params }: ExamViewProps) {
   }, []);
   const [readinessReport, setReadinessReport] = useState<RnpReadinessReport | null>(null);
   const [isMissedPractice, setIsMissedPractice] = useState(false);
+  const [isOfflineRepeatPractice, setIsOfflineRepeatPractice] = useState(false);
 
   const [loadingExam, setLoadingExam] = useState(false);
   const [submittingExam, setSubmittingExam] = useState(false);
@@ -248,6 +268,7 @@ export function ExamView({ navigate, params }: ExamViewProps) {
   const examSessionTokenRef = useRef(0);
   const joinedChallengeRef = useRef<string>("");
   const missedAutoStartedRef = useRef(false);
+  const recordedQuestionIdsRef = useRef<Set<string>>(new Set());
 
   // Hydrate encrypted exam metadata & flags immediately, then sync in background
   useEffect(() => {
@@ -259,7 +280,7 @@ export function ExamView({ navigate, params }: ExamViewProps) {
         const persistedMeta = await studentCache.read<ExamMetaCache>("exam_meta", {
           tier: "private",
           userId: user.id,
-          maxAgeMs: 5 * 60 * 1000,
+          maxAgeMs: 180 * 24 * 60 * 60 * 1000,
         });
         if (active && persistedMeta?.data) {
           setStandaloneEnabled(persistedMeta.data.standaloneEnabled);
@@ -272,12 +293,32 @@ export function ExamView({ navigate, params }: ExamViewProps) {
         }
       }
 
-      Promise.all([isStandaloneExamEnabled(), isGroupExamEnabled()])
-        .then(([standalone, group]) => {
+      if (getIsOfflineNow()) {
+        if (active) setAccessChecked(true);
+        return;
+      }
+
+      Promise.all([
+        isStandaloneExamEnabled(),
+        isGroupExamEnabled(),
+        getScenarioPuzzlesConfig(true),
+      ])
+        .then(([standalone, group, scenarioCfg]) => {
           if (!active) return;
           setStandaloneEnabled(standalone);
           setGroupExamEnabled(group);
+          setScenarioConfig(scenarioCfg);
           setAccessChecked(true);
+          const urlP = new URLSearchParams(window.location.search);
+          const rMode = paramMode || urlP.get("mode") || "";
+          const pubCount = SCENARIO_PUZZLES.filter(
+            (p) => !scenarioCfg.disabledIds.includes(p.id)
+          ).length;
+          if (rMode === "scenario" && (!scenarioCfg.enabled || pubCount === 0)) {
+            setExamMode("launcher");
+          } else if (rMode === "scenario" && scenarioCfg.enabled && pubCount > 0 && !activeExamRef.current) {
+            setExamMode("scenario");
+          }
           if (user?.id) {
             const prev = studentCache.getHot<ExamMetaCache>("exam_meta", {
               tier: "private",
@@ -302,8 +343,25 @@ export function ExamView({ navigate, params }: ExamViewProps) {
 
     void hydrateAndSyncAccess();
 
+    const handleConfigUpdate = () => {
+      void getScenarioPuzzlesConfig(true).then((cfg) => {
+        if (!active) return;
+        setScenarioConfig(cfg);
+        const pubCount = SCENARIO_PUZZLES.filter((p) => !cfg.disabledIds.includes(p.id)).length;
+        if (!cfg.enabled || pubCount === 0) {
+          setExamMode((prev) => (prev === "scenario" ? "launcher" : prev));
+        }
+      });
+    };
+    window.addEventListener("system-config-updated", handleConfigUpdate);
+
     // Never disrupt or reset an active exam when auth or URL ticks update
-    if (activeExamRef.current) return;
+    if (activeExamRef.current) {
+      return () => {
+        active = false;
+        window.removeEventListener("system-config-updated", handleConfigUpdate);
+      };
+    }
 
     const urlParams = new URLSearchParams(window.location.search);
     const resolvedChallengeId =
@@ -313,6 +371,11 @@ export function ExamView({ navigate, params }: ExamViewProps) {
     const resolvedMode = paramMode || urlParams.get("mode") || "";
     const resolvedLanguage = paramLanguage || urlParams.get("language") || "";
 
+    const cachedCfg = getCachedScenarioPuzzlesConfig();
+    const cachedPubCount = cachedCfg
+      ? SCENARIO_PUZZLES.filter((p) => !cachedCfg.disabledIds.includes(p.id)).length
+      : 0;
+
     if (
       resolvedChallengeId &&
       resolvedChallengeId !== hasCancelledChallengeRef.current
@@ -321,6 +384,8 @@ export function ExamView({ navigate, params }: ExamViewProps) {
       setExamMode("lobby");
     } else if (resolvedMode === "group") {
       setExamMode("group");
+    } else if (resolvedMode === "scenario" && cachedCfg?.enabled && cachedPubCount > 0) {
+      setExamMode("scenario");
     } else if (!challengeId) {
       setExamMode("launcher");
     }
@@ -335,12 +400,13 @@ export function ExamView({ navigate, params }: ExamViewProps) {
 
     return () => {
       active = false;
+      window.removeEventListener("system-config-updated", handleConfigUpdate);
     };
   }, [authLoading, user?.id, paramChallengeId, paramCategoryId, paramMode, paramLanguage]);
 
   // If arriving with challengeId via invite link, auto-join and resolve category & language
   useEffect(() => {
-    if (!challengeId) return;
+    if (!challengeId || getIsOfflineNow()) return;
     let active = true;
     const ensureJoinedAndFetchDetails = async () => {
       if (user?.id && joinedChallengeRef.current !== challengeId) {
@@ -384,22 +450,27 @@ export function ExamView({ navigate, params }: ExamViewProps) {
   // Check if student has past exam history, mistake bank count, and RNP Readiness metrics
   const refreshReadinessAndMistakes = useCallback(async () => {
     if (typeof window === "undefined" || !user?.id) return;
+    const offlineNow = getIsOfflineNow();
     const supabase = createClient();
     const [res1, res2, browserRecordsRes, cachedHistoryRes, missedPool, curriculumPctRes] =
       await Promise.allSettled([
-        supabase
-          .from("exam_attempts")
-          .select("*", { count: "exact", head: true })
-          .eq("user_id", user.id),
-        supabase
-          .from("module_exam_attempts")
-          .select("*", { count: "exact", head: true })
-          .eq("user_id", user.id),
+        offlineNow
+          ? Promise.resolve({ count: 0 })
+          : supabase
+              .from("exam_attempts")
+              .select("*", { count: "exact", head: true })
+              .eq("user_id", user.id),
+        offlineNow
+          ? Promise.resolve({ count: 0 })
+          : supabase
+              .from("module_exam_attempts")
+              .select("*", { count: "exact", head: true })
+              .eq("user_id", user.id),
         getBrowserExamRecordsAsync(user.id),
         studentCache.read<{ attempts: ExamAttempt[] }>("exam_history_v3", {
           tier: "private",
           userId: user.id,
-          maxAgeMs: 14 * 24 * 60 * 60 * 1000,
+          maxAgeMs: 180 * 24 * 60 * 60 * 1000,
         }),
         collectMissedQuestionsForUser(user.id, 50, { hydrateRemote: false }),
         estimateCurriculumCoveragePct(user.id),
@@ -480,14 +551,22 @@ export function ExamView({ navigate, params }: ExamViewProps) {
     const loadInitialData = async () => {
       const cached = await studentCache.read<ExamCategory[]>(catCacheKey, {
         tier: "public",
-        maxAgeMs: 15 * 60 * 1000,
+        maxAgeMs: 180 * 24 * 60 * 60 * 1000,
       });
 
       if (active && cached?.data?.length) {
         setCategories(prioritizeRwandaPvsCategories(cached.data));
         setLoadingCategories(false);
       } else if (active && categories.length === 0) {
-        setLoadingCategories(true);
+        setLoadingCategories(!getIsOfflineNow());
+      }
+
+      if (getIsOfflineNow()) {
+        if (active && !cached?.data?.length && categories.length === 0) {
+          setCategories([buildFallbackCategory(language)]);
+        }
+        if (active) setLoadingCategories(false);
+        return;
       }
 
       try {
@@ -524,7 +603,7 @@ export function ExamView({ navigate, params }: ExamViewProps) {
 
   // Load official exam security settings once when access is verified
   useEffect(() => {
-    if (typeof window === "undefined" || !accessChecked) return;
+    if (typeof window === "undefined" || !accessChecked || getIsOfflineNow()) return;
     getSecuritySettings("official")
       .then((settings) => {
         setSecuritySettings(settings);
@@ -595,7 +674,7 @@ export function ExamView({ navigate, params }: ExamViewProps) {
 
   // Persist encrypted snapshot of active solo mock exam answers/position
   useEffect(() => {
-    if (!user?.id || !exam || showResults || challengeId || isMissedPractice || !examStartTime) return;
+    if (!user?.id || !exam || showResults || challengeId || isMissedPractice || isOfflineRepeatPractice || !examStartTime) return;
     const durationSec = (exam.settings?.duration_minutes ?? 20) * 60;
     const expiresAt = examStartTime + durationSec * 1000;
     if (expiresAt <= Date.now()) return;
@@ -693,7 +772,7 @@ export function ExamView({ navigate, params }: ExamViewProps) {
         resetRef.current?.();
         return;
       }
-      if (!exam && (examMode === "group" || examMode === "lobby")) {
+      if (!exam && (examMode === "group" || examMode === "lobby" || examMode === "scenario")) {
         e.preventDefault();
         setChallengeId("");
         setExamMode("launcher");
@@ -709,6 +788,15 @@ export function ExamView({ navigate, params }: ExamViewProps) {
     const safeIdx = Math.min(Math.max(0, currentIndex), exam.questions.length - 1);
     return exam.questions[safeIdx] ?? null;
   }, [exam, currentIndex]);
+
+  useEffect(() => {
+    if (!user?.id || !activeQuestion || showResults || getIsOfflineNow()) return;
+    const qId = String(activeQuestion.id || "");
+    if (!qId || recordedQuestionIdsRef.current.has(qId)) return;
+    recordedQuestionIdsRef.current.add(qId);
+    const examLangName = normalizeCanonicalExamLanguage(selectedExamLanguage || language);
+    void recordViewedQuestions(user.id, [{ ...activeQuestion, language: examLangName }]);
+  }, [user?.id, activeQuestion, showResults, selectedExamLanguage, language]);
 
   const handleSelectAnswer = useCallback(
     (answer: "A" | "B" | "C" | "D") => {
@@ -952,6 +1040,16 @@ export function ExamView({ navigate, params }: ExamViewProps) {
     examLang?: string,
     skipChallengeStart = false
   ) => {
+    if (getIsOfflineNow()) {
+      toast.info(
+        language === "Kinyarwanda" || language === "rw"
+          ? "Nta interineti ihari. Ushobora gusubiramo ibibazo wari warabonye gusa."
+          : language === "French" || language === "fr"
+          ? "Vous êtes hors ligne. Vous pouvez uniquement répéter les questions déjà consultées."
+          : "You are offline. New online exams require internet — repeat your viewed questions instead."
+      );
+      return;
+    }
     if (startingExamRef.current) return;
     startingExamRef.current = true;
     const sessionToken = ++examSessionTokenRef.current;
@@ -962,6 +1060,7 @@ export function ExamView({ navigate, params }: ExamViewProps) {
     setSelectedExamLanguage(activeLang);
     setPendingResumeSession(null);
     setIsMissedPractice(false);
+    setIsOfflineRepeatPractice(false);
     setPendingTranslationIds([]);
     setLoadingExam(true);
 
@@ -1090,6 +1189,18 @@ export function ExamView({ navigate, params }: ExamViewProps) {
       questionIds?: string[];
     }) => {
       if (!user?.id || startingExamRef.current) return;
+      const offlineNow = getIsOfflineNow();
+      if (offlineNow && !offlineVaultSummary.isQuestionsUnlocked) {
+        toast.info(
+          language === "Kinyarwanda" || language === "rw"
+            ? `Banza urebe nibura ibibazo ${OFFLINE_MIN_VIEWED_QUESTIONS} kuri interineti mbere yo gusubiramo offline (${offlineVaultSummary.viewedQuestionsCount}/${OFFLINE_MIN_VIEWED_QUESTIONS}).`
+            : language === "French" || language === "fr"
+            ? `Consultez au moins ${OFFLINE_MIN_VIEWED_QUESTIONS} questions en ligne avant de réviser hors ligne (${offlineVaultSummary.viewedQuestionsCount}/${OFFLINE_MIN_VIEWED_QUESTIONS}).`
+            : `View at least ${OFFLINE_MIN_VIEWED_QUESTIONS} questions online to unlock offline practice (${offlineVaultSummary.viewedQuestionsCount}/${OFFLINE_MIN_VIEWED_QUESTIONS}).`
+        );
+        return;
+      }
+
       startingExamRef.current = true;
       examSessionTokenRef.current += 1;
       setLoadingExam(true);
@@ -1101,10 +1212,17 @@ export function ExamView({ navigate, params }: ExamViewProps) {
           {
             language: drillOptions?.language ?? "all",
             questionIds: drillOptions?.questionIds,
-            hydrateRemote: true,
+            hydrateRemote: !offlineNow,
           }
         );
-        if (!pool.questions.length) {
+
+        let selectedQuestions = pool.questions;
+        if (offlineNow) {
+          const allowedIds = new Set(offlineVault?.questionIds || []);
+          selectedQuestions = selectedQuestions.filter((q) => allowedIds.has(String(q.id)));
+        }
+
+        if (!selectedQuestions.length) {
           toast.info(
             language === "Kinyarwanda" || language === "rw"
               ? "Nta bibazo byakugoye biraboneka mu mateka yawe."
@@ -1115,7 +1233,7 @@ export function ExamView({ navigate, params }: ExamViewProps) {
           return;
         }
 
-      const imageUrls = pool.questions
+      const imageUrls = selectedQuestions
         .flatMap((q) => [
           q.question_image,
           q.option_a_image,
@@ -1126,23 +1244,24 @@ export function ExamView({ navigate, params }: ExamViewProps) {
         .filter((u): u is string => Boolean(u));
       preloadImages(imageUrls);
 
-      const durationMin = Math.max(10, pool.questions.length);
+      const durationMin = Math.max(10, selectedQuestions.length);
       const localExam: TakeExamResponse = {
         categoryId: "missed-practice",
         settings: {
-          question_count: pool.questions.length,
+          question_count: selectedQuestions.length,
           duration_minutes: durationMin,
           sorting_mode: "sequential",
           passing_percentage: 50,
           available_from: null,
           available_to: null,
         },
-        questions: pool.questions,
+        questions: selectedQuestions,
         serverTime: new Date().toISOString(),
       };
 
       const activeLang = normalizeExamLanguage(selectedExamLanguage || language || "Kinyarwanda");
       anticheat.resetSecurity();
+      setIsOfflineRepeatPractice(false);
       setIsMissedPractice(true);
       setPendingResumeSession(null);
       setPendingStartExam(null);
@@ -1173,7 +1292,113 @@ export function ExamView({ navigate, params }: ExamViewProps) {
       startingExamRef.current = false;
       setLoadingExam(false);
     }
-  }, [user?.id, language, selectedExamLanguage, anticheat, t]);
+  }, [user?.id, language, selectedExamLanguage, anticheat, t, offlineVaultSummary, offlineVault]);
+
+  const startOfflineRepeatExam = useCallback(
+    async (maxQuestions?: number) => {
+      if (!user?.id || startingExamRef.current) return;
+      if (!offlineVaultSummary.isQuestionsUnlocked) {
+        toast.info(
+          language === "Kinyarwanda" || language === "rw"
+            ? `Banza urebe nibura ibibazo ${OFFLINE_MIN_VIEWED_QUESTIONS} kuri interineti mbere yo kubisubiramo offline (${offlineVaultSummary.viewedQuestionsCount}/${OFFLINE_MIN_VIEWED_QUESTIONS}).`
+            : language === "French" || language === "fr"
+            ? `Consultez au moins ${OFFLINE_MIN_VIEWED_QUESTIONS} questions en ligne avant de les répéter hors ligne (${offlineVaultSummary.viewedQuestionsCount}/${OFFLINE_MIN_VIEWED_QUESTIONS}).`
+            : `View at least ${OFFLINE_MIN_VIEWED_QUESTIONS} questions while online to unlock offline repeat exams (${offlineVaultSummary.viewedQuestionsCount}/${OFFLINE_MIN_VIEWED_QUESTIONS}).`
+        );
+        return;
+      }
+
+      startingExamRef.current = true;
+      examSessionTokenRef.current += 1;
+      setLoadingExam(true);
+
+      try {
+        const activeLang = normalizeExamLanguage(selectedExamLanguage || language || "Kinyarwanda");
+        let repeatQuestions = await getOfflineRepeatQuestions(user.id, {
+          language: activeLang,
+          limit: maxQuestions,
+          onlyGradable: true,
+        });
+        if (repeatQuestions.length === 0) {
+          repeatQuestions = await getOfflineRepeatQuestions(user.id, {
+            language: activeLang,
+            limit: maxQuestions,
+            onlyGradable: false,
+          });
+        }
+
+        if (!repeatQuestions.length) {
+          toast.info(
+            language === "Kinyarwanda" || language === "rw"
+              ? "Nta bibazo wabonye biraboneka byo gusubiramo."
+              : language === "French" || language === "fr"
+              ? "Aucune question consultée disponible pour réviser hors ligne."
+              : "No previously viewed questions available to repeat offline."
+          );
+          return;
+        }
+
+        const urls = repeatQuestions
+          .flatMap((q) => [
+            q.question_image,
+            q.option_a_image,
+            q.option_b_image,
+            q.option_c_image,
+            q.option_d_image,
+          ])
+          .filter((u): u is string => Boolean(u));
+        preloadImages(urls);
+
+        const durationMin = Math.max(10, repeatQuestions.length);
+        const localExam: TakeExamResponse = {
+          categoryId: "offline-repeat",
+          settings: {
+            question_count: repeatQuestions.length,
+            duration_minutes: durationMin,
+            sorting_mode: "sequential",
+            passing_percentage: 50,
+            available_from: null,
+            available_to: null,
+          },
+          questions: repeatQuestions as unknown as TakeExamQuestion[],
+          serverTime: new Date().toISOString(),
+        };
+
+        anticheat.resetSecurity();
+        setIsMissedPractice(false);
+        setIsOfflineRepeatPractice(true);
+        setPendingResumeSession(null);
+        setPendingStartExam(null);
+        setPendingTranslationIds([]);
+        setChallengeId("");
+        setExamMode("launcher");
+        setSelectedExamLanguage(activeLang);
+        setExam(localExam);
+        setCurrentIndex(0);
+        setSecondsLeft(durationMin * 60);
+        setExamStartTime(Date.now());
+        setUserAnswers({});
+        setShowResults(false);
+        showResultsRef.current = false;
+        setExamResult(null);
+        setIsSoloGroupAttempt(false);
+        submittingExamRef.current = false;
+        setShowPreSubmitModal(false);
+
+        if (typeof window !== "undefined") {
+          sessionStorage.setItem("exam-active", "true");
+          window.dispatchEvent(new CustomEvent("exam-state-change"));
+        }
+      } catch (err) {
+        console.error("[ExamView] Failed starting offline repeat exam:", err);
+        toast.error(t("failedToStartExam") || "Failed to start offline practice session");
+      } finally {
+        startingExamRef.current = false;
+        setLoadingExam(false);
+      }
+    },
+    [user?.id, offlineVaultSummary, selectedExamLanguage, language, anticheat, t]
+  );
 
   useEffect(() => {
     if (
@@ -1234,7 +1459,7 @@ export function ExamView({ navigate, params }: ExamViewProps) {
       const status: "completed" | "abandoned" =
         answeredCount > 0 ? "completed" : "abandoned";
 
-      if (isMissedPractice) {
+      if (isMissedPractice || isOfflineRepeatPractice) {
         let correctCount = 0;
         const gradedAnswers = exam.questions.map((q) => {
           const ua = userAnswers[q.id];
@@ -1250,17 +1475,22 @@ export function ExamView({ navigate, params }: ExamViewProps) {
         });
         const totalQ = exam.questions.length || 1;
         const scorePct = Math.round((correctCount / totalQ) * 100);
-        const practiceName =
-          language === "Kinyarwanda" || language === "rw"
-            ? "Imyitozo y'Ibyakugoye"
+        const practiceName = isOfflineRepeatPractice
+          ? language === "Kinyarwanda" || language === "rw"
+            ? "Gusubiramo Ibibazo (Offline)"
             : language === "French" || language === "fr"
-            ? "Révision des Erreurs"
-            : "Missed Questions Practice";
+            ? "Révision Hors Ligne"
+            : "Offline Repeat Quiz"
+          : language === "Kinyarwanda" || language === "rw"
+          ? "Imyitozo y'Ibyakugoye"
+          : language === "French" || language === "fr"
+          ? "Révision des Erreurs"
+          : "Missed Questions Practice";
         const nowIso = new Date().toISOString();
         const localAttempt: ExamAttempt = {
-          id: `missed-practice-${Date.now()}`,
+          id: `${isOfflineRepeatPractice ? "offline-repeat" : "missed-practice"}-${Date.now()}`,
           user_id: user?.id || "local",
-          category_id: "missed-practice",
+          category_id: isOfflineRepeatPractice ? "offline-repeat" : "missed-practice",
           category_name: practiceName,
           exam_language: normalizeCanonicalExamLanguage(selectedExamLanguage || language),
           score_percentage: scorePct,
@@ -1274,8 +1504,10 @@ export function ExamView({ navigate, params }: ExamViewProps) {
           submission_reason: anticheat.submissionReasonRef.current,
           created_at: nowIso,
         };
-        await recordMistakePracticeOutcome(user?.id, gradedAnswers);
-        void refreshReadinessAndMistakes();
+        if (isMissedPractice) {
+          await recordMistakePracticeOutcome(user?.id, gradedAnswers);
+          void refreshReadinessAndMistakes();
+        }
         setExamResult(localAttempt);
         setShowResults(true);
         showResultsRef.current = true;
@@ -1361,6 +1593,12 @@ export function ExamView({ navigate, params }: ExamViewProps) {
       // when ON, it mirrors the DB record with full translated review questions for offline/fast review)
       try {
         if (user?.id) {
+          if (!getIsOfflineNow()) {
+            void recordViewedQuestions(
+              user.id,
+              hydratedQuestions.map((q) => ({ ...q, language: examLangName }))
+            );
+          }
           await saveBrowserExamAttempt(
             user.id,
             {
@@ -1495,6 +1733,7 @@ export function ExamView({ navigate, params }: ExamViewProps) {
     setExam(null);
     setPendingTranslationIds([]);
     setIsMissedPractice(false);
+    setIsOfflineRepeatPractice(false);
     setPendingResumeSession(null);
     setCurrentIndex(0);
     setSecondsLeft(null);
@@ -1540,9 +1779,12 @@ export function ExamView({ navigate, params }: ExamViewProps) {
 
   const handleRetake = () => {
     const wasMissedPractice = isMissedPractice;
+    const wasOfflineRepeat = isOfflineRepeatPractice;
     const prevCatId = categoryId || exam?.categoryId;
     reset();
-    if (wasMissedPractice) {
+    if (wasOfflineRepeat) {
+      void startOfflineRepeatExam();
+    } else if (wasMissedPractice) {
       void startMissedPracticeExam();
     } else if (prevCatId) {
       void startExam(prevCatId, selectedExamLanguage);
@@ -1586,6 +1828,12 @@ export function ExamView({ navigate, params }: ExamViewProps) {
   const selectedLobbyCategory = useMemo(
     () => categories.find((c) => c.id === categoryId),
     [categories, categoryId]
+  );
+
+  const scenarioPublishedCount = useMemo(
+    () =>
+      SCENARIO_PUZZLES.filter((p) => !scenarioConfig.disabledIds.includes(p.id)).length,
+    [scenarioConfig.disabledIds]
   );
 
   const handleGroupBack = useCallback(() => {
@@ -1724,6 +1972,20 @@ export function ExamView({ navigate, params }: ExamViewProps) {
     );
   }
 
+  // Scenario Practice Flow (strictly gated behind Admin scenario_puzzles_enabled toggle)
+  if (examMode === "scenario" && !exam && scenarioConfig.enabled && scenarioPublishedCount > 0) {
+    return (
+      <ScenarioPracticeHub
+        userId={user.id}
+        examLanguage={selectedExamLanguage}
+        disabledPuzzleIds={scenarioConfig.disabledIds}
+        onBack={() => {
+          setExamMode("launcher");
+        }}
+      />
+    );
+  }
+
   // Group Exam Creation Flow (preserved, respects Admin group_exam_enabled toggle)
   if (examMode === "group" && !exam && groupExamEnabled) {
     return (
@@ -1815,7 +2077,13 @@ export function ExamView({ navigate, params }: ExamViewProps) {
 
   // Active Exam Workspace inside Navo OS window (no pre-exam instructions)
   if (exam) {
-    const categoryTitle = isMissedPractice
+    const categoryTitle = isOfflineRepeatPractice
+      ? language === "Kinyarwanda" || language === "rw"
+        ? "Gusubiramo Ibibazo (Offline)"
+        : language === "French" || language === "fr"
+        ? "Révision Hors Ligne"
+        : "Offline Repeat Quiz"
+      : isMissedPractice
       ? language === "Kinyarwanda" || language === "rw"
         ? "Imyitozo y'Ibyakugoye"
         : language === "French" || language === "fr"
@@ -1951,15 +2219,52 @@ export function ExamView({ navigate, params }: ExamViewProps) {
         selectedExamLanguage={selectedExamLanguage}
         missedQuestionsCount={missedQuestionsCount}
         onStartMissedPractice={() => void startMissedPracticeExam()}
-        onOpenMistakeBank={() => setShowMistakeBank(true)}
+        onOpenMistakeBank={() => {
+          if (getIsOfflineNow() && !offlineVaultSummary.isQuestionsUnlocked) {
+            toast.info(
+              isRw
+                ? `Banza urebe nibura ibibazo ${OFFLINE_MIN_VIEWED_QUESTIONS} kuri interineti mbere yo kubisubiramo offline (${offlineVaultSummary.viewedQuestionsCount}/${OFFLINE_MIN_VIEWED_QUESTIONS}).`
+                : isFr
+                ? `Consultez au moins ${OFFLINE_MIN_VIEWED_QUESTIONS} questions en ligne avant d'ouvrir hors ligne (${offlineVaultSummary.viewedQuestionsCount}/${OFFLINE_MIN_VIEWED_QUESTIONS}).`
+                : `View at least ${OFFLINE_MIN_VIEWED_QUESTIONS} questions online to unlock Mistake Bank offline (${offlineVaultSummary.viewedQuestionsCount}/${OFFLINE_MIN_VIEWED_QUESTIONS}).`
+            );
+            return;
+          }
+          setShowMistakeBank(true);
+        }}
         readinessReport={readinessReport}
+        isOffline={isOffline}
+        viewedQuestionsCount={offlineVaultSummary.viewedQuestionsCount}
+        offlineMinQuestions={OFFLINE_MIN_VIEWED_QUESTIONS}
+        gradableOfflineCount={offlineVaultSummary.gradableQuestionsCount}
+        onStartOfflineRepeatExam={(maxQ) => void startOfflineRepeatExam(maxQ)}
         onStartExam={(catId, lang) => {
+          if (getIsOfflineNow()) {
+            toast.info(
+              isRw
+                ? "Ikizamini gishya gisaba interineti. Koresha gusubiramo ibibazo wabonye offline."
+                : isFr
+                ? "Un nouvel examen nécessite Internet. Utilisez la révision hors ligne."
+                : "New exams require an internet connection. Use Offline Repeat Quiz below."
+            );
+            return;
+          }
           const normalizedLang = normalizeExamLanguage(lang);
           setCategoryId(catId);
           setSelectedExamLanguage(normalizedLang);
           setPendingStartExam({ categoryId: catId, language: normalizedLang });
         }}
         onOpenGroupChallenge={(catId, lang) => {
+          if (getIsOfflineNow()) {
+            toast.info(
+              isRw
+                ? "Ikizamini cy'itsinda gisaba interineti."
+                : isFr
+                ? "L'examen en groupe nécessite Internet."
+                : "Group exams require an internet connection."
+            );
+            return;
+          }
           if (catId) setCategoryId(catId);
           if (lang) {
             const norm = normalizeExamLanguage(lang);
@@ -1967,6 +2272,15 @@ export function ExamView({ navigate, params }: ExamViewProps) {
           }
           setPendingResumeSession(null);
           setExamMode("group");
+        }}
+        scenarioPuzzlesEnabled={scenarioConfig.enabled && scenarioPublishedCount > 0}
+        scenarioPublishedCount={scenarioPublishedCount}
+        onOpenScenarioPractice={(lang) => {
+          if (!scenarioConfig.enabled || scenarioPublishedCount === 0) return;
+          const norm = normalizeExamLanguage(lang);
+          setSelectedExamLanguage(norm);
+          setPendingResumeSession(null);
+          setExamMode("scenario");
         }}
         navigate={navigate}
       />

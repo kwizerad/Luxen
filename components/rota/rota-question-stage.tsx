@@ -32,6 +32,9 @@ import {
   SkipForward,
   Flame,
   Flag,
+  Sparkles,
+  RotateCw,
+  AlertTriangle,
 } from "lucide-react";
 
 interface RotaQuestionStageProps {
@@ -51,10 +54,14 @@ interface RotaQuestionStageProps {
   isHost: boolean;
   isLastRound: boolean;
   submitting: boolean;
+  botStepLoading?: boolean;
+  botStepError?: string | null;
+  onRetryBotStep?: () => void;
   onAnswerMcq: (letter: RotaOptionLetter) => Promise<void>;
   onAnswerText: (text: string) => Promise<void>;
   onSkip: () => Promise<void>;
   onJudge: (isCorrect: boolean, note?: string) => Promise<void>;
+  onAiJudge?: () => Promise<void>;
   onTimeout: () => void;
   onNext: () => Promise<void>;
   onFinishGame?: () => Promise<void>;
@@ -77,10 +84,14 @@ export function RotaQuestionStage({
   isHost,
   isLastRound,
   submitting,
+  botStepLoading = false,
+  botStepError = null,
+  onRetryBotStep,
   onAnswerMcq,
   onAnswerText,
   onSkip,
   onJudge,
+  onAiJudge,
   onTimeout,
   onNext,
   onFinishGame,
@@ -99,6 +110,43 @@ export function RotaQuestionStage({
     setJudgeNote("");
     setLockedOption(null);
   }, [question?.id]);
+
+  // Keyboard shortcuts (1–4 or A–D) when answering an MCQ
+  useEffect(() => {
+    if (
+      phase !== "question" ||
+      !isMyTurnToAnswer ||
+      submitting ||
+      lockedOption ||
+      !question ||
+      question.responseType !== "mcq" ||
+      !question.options?.length
+    ) {
+      return;
+    }
+    const mapKey = (key: string): RotaOptionLetter | null => {
+      const k = key.toUpperCase();
+      if (k === "1" || k === "A") return "A";
+      if (k === "2" || k === "B") return "B";
+      if (k === "3" || k === "C") return "C";
+      if (k === "4" || k === "D") return "D";
+      return null;
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      const letter = mapKey(e.key);
+      if (!letter) return;
+      if (!question.options.some((o) => o.letter === letter)) return;
+      e.preventDefault();
+      setLockedOption(letter);
+      rotaAudio.playTick();
+      void onAnswerMcq(letter);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [phase, isMyTurnToAnswer, submitting, lockedOption, question, onAnswerMcq]);
 
   useEffect(() => {
     if (
@@ -185,22 +233,38 @@ export function RotaQuestionStage({
               className="h-10 text-xs bg-background"
             />
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="flex flex-wrap gap-2.5">
               <Button
                 type="button"
                 variant="outline"
                 disabled={submitting}
                 onClick={() => void onJudge(false, judgeNote)}
-                className="min-h-[46px] border-rose-500/40 text-rose-500 hover:bg-rose-500/10 hover:text-rose-500 font-semibold"
+                className="flex-1 min-w-[120px] min-h-[46px] border-rose-500/40 text-rose-500 hover:bg-rose-500/10 hover:text-rose-500 font-semibold"
               >
                 <XCircle className="w-4 h-4 mr-2" />
                 {strings.markWrong}
               </Button>
+              {onAiJudge && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={submitting}
+                  onClick={() => void onAiJudge()}
+                  className="flex-1 min-w-[150px] min-h-[46px] border-primary/40 text-primary hover:bg-primary/10 font-semibold"
+                >
+                  {submitting ? (
+                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                  ) : (
+                    <Sparkles className="w-4 h-4 mr-2" />
+                  )}
+                  {strings.aiVerifyAnswer}
+                </Button>
+              )}
               <Button
                 type="button"
                 disabled={submitting}
                 onClick={() => void onJudge(true, judgeNote)}
-                className="min-h-[46px] font-semibold"
+                className="flex-1 min-w-[120px] min-h-[46px] font-semibold"
               >
                 <CheckCircle2 className="w-4 h-4 mr-2" />
                 {strings.markCorrect}
@@ -335,11 +399,11 @@ export function RotaQuestionStage({
       {/* Sign / Visual + Prompt (stays in place before and after choosing) */}
       <div className="flex flex-col sm:flex-row sm:items-center gap-4 py-1">
         {question?.svgSignId ? (
-          <div className="shrink-0 flex items-center justify-center rounded-xl bg-muted/60 p-3 w-28 h-28 mx-auto sm:mx-0">
-            <RoadSignSvg signId={question.svgSignId} className="w-22 h-22" />
+          <div className="shrink-0 flex items-center justify-center rounded-2xl border border-border bg-white/95 p-3 w-28 h-28 sm:w-32 sm:h-32 mx-auto sm:mx-0 shadow-sm">
+            <RoadSignSvg signId={question.svgSignId} className="w-22 h-22 sm:w-24 sm:h-24" />
           </div>
         ) : question?.imageUrl ? (
-          <div className="shrink-0 flex items-center justify-center rounded-xl bg-muted/60 p-2 w-32 h-28 mx-auto sm:mx-0 overflow-hidden">
+          <div className="shrink-0 flex items-center justify-center rounded-2xl border border-border bg-white p-2 w-40 h-32 sm:w-48 sm:h-36 mx-auto sm:mx-0 overflow-hidden shadow-sm">
             <img
               src={question.imageUrl}
               alt={displayPrompt}
@@ -464,9 +528,23 @@ export function RotaQuestionStage({
                 >
                   {opt.letter}
                 </span>
-                <span className={`text-sm sm:text-[15px] leading-snug font-semibold flex-1 ${textStyle}`}>
-                  {opt.text}
-                </span>
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  {opt.imageUrl && (
+                    <div className="w-24 h-16 rounded-lg bg-white border border-border/70 p-1 overflow-hidden">
+                      <img
+                        src={opt.imageUrl}
+                        alt={opt.text || opt.letter}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-contain"
+                      />
+                    </div>
+                  )}
+                  {opt.text && (
+                    <span className={`text-sm sm:text-[15px] leading-snug font-semibold block ${textStyle}`}>
+                      {opt.text}
+                    </span>
+                  )}
+                </div>
                 {isCorrectOption && (
                   <CheckCircle2 className="w-5 h-5 text-white shrink-0 mt-0.5" />
                 )}
@@ -537,18 +615,42 @@ export function RotaQuestionStage({
             </Button>
           </div>
         </div>
+      ) : botStepError ? (
+        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-foreground">
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0" />
+            <span className="font-medium">{botStepError}</span>
+          </div>
+          {onRetryBotStep && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={onRetryBotStep}
+              className="h-8 text-xs font-semibold border-amber-500/50 hover:bg-amber-500/15"
+            >
+              <RotateCw className="w-3.5 h-3.5 mr-1.5" />
+              {strings.retrySofia}
+            </Button>
+          )}
+        </div>
       ) : (
         <div className="flex items-center gap-2 rounded-lg bg-muted/50 px-4 py-3 text-xs text-muted-foreground">
           <Loader2 className="w-4 h-4 animate-spin text-primary shrink-0" />
           <span>
-            {activePlayerName} {strings.waitingForAnswer}
+            {botStepLoading
+              ? strings.sofiaThinking
+              : `${activePlayerName} ${strings.waitingForAnswer}`}
           </span>
         </div>
       )}
 
-      {/* Pass button while answering MCQ */}
+      {/* Pass button + keyboard hint while answering MCQ */}
       {!isRevealed && isMyTurnToAnswer && displayResponseType === "mcq" && (
-        <div className="flex justify-end">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-[11px] font-medium text-muted-foreground">
+            {strings.keyboardHint}
+          </span>
           <button
             type="button"
             disabled={submitting}

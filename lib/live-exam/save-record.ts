@@ -1,6 +1,6 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { PRIMARY_ADMIN_EMAIL } from "@/lib/permissions";
-import type { CitizenFullProfile } from "./irembo";
+import { normalizeIremboImageSrc, type CitizenFullProfile } from "./irembo";
 
 const KNOWN_ADMIN_EMAILS = [
   PRIMARY_ADMIN_EMAIL.toLowerCase(),
@@ -40,12 +40,15 @@ function cleanStr(val?: string | null): string | null {
 function buildCitizenFields(
   citizen?: Partial<CitizenFullProfile> | null,
   existingCitizenInfo?: Record<string, any> | null
-): Record<string, any> {
-  if (!citizen) return {};
-
+): { columnUpdates: Record<string, any>; mergedInfo: Record<string, any> } {
   const mergedInfo: Record<string, any> = {
     ...(existingCitizenInfo && typeof existingCitizenInfo === "object" ? existingCitizenInfo : {}),
   };
+
+  if (!citizen) return { columnUpdates: {}, mergedInfo };
+
+  const normalizedPhoto = cleanStr(normalizeIremboImageSrc(citizen.photoUrl));
+  const normalizedSignature = cleanStr(normalizeIremboImageSrc(citizen.signatureUrl));
 
   const mapPairs: Array<[string, any]> = [
     ["full_name", cleanStr(citizen.fullName)],
@@ -53,10 +56,10 @@ function buildCitizenFields(
     ["last_name", cleanStr(citizen.lastName)],
     ["middle_name", cleanStr(citizen.middleName)],
     ["date_of_birth", cleanStr(citizen.dateOfBirth)],
-    ["gender", cleanStr(citizen.gender)],
+    ["gender", cleanStr(citizen.gender && citizen.gender !== "Other" ? citizen.gender : null)],
     ["nationality", cleanStr(citizen.nationality)],
-    ["photo_url", cleanStr(citizen.photoUrl)],
-    ["signature_url", cleanStr(citizen.signatureUrl)],
+    ["photo_url", normalizedPhoto],
+    ["signature_url", normalizedSignature],
     ["civil_status", cleanStr(citizen.civilStatus)],
     ["spouse", cleanStr(citizen.spouse)],
     ["father_names", cleanStr(citizen.fatherNames)],
@@ -75,6 +78,14 @@ function buildCitizenFields(
     ["date_of_expiry", cleanStr(citizen.dateOfExpiry)],
   ];
 
+  const extraJsonPairs: Array<[string, any]> = [
+    ["village_id", cleanStr(citizen.villageId)],
+    ["application_number", cleanStr(citizen.applicationNumber)],
+    ["document_type", cleanStr(citizen.documentType)],
+    ["issue_number", cleanStr(citizen.issueNumber)],
+    ["time_submitted", cleanStr(citizen.timeSubmitted)],
+  ];
+
   const columnUpdates: Record<string, any> = {};
   for (const [col, val] of mapPairs) {
     if (val !== null) {
@@ -82,12 +93,17 @@ function buildCitizenFields(
       mergedInfo[col] = val;
     }
   }
+  for (const [key, val] of extraJsonPairs) {
+    if (val !== null) {
+      mergedInfo[key] = val;
+    }
+  }
 
   if (Object.keys(mergedInfo).length > 0) {
     columnUpdates.citizen_info = mergedInfo;
   }
 
-  return columnUpdates;
+  return { columnUpdates, mergedInfo };
 }
 
 /**
@@ -218,7 +234,10 @@ export async function saveNationalIdRecord(
         }
       }
 
-      const citizenColumns = buildCitizenFields(options?.citizen, (existing as any).citizen_info);
+      const { columnUpdates: citizenColumns, mergedInfo } = buildCitizenFields(
+        options?.citizen,
+        (existing as any).citizen_info
+      );
       const nextVerifiedFlag =
         Boolean((existing as any).verified) ||
         Boolean((existing as any).is_verified) ||
@@ -267,24 +286,41 @@ export async function saveNationalIdRecord(
         .eq("id", existing.id);
 
       if (error) {
-        // Fallback if some newly added columns have not yet been migrated in DB
-        await supabase
+        // Fallback if some newly added flat columns have not yet been migrated in DB — keep citizen_info JSONB
+        const { error: fallbackErr } = await supabase
           .from("national_id_records")
           .update({
             updated_at: now,
             last_checked_at: now,
             check_count: (existing.check_count || 1) + 1,
             checked_accounts: updatedChecked,
+            ...(Object.keys(mergedInfo).length > 0 ? { citizen_info: mergedInfo } : {}),
+            ...(resolvedUserName ? { user_name: resolvedUserName } : {}),
+            ...(resolvedUserEmail ? { user_email: resolvedUserEmail } : {}),
             ...(nextVerifiedFlag ? { is_verified: true } : {}),
             ...(!isUserAdmin && isVerifiedNow && userId ? { verified_user_id: userId } : {}),
           })
           .eq("id", existing.id);
+
+        if (fallbackErr) {
+          await supabase
+            .from("national_id_records")
+            .update({
+              updated_at: now,
+              last_checked_at: now,
+              check_count: (existing.check_count || 1) + 1,
+              checked_accounts: updatedChecked,
+              ...(nextVerifiedFlag ? { is_verified: true } : {}),
+              ...(!isUserAdmin && isVerifiedNow && userId ? { verified_user_id: userId } : {}),
+            })
+            .eq("id", existing.id);
+        }
       }
       return;
     }
 
     // Insert new canonical record for this 16-digit National ID
-    const citizenColumns = buildCitizenFields(options?.citizen, null);
+    const { columnUpdates: citizenColumns, mergedInfo } = buildCitizenFields(options?.citizen, null);
     const verifiedAccountsInit = isVerifiedNow && userMeta ? [userMeta] : [];
     const resolvedUserName = cleanStr(options?.citizen?.fullName) || cleanStr(options?.userName);
     const resolvedUserEmail = cleanStr(options?.userEmail);
@@ -314,18 +350,35 @@ export async function saveNationalIdRecord(
       .insert(insertData);
 
     if (insertError) {
-      // Fallback insert using baseline schema columns
-      await supabase.from("national_id_records").insert({
+      // Fallback insert keeping citizen_info JSONB, then baseline schema
+      const { error: fallbackInsertErr } = await supabase.from("national_id_records").insert({
         national_id: cleanId,
         user_id: !isUserAdmin && userId ? userId : null,
         verified_user_id: !isUserAdmin && isVerifiedNow && userId ? userId : null,
         is_verified: isVerifiedNow,
+        ...(Object.keys(mergedInfo).length > 0 ? { citizen_info: mergedInfo } : {}),
+        ...(resolvedUserName ? { user_name: resolvedUserName } : {}),
+        ...(resolvedUserEmail ? { user_email: resolvedUserEmail } : {}),
         checked_accounts: userMeta ? [userMeta] : [],
         check_count: 1,
         first_checked_at: now,
         last_checked_at: now,
         updated_at: now,
       });
+
+      if (fallbackInsertErr) {
+        await supabase.from("national_id_records").insert({
+          national_id: cleanId,
+          user_id: !isUserAdmin && userId ? userId : null,
+          verified_user_id: !isUserAdmin && isVerifiedNow && userId ? userId : null,
+          is_verified: isVerifiedNow,
+          checked_accounts: userMeta ? [userMeta] : [],
+          check_count: 1,
+          first_checked_at: now,
+          last_checked_at: now,
+          updated_at: now,
+        });
+      }
     }
   } catch (e) {
     console.warn("saveNationalIdRecord warning:", e);

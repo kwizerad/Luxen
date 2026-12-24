@@ -501,4 +501,86 @@ export function BotRoadSign({ className = "w-full h-full" }: { className?: strin
   );
 }
 
+export function RotaCarBadge({
+  color = "#3B6E8C",
+  className = "w-8 h-4",
+}: {
+  color?: string;
+  className?: string;
+}) {
+  return (
+    <svg
+      viewBox="0 0 64 32"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      className={className}
+      aria-hidden="true"
+    >
+      {/* Shadow */}
+      <ellipse cx="32" cy="28" rx="26" ry="2.6" fill="rgba(0,0,0,0.28)" />
+      {/* Body */}
+      <path
+        d="M6 21 C6 17 8 15 13 14 L20 7.5 C22 5.8 25 5 30 5 L41 5 C45 5 48 7 51 11 L57 13 C60 14 61 16 61 19 L61 22 C61 23.5 59.8 24.5 58 24.5 L8 24.5 C6.8 24.5 6 23.5 6 22 Z"
+        fill={color}
+        stroke="#0F172A"
+        strokeWidth="1.8"
+      />
+      {/* Cabin glass */}
+      <path
+        d="M21.5 13 L25.5 8 L40.5 8 L45.5 13 Z"
+        fill="#E2E8F0"
+        stroke="#0F172A"
+        strokeWidth="1.2"
+      />
+      {/* Headlight */}
+      <rect x="57" y="15.5" width="3.5" height="3" rx="1" fill="#FBBF24" />
+      {/* Wheels */}
+      <circle cx="17" cy="24.5" r="5" fill="#18181B" stroke="#F8FAFC" strokeWidth="1.5" />
+      <circle cx="17" cy="24.5" r="1.8" fill="#94A3B8" />
+      <circle cx="48" cy="24.5" r="5" fill="#18181B" stroke="#F8FAFC" strokeWidth="1.5" />
+      <circle cx="48" cy="24.5" r="1.8" fill="#94A3B8" />
+    </svg>
+  );
+}
+
+export function CheckeredFlagIcon({ className = "w-5 h-5" }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 32 32"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      className={className}
+      aria-hidden="true"
+    >
+      <rect x="4" y="4" width="2.8" height="24" rx="1.4" fill="currentColor" />
+      <g transform="translate(8,5)">
+        <rect x="0" y="0" width="5" height="4.5" fill="#0F172A" />
+        <rect x="5" y="0" width="5" height="4.5" fill="#F8FAFC" />
+        <rect x="10" y="0" width="5" height="4.5" fill="#0F172A" />
+        <rect x="15" y="0" width="5" height="4.5" fill="#F8FAFC" />
+
+        <rect x="0" y="4.5" width="5" height="4.5" fill="#F8FAFC" />
+        <rect x="5" y="4.5" width="5" height="4.5" fill="#0F172A" />
+        <rect x="10" y="4.5" width="5" height="4.5" fill="#F8FAFC" />
+        <rect x="15" y="4.5" width="5" height="4.5" fill="#0F172A" />
+
+        <rect x="0" y="9" width="5" height="4.5" fill="#0F172A" />
+        <rect x="5" y="9" width="5" height="4.5" fill="#F8FAFC" />
+        <rect x="10" y="9" width="5" height="4.5" fill="#0F172A" />
+        <rect x="15" y="9" width="5" height="4.5" fill="#F8FAFC" />
+        <rect
+          x="0"
+          y="0"
+          width="20"
+          height="13.5"
+          rx="1.5"
+          fill="none"
+          stroke="#475569"
+          strokeWidth="1.2"
+        />
+      </g>
+    </svg>
+  );
+}
+
 

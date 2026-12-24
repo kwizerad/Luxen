@@ -444,7 +444,7 @@ export function RotaWheel({
           </motion.button>
         ) : isSpinningPhase || animating ? (
           <div className="inline-flex items-center gap-2 rounded-full bg-primary/10 border border-primary/35 px-5 py-2 text-sm font-bold tracking-wide text-primary">
-            <span className="w-2 h-2 rounded-full bg-primary animate-ping" />
+            <RotateCw className="w-4 h-4 animate-spin" />
             <span>{spinningLabel}</span>
           </div>
         ) : (

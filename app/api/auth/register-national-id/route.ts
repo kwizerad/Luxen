@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { fetchCitizenFullDetails, type CitizenFullProfile } from "@/lib/live-exam/irembo";
+import {
+  fetchCitizenFullDetails,
+  hydrateCitizenFromSavedRecord,
+  normalizeGender,
+  type CitizenFullProfile,
+} from "@/lib/live-exam/irembo";
 import { saveNationalIdRecord } from "@/lib/live-exam/save-record";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient as createServerSupabase } from "@/lib/supabase/server";
@@ -240,15 +245,34 @@ export async function POST(request: NextRequest) {
     // 1. Fetch citizen details from Irembo APIs (Police / Theory Exam / DL / Registrations)
     const citizenDoc = await fetchCitizenFullDetails(cleanId);
 
-    // 2. Also check if user already exists in local DB
-    const { data: existingProfile } = await adminClient
-      .from("user_profiles")
-      .select("id, email, full_name, first_name, last_name, birthdate, avatar_url, role")
-      .eq("national_id", cleanId)
-      .maybeSingle();
+    // 2. Also check if user or national_id_records already exists in local DB
+    const [{ data: existingProfile }, { data: existingNidRecord }] = await Promise.all([
+      adminClient
+        .from("user_profiles")
+        .select("id, email, full_name, first_name, last_name, birthdate, gender, nationality, avatar_url, role")
+        .eq("national_id", cleanId)
+        .maybeSingle(),
+      adminClient
+        .from("national_id_records")
+        .select("*")
+        .eq("national_id", cleanId)
+        .maybeSingle(),
+    ]);
+
+    if (existingNidRecord || existingProfile) {
+      hydrateCitizenFromSavedRecord(citizenDoc, existingNidRecord, existingProfile);
+    }
+
+    const hasLocalOfficialRecord = Boolean(
+      existingProfile ||
+        existingNidRecord?.full_name ||
+        existingNidRecord?.user_name ||
+        citizenDoc.firstName ||
+        citizenDoc.lastName
+    );
 
     // If neither Irembo nor local database has record of this citizen
-    if (!citizenDoc.hasOfficialRecord && !existingProfile) {
+    if (!citizenDoc.hasOfficialRecord && !hasLocalOfficialRecord) {
       return NextResponse.json(
         {
           status: "error",
@@ -307,9 +331,7 @@ export async function POST(request: NextRequest) {
       `Citizen ${cleanId.slice(-4)}`;
 
     const gender =
-      citizenDoc.gender?.toLowerCase() === "female" || citizenDoc.gender?.toLowerCase() === "f"
-        ? "female"
-        : "male";
+      normalizeGender(citizenDoc.gender).toLowerCase() === "female" ? "female" : "male";
 
     const birthdate =
       parseDates(citizenDoc.dateOfBirth)[0] ||

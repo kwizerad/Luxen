@@ -7,6 +7,7 @@ import { preloadImages } from "@/components/smart-image";
 
 const OFFLINE_CACHE_NAME = "navo-offline-study-v1";
 const OFFLINE_MANIFEST_KEY = "offline_study_pack_v1";
+const OFFLINE_MAX_AGE_MS = 180 * 24 * 60 * 60 * 1000;
 
 export interface OfflineStudyLanguagePack {
   language: string;
@@ -194,7 +195,7 @@ export async function getOfflineStudyManifest(): Promise<OfflineStudyManifest> {
   const cached = await studentCache
     .read<OfflineStudyManifest>(OFFLINE_MANIFEST_KEY, {
       tier: "public",
-      maxAgeMs: 14 * 24 * 60 * 60 * 1000,
+      maxAgeMs: OFFLINE_MAX_AGE_MS,
     })
     .catch(() => null);
   return cached?.data || { packs: {} };
@@ -340,29 +341,92 @@ export async function clearOfflineStudyPack(language: string): Promise<void> {
   }
 }
 
-export async function getAnyOfflineFlashcards(): Promise<{
+export async function getAnyOfflineFlashcards(
+  userId?: string | null,
+  preferredLanguage?: string
+): Promise<{
   language: string;
   cards: RoadSignCard[];
 } | null> {
-  for (const lang of ["Kinyarwanda", "English", "French"]) {
+  if (!userId) return null;
+
+  const vaultRes = await studentCache
+    .read<{
+      userId?: string;
+      viewedRoadSignIds?: string[];
+      viewedTopicKeys?: string[];
+      viewedLessonIds?: string[];
+    }>("offline_viewed_vault_v1", {
+      tier: "private",
+      userId,
+      maxAgeMs: OFFLINE_MAX_AGE_MS,
+    })
+    .catch(() => null);
+  const vault = vaultRes?.data?.userId === userId ? vaultRes.data : null;
+
+  const langs = Array.from(
+    new Set([preferredLanguage, "Kinyarwanda", "English", "French"].filter(Boolean) as string[])
+  );
+
+  for (const lang of langs) {
+    const progressRes = await studentCache
+      .read<{ completedKeys?: string[] }>(`course_progress_${lang}`, {
+        tier: "private",
+        userId,
+        maxAgeMs: OFFLINE_MAX_AGE_MS,
+      })
+      .catch(() => null);
+    const completedKeys = new Set(progressRes?.data?.completedKeys || []);
+
+    const hasAnyViewedMarkers =
+      Boolean(
+        vault &&
+          ((vault.viewedRoadSignIds && vault.viewedRoadSignIds.length > 0) ||
+            (vault.viewedTopicKeys && vault.viewedTopicKeys.length > 0) ||
+            (vault.viewedLessonIds && vault.viewedLessonIds.length > 0))
+      ) || completedKeys.size > 0;
+
+    if (!hasAnyViewedMarkers) continue;
+
+    let allCards: RoadSignCard[] = [];
     const res = await studentCache
       .read<RoadSignCard[]>(`offline_flashcards_${lang}`, {
         tier: "public",
-        maxAgeMs: 14 * 24 * 60 * 60 * 1000,
+        maxAgeMs: OFFLINE_MAX_AGE_MS,
       })
       .catch(() => null);
     if (res?.data && res.data.length > 0) {
-      return { language: lang, cards: res.data };
+      allCards = res.data;
+    } else {
+      const cat = await studentCache
+        .read<{ course?: { modules?: Array<CourseModule & { lessons: CourseLesson[] }> } }>(
+          `course_catalog_${lang}`,
+          { tier: "public", maxAgeMs: OFFLINE_MAX_AGE_MS }
+        )
+        .catch(() => null);
+      if (cat?.data?.course?.modules) {
+        allCards = extractRoadSignFlashcards(cat.data.course.modules);
+      }
     }
-    const cat = await studentCache
-      .read<{ course?: { modules?: Array<CourseModule & { lessons: CourseLesson[] }> } }>(
-        `course_catalog_${lang}`,
-        { tier: "public", maxAgeMs: 14 * 24 * 60 * 60 * 1000 }
-      )
-      .catch(() => null);
-    if (cat?.data?.course?.modules) {
-      const extracted = extractRoadSignFlashcards(cat.data.course.modules);
-      if (extracted.length > 0) return { language: lang, cards: extracted };
+
+    if (allCards.length === 0) continue;
+
+    const signSet = new Set(vault?.viewedRoadSignIds || []);
+    const topicSet = new Set(vault?.viewedTopicKeys || []);
+    const lessonSet = new Set(vault?.viewedLessonIds || []);
+
+    const viewedCards = allCards.filter(
+      (c) =>
+        signSet.has(c.id) ||
+        signSet.has(c.lessonId) ||
+        topicSet.has(c.id) ||
+        lessonSet.has(c.lessonId) ||
+        completedKeys.has(c.id) ||
+        completedKeys.has(c.lessonId)
+    );
+
+    if (viewedCards.length > 0) {
+      return { language: lang, cards: viewedCards };
     }
   }
   return null;

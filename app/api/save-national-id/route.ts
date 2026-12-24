@@ -13,7 +13,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const nationalId = body.national_id;
+  const nationalId = String(body.national_id || "").trim().replace(/\D/g, "");
   if (!nationalId || nationalId.length !== 16) {
     return NextResponse.json(
       { error: "Invalid National ID. Must be 16 digits." },

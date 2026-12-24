@@ -251,16 +251,111 @@ export async function getCachedServicesConfig(): Promise<{
   }
 }
 
+export interface ScenarioPuzzlesConfig {
+  enabled: boolean;
+  disabledIds: string[];
+  verifiedIds: string[];
+}
+
+export const SCENARIO_PUZZLES_ENABLED_KEY = "scenario_puzzles_enabled";
+export const SCENARIO_PUZZLES_DISABLED_IDS_KEY = "scenario_puzzles_disabled_ids";
+export const SCENARIO_PUZZLES_VERIFIED_IDS_KEY = "scenario_puzzles_verified_ids";
+
+const DEFAULT_SCENARIO_PUZZLES_CONFIG: ScenarioPuzzlesConfig = {
+  enabled: false,
+  disabledIds: [],
+  verifiedIds: [],
+};
+
+let cachedScenarioPuzzlesConfig: ScenarioPuzzlesConfig | null = null;
+
+if (typeof window !== "undefined") {
+  try {
+    const rawScenario = sessionStorage.getItem("app_scenario_puzzles_config");
+    if (rawScenario) {
+      const parsed = JSON.parse(rawScenario);
+      if (parsed && typeof parsed.enabled === "boolean") {
+        cachedScenarioPuzzlesConfig = {
+          enabled: parsed.enabled,
+          disabledIds: Array.isArray(parsed.disabledIds) ? parsed.disabledIds.map(String) : [],
+          verifiedIds: Array.isArray(parsed.verifiedIds) ? parsed.verifiedIds.map(String) : [],
+        };
+      }
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function parseJsonStringArray(raw: string | undefined | null): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function getCachedScenarioPuzzlesConfig(): ScenarioPuzzlesConfig | null {
+  return cachedScenarioPuzzlesConfig;
+}
+
+export async function getScenarioPuzzlesConfig(force = false): Promise<ScenarioPuzzlesConfig> {
+  try {
+    if (force) {
+      cachedConfigRows = null;
+      cachedConfigRowsAt = 0;
+    }
+    const rows = await fetchAllConfigRowsDeduplicated();
+    if (!rows) {
+      return cachedScenarioPuzzlesConfig || DEFAULT_SCENARIO_PUZZLES_CONFIG;
+    }
+
+    const enabledRow = rows.find((r) => r.key === SCENARIO_PUZZLES_ENABLED_KEY);
+    const disabledRow = rows.find((r) => r.key === SCENARIO_PUZZLES_DISABLED_IDS_KEY);
+    const verifiedRow = rows.find((r) => r.key === SCENARIO_PUZZLES_VERIFIED_IDS_KEY);
+
+    // Explicitly defaults to FALSE until Admin finishes checking and enables it for students
+    const enabled = enabledRow
+      ? String(enabledRow.value).toLowerCase() === "true"
+      : false;
+
+    const result: ScenarioPuzzlesConfig = {
+      enabled,
+      disabledIds: parseJsonStringArray(disabledRow?.value),
+      verifiedIds: parseJsonStringArray(verifiedRow?.value),
+    };
+
+    cachedScenarioPuzzlesConfig = result;
+    if (typeof window !== "undefined") {
+      try {
+        sessionStorage.setItem("app_scenario_puzzles_config", JSON.stringify(result));
+      } catch {}
+    }
+    return result;
+  } catch {
+    return cachedScenarioPuzzlesConfig || DEFAULT_SCENARIO_PUZZLES_CONFIG;
+  }
+}
+
+export async function isScenarioPuzzlesEnabled(force = false): Promise<boolean> {
+  const cfg = await getScenarioPuzzlesConfig(force);
+  return cfg.enabled;
+}
+
 /**
  * Invalidate in-memory and sessionStorage cached services config
  */
 export function invalidateServicesConfigCache(): void {
   cachedServicesConfig = null;
+  cachedScenarioPuzzlesConfig = null;
   cachedConfigRows = null;
   cachedConfigRowsAt = 0;
   if (typeof window !== "undefined") {
     try {
       sessionStorage.removeItem("app_services_config");
+      sessionStorage.removeItem("app_scenario_puzzles_config");
     } catch {}
   }
 }
@@ -271,6 +366,7 @@ if (typeof window !== "undefined") {
     cachedServicesConfig = null;
     cachedGroupExam = null;
     cachedStandaloneExam = null;
+    cachedScenarioPuzzlesConfig = null;
     cachedConfigRows = null;
     cachedConfigRowsAt = 0;
   });
@@ -278,8 +374,10 @@ if (typeof window !== "undefined") {
     cachedServicesConfig = null;
     cachedGroupExam = null;
     cachedStandaloneExam = null;
+    cachedScenarioPuzzlesConfig = null;
     cachedConfigRows = null;
     cachedConfigRowsAt = 0;
   });
 }
+
 

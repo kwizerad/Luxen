@@ -6,6 +6,7 @@ import confetti from "canvas-confetti";
 import type { RotaStrings } from "@/lib/rota/i18n";
 import type { RotaHistoryEntry, RotaPlayer } from "@/lib/rota/types";
 import { RotaAvatar } from "./rota-avatar";
+import { CheckeredFlagIcon } from "./road-sign-svg";
 import { Button } from "@/components/ui/button";
 import { Trophy, RotateCw, ArrowLeft, XCircle, CheckCircle2 } from "lucide-react";
 
@@ -55,6 +56,7 @@ export function RotaPodium({
     <div className="space-y-6 w-full">
       <div className="flex items-center justify-between gap-3 pb-3 border-b border-border">
         <div className="flex items-center gap-2.5">
+          <CheckeredFlagIcon className="w-6 h-6 text-foreground shrink-0" />
           <Trophy className="w-5 h-5 text-amber-500 shrink-0" />
           <h2 className="text-xl font-bold text-foreground">{strings.podiumTitle}</h2>
         </div>
@@ -89,7 +91,11 @@ export function RotaPodium({
           const rank = ranked.findIndex((r) => r.id === p.id) + 1;
           const heightCls = rank === 1 ? "h-32" : rank === 2 ? "h-24" : "h-20";
           const accentText =
-            rank === 1 ? "text-amber-500" : rank === 2 ? "text-zinc-300" : "text-orange-400";
+            rank === 1
+              ? "text-amber-500"
+              : rank === 2
+              ? "text-slate-500 dark:text-zinc-300"
+              : "text-orange-500 dark:text-orange-400";
           return (
             <motion.div
               key={p.id}

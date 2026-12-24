@@ -3,9 +3,30 @@ import { getAuthUserFromRequest } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { checkRateLimit, extractRequestIp, parseJsonBody } from "@/lib/safe-request";
 import { createRotaRoom, toClientRoomState } from "@/lib/rota/server";
-import { ROTA_MAX_PLAYERS, type RotaStoredRoom } from "@/lib/rota/types";
+import { ROTA_MAX_PLAYERS, type RotaRoomSummary, type RotaStoredRoom } from "@/lib/rota/types";
 
 export const dynamic = "force-dynamic";
+
+function toRoomSummary(room: RotaStoredRoom, userId: string): RotaRoomSummary {
+  const host = room.players.find((p) => p.isHost || p.id === room.hostId) || room.players[0];
+  const isMember = room.players.some((p) => p.id === userId);
+  const isInvited = Array.isArray(room.invitedUserIds) && room.invitedUserIds.includes(userId);
+  return {
+    code: room.code,
+    entryMode: room.entryMode,
+    phase: room.phase,
+    hostName: host?.name || "Host",
+    playerCount: room.players.length,
+    maxPlayers: ROTA_MAX_PLAYERS,
+    language: room.settings.language,
+    category: room.settings.category,
+    rounds: room.settings.rounds,
+    unlimitedRounds: Boolean(room.settings.unlimitedRounds),
+    isMember,
+    isInvited,
+    updatedAt: room.updatedAt || Date.now(),
+  };
+}
 
 export async function GET(request: NextRequest) {
   const ip = extractRequestIp(request);
@@ -29,7 +50,9 @@ export async function GET(request: NextRequest) {
 
     const now = Date.now();
     const expiredKeys: string[] = [];
-    let pendingCount = 0;
+    const myRooms: RotaRoomSummary[] = [];
+    const invitedRooms: RotaRoomSummary[] = [];
+    const openRooms: RotaRoomSummary[] = [];
 
     for (const row of data || []) {
       try {
@@ -38,17 +61,19 @@ export async function GET(request: NextRequest) {
           expiredKeys.push(row.key);
           continue;
         }
-        const isPendingLobby =
-          room.phase === "lobby" &&
-          Array.isArray(room.players) &&
-          room.players.length < ROTA_MAX_PLAYERS;
-        const isMyActiveRoom =
-          room.phase !== "summary" &&
-          Array.isArray(room.players) &&
-          room.players.some((p) => p.id === user.id);
+        if (!Array.isArray(room.players)) continue;
 
-        if (isPendingLobby || isMyActiveRoom) {
-          pendingCount += 1;
+        const summary = toRoomSummary(room, user.id);
+        if (summary.isMember && room.phase !== "summary") {
+          myRooms.push(summary);
+        } else if (summary.isInvited && room.phase === "lobby" && room.players.length < ROTA_MAX_PLAYERS) {
+          invitedRooms.push(summary);
+        } else if (
+          room.phase === "lobby" &&
+          room.entryMode === "playroom" &&
+          room.players.length < ROTA_MAX_PLAYERS
+        ) {
+          openRooms.push(summary);
         }
       } catch {
         expiredKeys.push(row.key);
@@ -59,12 +84,27 @@ export async function GET(request: NextRequest) {
       void adminClient.from("system_config").delete().in("key", expiredKeys);
     }
 
+    myRooms.sort((a, b) => b.updatedAt - a.updatedAt);
+    invitedRooms.sort((a, b) => b.updatedAt - a.updatedAt);
+    openRooms.sort((a, b) => b.updatedAt - a.updatedAt);
+
+    const pendingCount = myRooms.length + invitedRooms.length + openRooms.length;
+
     return NextResponse.json({
       hasPendingRooms: pendingCount > 0,
       pendingCount,
+      myRooms,
+      invitedRooms,
+      openRooms: openRooms.slice(0, 12),
     });
   } catch {
-    return NextResponse.json({ hasPendingRooms: false, pendingCount: 0 });
+    return NextResponse.json({
+      hasPendingRooms: false,
+      pendingCount: 0,
+      myRooms: [],
+      invitedRooms: [],
+      openRooms: [],
+    });
   }
 }
 
@@ -92,6 +132,7 @@ export async function POST(request: NextRequest) {
     const adminClient = createAdminClient();
     const room = await createRotaRoom(adminClient, user, {
       entryMode: body.entryMode === "friends" ? "friends" : "playroom",
+      customCode: typeof body.customCode === "string" ? body.customCode : undefined,
       settings: body.settings,
       addBot: Boolean(body.addBot),
       inviteUserIds: Array.isArray(body.inviteUserIds) ? body.inviteUserIds : [],
@@ -103,6 +144,18 @@ export async function POST(request: NextRequest) {
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Failed to create Rota room.";
+    if (message === "INVALID_ROOM_CODE") {
+      return NextResponse.json(
+        { error: "Room code must be 4–14 letters or numbers (e.g. KIGALI-1)." },
+        { status: 400 }
+      );
+    }
+    if (message === "ROOM_CODE_TAKEN") {
+      return NextResponse.json(
+        { error: "That room code is already in use. Choose another or join it." },
+        { status: 409 }
+      );
+    }
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }

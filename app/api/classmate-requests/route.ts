@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@/lib/supabase/server";
+import { getAuthUserFromRequest } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import {
   DEFAULT_HIDDEN_ADMIN_NAME,
@@ -11,21 +11,22 @@ export const dynamic = "force-dynamic";
 
 export async function GET(request: NextRequest) {
   try {
-    const supabase = await createClient();
-    const { data: { user } } = await supabase.auth.getUser();
+    const user = await getAuthUserFromRequest(request);
 
     if (!user) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const { data: sent, error: sentErr } = await supabase
+    const adminClient = createAdminClient();
+
+    const { data: sent, error: sentErr } = await adminClient
       .from("classmate_requests")
       .select("*")
       .eq("sender_id", user.id);
 
     if (sentErr) throw sentErr;
 
-    const { data: received, error: receivedErr } = await supabase
+    const { data: received, error: receivedErr } = await adminClient
       .from("classmate_requests")
       .select("*")
       .eq("receiver_id", user.id);
@@ -34,14 +35,18 @@ export async function GET(request: NextRequest) {
 
     const allRequests = [...(sent || []), ...(received || [])];
 
-    const otherUserIds = allRequests.map((r) =>
-      r.sender_id === user.id ? r.receiver_id : r.sender_id
+    const otherUserIds = Array.from(
+      new Set(
+        allRequests
+          .map((r) => (r.sender_id === user.id ? r.receiver_id : r.sender_id))
+          .filter(Boolean)
+      )
     );
 
     const revealAdminName = await isAdminNameRevealed();
-    let profileMap: Record<string, any> = {};
+    const profileMap: Record<string, any> = {};
     if (otherUserIds.length > 0) {
-      const { data: profiles } = await supabase
+      const { data: profiles } = await adminClient
         .from("user_profiles")
         .select("id, full_name, username, avatar_url, last_seen, role")
         .in("id", otherUserIds);
@@ -66,7 +71,7 @@ export async function GET(request: NextRequest) {
     }));
 
     // Also return the current user's is_public setting
-    const { data: myProfile } = await supabase
+    const { data: myProfile } = await adminClient
       .from("user_profiles")
       .select("is_public")
       .eq("id", user.id)
@@ -98,8 +103,7 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const supabase = await createClient();
-    const { data: { user } } = await supabase.auth.getUser();
+    const user = await getAuthUserFromRequest(request);
 
     if (!user) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -108,7 +112,7 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     const { receiver_id } = body;
 
-    if (!receiver_id) {
+    if (!receiver_id || typeof receiver_id !== "string") {
       return NextResponse.json({ error: "Receiver ID is required" }, { status: 400 });
     }
 
@@ -116,7 +120,9 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "You cannot send a friend request to yourself" }, { status: 400 });
     }
 
-    const { data: existing } = await supabase
+    const adminClient = createAdminClient();
+
+    const { data: existing } = await adminClient
       .from("classmate_requests")
       .select("*")
       .or(`and(sender_id.eq.${user.id},receiver_id.eq.${receiver_id}),and(sender_id.eq.${receiver_id},receiver_id.eq.${user.id})`)
@@ -127,7 +133,7 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ request: existing, status: "already_accepted" });
       }
       if (existing.sender_id === user.id) {
-        const { data: updated, error } = await supabase
+        const { data: updated, error } = await adminClient
           .from("classmate_requests")
           .update({ status: "pending", responded_at: null })
           .eq("id", existing.id)
@@ -139,7 +145,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ request: existing, status: "pending_reverse" });
     }
 
-    const { data: created, error } = await supabase
+    const { data: created, error } = await adminClient
       .from("classmate_requests")
       .insert([{ sender_id: user.id, receiver_id }])
       .select()
@@ -149,7 +155,6 @@ export async function POST(request: NextRequest) {
 
     // Send notification to the receiver
     try {
-      const adminClient = createAdminClient();
       const senderName = user.user_metadata?.full_name || user.user_metadata?.username || user.email;
       await adminClient.from("notifications").insert({
         target_user_id: receiver_id,

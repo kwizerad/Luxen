@@ -4,6 +4,7 @@ import { verifyAdminRequest } from "@/lib/admin-auth-server";
 import { canRead, canWrite, isPrimaryAdmin, type User as PermUser } from "@/lib/permissions";
 import { parseJsonBody } from "@/lib/safe-request";
 import {
+  type AdminStudentQueryOptions,
   archiveNavoLeagueNow,
   cancelDeleteNavoLeague,
   createNavoLeague,
@@ -42,13 +43,7 @@ export async function GET(request: NextRequest) {
     const rawPageSize = searchParams.get("studentPageSize");
     const studentSearch = searchParams.get("studentSearch")?.trim() || undefined;
     const rawFilter = searchParams.get("studentFilter")?.trim();
-    const studentFilter:
-      | "all"
-      | "qualified"
-      | "in_progress"
-      | "not_joined"
-      | "winners"
-      | undefined =
+    const studentFilter: AdminStudentQueryOptions["filter"] =
       rawFilter === "all" ||
       rawFilter === "qualified" ||
       rawFilter === "in_progress" ||
@@ -58,7 +53,7 @@ export async function GET(request: NextRequest) {
         : undefined;
     const exportAll = searchParams.get("exportAll") === "true";
 
-    const studentOptions =
+    const studentOptions: AdminStudentQueryOptions | undefined =
       rawPage || rawPageSize || studentSearch || studentFilter || exportAll
         ? {
             page: rawPage ? Math.max(1, Number(rawPage) || 1) : 1,

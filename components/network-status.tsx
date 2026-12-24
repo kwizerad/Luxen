@@ -4,6 +4,7 @@ import { useEffect, useState, useRef, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Wifi, WifiOff, RefreshCw } from "lucide-react";
 import { useLanguage } from "@/lib/language-context";
+import { setOfflineState } from "@/lib/offline-status";
 
 type ConnectionState = "online" | "offline" | "checking";
 
@@ -110,6 +111,10 @@ export function NetworkStatus() {
   }, [state, wasOffline]);
 
   const isOffline = state === "offline";
+
+  useEffect(() => {
+    setOfflineState(isOffline);
+  }, [isOffline]);
 
   return (
     <>

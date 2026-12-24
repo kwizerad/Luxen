@@ -63,6 +63,71 @@ interface UserInfoDetailDialogProps {
   onUpdated?: () => void;
 }
 
+interface EndpointDiagnostic {
+  ok: boolean;
+  status: string;
+  responseCode?: string;
+  message?: string;
+  count?: number;
+  failedCount?: number;
+}
+
+interface IremboDiagnostics {
+  dl?: EndpointDiagnostic;
+  theory?: EndpointDiagnostic;
+  exams?: EndpointDiagnostic;
+  cachedFieldsRestored?: boolean;
+  summary?: string;
+}
+
+const RASTER_DATA_URI_RE = /^data:image\/(jpeg|jpg|png|gif|webp|bmp|avif);base64,/i;
+
+function normalizeClientImageSrc(raw?: string | null): string | null {
+  if (!raw) return null;
+  const trimmed = String(raw).trim();
+  if (!trimmed || trimmed === "N/A" || trimmed.toLowerCase() === "null") return null;
+  const lower = trimmed.toLowerCase();
+  if (
+    lower.startsWith("javascript:") ||
+    lower.startsWith("vbscript:") ||
+    lower.startsWith("data:image/svg")
+  ) {
+    return null;
+  }
+  if (RASTER_DATA_URI_RE.test(trimmed)) {
+    return trimmed.replace(/\s+/g, "");
+  }
+  if (trimmed.startsWith("data:")) {
+    return null;
+  }
+  if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+    return trimmed;
+  }
+  if (trimmed.startsWith("//")) {
+    return null;
+  }
+  const compact = trimmed.replace(/\s+/g, "");
+  if (compact.startsWith("/9j/")) {
+    return `data:image/jpeg;base64,${compact}`;
+  }
+  if (trimmed.startsWith("/")) {
+    return trimmed;
+  }
+  if (compact.startsWith("iVBOR")) {
+    return `data:image/png;base64,${compact}`;
+  }
+  if (compact.startsWith("R0lGOD")) {
+    return `data:image/gif;base64,${compact}`;
+  }
+  if (compact.startsWith("UklGR")) {
+    return `data:image/webp;base64,${compact}`;
+  }
+  if (compact.length >= 32 && /^[A-Za-z0-9+/=_-]+$/.test(compact)) {
+    return `data:image/jpeg;base64,${compact}`;
+  }
+  return null;
+}
+
 export function UserInfoDetailDialog({
   user,
   onClose,
@@ -74,6 +139,8 @@ export function UserInfoDetailDialog({
   const [loading, setLoading] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [syncQuality, setSyncQuality] = useState<"full" | "partial" | "cached" | "none" | null>(null);
+  const [iremboDiagnostics, setIremboDiagnostics] = useState<IremboDiagnostics | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const [activeTab, setActiveTab] = useState<string>("id_info");
@@ -152,6 +219,8 @@ export function UserInfoDetailDialog({
         setTheoryExamInfo(syncData.theoryExamInfo || null);
         setExamResults(syncData.examResults || {});
         setExamCodes(syncData.examCodes || { practical: [], theory: [] });
+        setSyncQuality(syncData.syncQuality || null);
+        setIremboDiagnostics(syncData.iremboDiagnostics || null);
         const timeNow = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
         setLastSyncedAt(timeNow);
         setCurrentNationalId(targetId);
@@ -159,7 +228,13 @@ export function UserInfoDetailDialog({
         setIsEditingId(false);
 
         if (isManualSync) {
-          toast.success(t("iremboSyncSuccess") || "Data successfully updated from Irembo API!");
+          if (syncData.syncQuality === "full") {
+            toast.success(t("iremboSyncSuccess") || "Data successfully updated from Irembo API!");
+          } else if (syncData.syncQuality === "partial" || syncData.syncQuality === "cached") {
+            toast.info(syncData.message || "Partial Irembo sync completed (NIDA document restricted by Irembo).");
+          } else {
+            toast.warning(syncData.message || "No live NIDA or exam records returned by Irembo.");
+          }
           if (onUpdatedRef.current) {
             try {
               onUpdatedRef.current();
@@ -169,6 +244,9 @@ export function UserInfoDetailDialog({
           }
         }
       } else {
+        setIremboDiagnostics(syncData.iremboDiagnostics || null);
+        setSyncQuality(syncData.syncQuality || "none");
+
         // Fallback to secondary endpoints if sync route returned non-success
         const [theoryRes, dlRes, examRes] = await Promise.allSettled([
           fetch("/api/theory-exam-dl-info?full=true", {
@@ -189,13 +267,59 @@ export function UserInfoDetailDialog({
         ]);
 
         let hasAnyData = false;
+        let hasFullDoc = false;
+        const fallbackDocUpdates: Partial<CitizenFullProfile> = {};
+
         if (theoryRes.status === "fulfilled" && theoryRes.value?.status === "success") {
           setTheoryExamInfo(theoryRes.value);
+          const d = theoryRes.value.document;
+          if (d) {
+            fallbackDocUpdates.firstName = d.firstName || fallbackDocUpdates.firstName;
+            fallbackDocUpdates.lastName = d.lastName || fallbackDocUpdates.lastName;
+            fallbackDocUpdates.dateOfBirth = d.dateOfBirth || fallbackDocUpdates.dateOfBirth;
+            fallbackDocUpdates.gender = d.sex || fallbackDocUpdates.gender;
+            fallbackDocUpdates.fatherNames = d.fatherNames || fallbackDocUpdates.fatherNames;
+            fallbackDocUpdates.motherNames = d.motherNames || fallbackDocUpdates.motherNames;
+            fallbackDocUpdates.province = d.province || fallbackDocUpdates.province;
+            fallbackDocUpdates.district = d.district || fallbackDocUpdates.district;
+            fallbackDocUpdates.sector = d.sector || fallbackDocUpdates.sector;
+            fallbackDocUpdates.cell = d.cell || fallbackDocUpdates.cell;
+            fallbackDocUpdates.village = d.village || fallbackDocUpdates.village;
+            fallbackDocUpdates.photoUrl = normalizeClientImageSrc(d.photo) || fallbackDocUpdates.photoUrl;
+            fallbackDocUpdates.signatureUrl = normalizeClientImageSrc(d.signature) || fallbackDocUpdates.signatureUrl;
+          }
           hasAnyData = true;
+          hasFullDoc = true;
         }
         if (dlRes.status === "fulfilled" && dlRes.value?.status === "success") {
           setDlInfo(dlRes.value);
+          const d = dlRes.value.document;
+          const l = dlRes.value.license;
+          if (d) {
+            fallbackDocUpdates.firstName = d.firstName || fallbackDocUpdates.firstName;
+            fallbackDocUpdates.lastName = d.lastName || fallbackDocUpdates.lastName;
+            fallbackDocUpdates.dateOfBirth = d.dateOfBirth || fallbackDocUpdates.dateOfBirth;
+            fallbackDocUpdates.gender = d.sex || fallbackDocUpdates.gender;
+            fallbackDocUpdates.fatherNames = d.fatherNames || fallbackDocUpdates.fatherNames;
+            fallbackDocUpdates.motherNames = d.motherNames || fallbackDocUpdates.motherNames;
+            fallbackDocUpdates.province = d.province || fallbackDocUpdates.province;
+            fallbackDocUpdates.district = d.district || fallbackDocUpdates.district;
+            fallbackDocUpdates.sector = d.sector || fallbackDocUpdates.sector;
+            fallbackDocUpdates.cell = d.cell || fallbackDocUpdates.cell;
+            fallbackDocUpdates.village = d.village || fallbackDocUpdates.village;
+            fallbackDocUpdates.photoUrl = normalizeClientImageSrc(d.photo) || fallbackDocUpdates.photoUrl;
+            fallbackDocUpdates.signatureUrl = normalizeClientImageSrc(d.signature) || fallbackDocUpdates.signatureUrl;
+          }
+          if (l) {
+            fallbackDocUpdates.licenseNumber = l.licenseNumber || fallbackDocUpdates.licenseNumber;
+            fallbackDocUpdates.vehicleClass = l.vehicleClass || fallbackDocUpdates.vehicleClass;
+            fallbackDocUpdates.licenseStatus = l.status || fallbackDocUpdates.licenseStatus;
+            fallbackDocUpdates.placeOfIssue = l.placeOfIssue || fallbackDocUpdates.placeOfIssue;
+            fallbackDocUpdates.dateOfIssue = l.dateOfIssue || fallbackDocUpdates.dateOfIssue;
+            fallbackDocUpdates.dateOfExpiry = l.expiryDate || fallbackDocUpdates.dateOfExpiry;
+          }
           hasAnyData = true;
+          hasFullDoc = true;
         }
         if (examRes.status === "fulfilled" && examRes.value?.status === "success") {
           setExamResults(examRes.value.results || {});
@@ -203,10 +327,33 @@ export function UserInfoDetailDialog({
             practical: examRes.value.practical_codes || [],
             theory: examRes.value.theory_codes || [],
           });
+          if (examRes.value.candidateName && examRes.value.candidateName !== "N/A") {
+            fallbackDocUpdates.fullName = examRes.value.candidateName;
+          }
           hasAnyData = true;
         }
 
+        if (Object.keys(fallbackDocUpdates).length > 0) {
+          setCitizenProfile((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  ...Object.fromEntries(
+                    Object.entries(fallbackDocUpdates).filter(([, v]) => Boolean(v))
+                  ),
+                  fullName:
+                    fallbackDocUpdates.fullName ||
+                    [fallbackDocUpdates.firstName || prev.firstName, fallbackDocUpdates.lastName || prev.lastName]
+                      .filter(Boolean)
+                      .join(" ") ||
+                    prev.fullName,
+                }
+              : prev
+          );
+        }
+
         if (hasAnyData) {
+          setSyncQuality(hasFullDoc ? "full" : "partial");
           const timeNow = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
           setLastSyncedAt(timeNow);
           setCurrentNationalId(targetId);
@@ -264,6 +411,8 @@ export function UserInfoDetailDialog({
     setFetched(false);
     setError(null);
     setLastSyncedAt(null);
+    setSyncQuality(null);
+    setIremboDiagnostics(null);
 
     // Seed instant base profile so dialog renders immediately without spinning
     const initialBaseProfile: CitizenFullProfile = {
@@ -362,6 +511,8 @@ export function UserInfoDetailDialog({
       setFetched(false);
       setError(null);
       setLastSyncedAt(null);
+      setSyncQuality(null);
+      setIremboDiagnostics(null);
       setShowSignature(false);
       setCurrentNationalId("");
       setIdInput("");
@@ -434,20 +585,26 @@ export function UserInfoDetailDialog({
   const docIssueDate = docDl?.dateOfIssue || docTheory?.dateOfIssue || citizenProfile?.dateOfIssue || null;
   const docExpiryDate = docDl?.dateOfExpiry || docTheory?.dateOfExpiry || citizenProfile?.dateOfExpiry || null;
   const docIssuePlace = docDl?.placeOfIssue || docTheory?.placeOfIssue || citizenProfile?.placeOfIssue || null;
-  const docAppNumber = docDl?.applicationNumber || docTheory?.applicationNumber || null;
-  const docType = docDl?.documentType || docTheory?.documentType || "National ID Card";
-  const docIssueNumber = docDl?.issueNumber ? String(docDl.issueNumber) : docTheory?.issueNumber ? String(docTheory.issueNumber) : null;
-  const docTimeSubmitted = docDl?.timeSubmitted || docTheory?.timeSubmitted || null;
+  const docAppNumber = docDl?.applicationNumber || docTheory?.applicationNumber || citizenProfile?.applicationNumber || null;
+  const docType = docDl?.documentType || docTheory?.documentType || citizenProfile?.documentType || "National ID Card";
+  const docIssueNumber =
+    docDl?.issueNumber
+      ? String(docDl.issueNumber)
+      : docTheory?.issueNumber
+      ? String(docTheory.issueNumber)
+      : citizenProfile?.issueNumber || null;
+  const docTimeSubmitted = docDl?.timeSubmitted || docTheory?.timeSubmitted || citizenProfile?.timeSubmitted || null;
 
-  const photoBase64 =
-    docDl?.photo ||
-    docTheory?.photo ||
-    (citizenProfile?.photoUrl?.startsWith("data:") ? citizenProfile.photoUrl.replace(/^data:[^;]+;base64,/, "") : null) ||
+  const photoSrc =
+    normalizeClientImageSrc(docDl?.photo) ||
+    normalizeClientImageSrc(docTheory?.photo) ||
+    normalizeClientImageSrc(citizenProfile?.photoUrl) ||
+    normalizeClientImageSrc(user.avatar_url) ||
     null;
-  const signatureBase64 =
-    docDl?.signature ||
-    docTheory?.signature ||
-    (citizenProfile?.signatureUrl?.startsWith("data:") ? citizenProfile.signatureUrl.replace(/^data:[^;]+;base64,/, "") : null) ||
+  const signatureSrc =
+    normalizeClientImageSrc(docDl?.signature) ||
+    normalizeClientImageSrc(docTheory?.signature) ||
+    normalizeClientImageSrc(citizenProfile?.signatureUrl) ||
     null;
 
   return (
@@ -472,9 +629,24 @@ export function UserInfoDetailDialog({
                     </Badge>
                   )}
                   {lastSyncedAt && (
-                    <Badge variant="outline" className="text-[10px] h-5 px-1.5 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30">
+                    <Badge
+                      variant="outline"
+                      className={`text-[10px] h-5 px-1.5 ${
+                        syncQuality === "full"
+                          ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
+                          : syncQuality === "partial" || syncQuality === "cached"
+                          ? "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30"
+                          : "bg-zinc-500/10 text-zinc-600 dark:text-zinc-400 border-zinc-500/30"
+                      }`}
+                    >
                       <CheckCircle2 className="h-2.5 w-2.5 mr-1" />
-                      {t("syncedAt") || "Synced"} {lastSyncedAt}
+                      {syncQuality === "partial"
+                        ? `Partial Sync (Exams) ${lastSyncedAt}`
+                        : syncQuality === "cached"
+                        ? `Saved Profile ${lastSyncedAt}`
+                        : syncQuality === "none"
+                        ? `No Irembo Data ${lastSyncedAt}`
+                        : `${t("syncedAt") || "Synced"} ${lastSyncedAt}`}
                     </Badge>
                   )}
                 </div>
@@ -685,6 +857,56 @@ export function UserInfoDetailDialog({
                     )}
                     {/* ================= TAB 1: ID INFO & DEMOGRAPHICS ================= */}
                     <TabsContent value="id_info" className="m-0 space-y-5">
+                      {/* Upstream Irembo Diagnostic Banner when NIDA/DL document fields are restricted or some exam lookups timed out */}
+                      {fetched &&
+                        iremboDiagnostics &&
+                        ((syncQuality && syncQuality !== "full") ||
+                          Boolean(iremboDiagnostics.exams?.failedCount)) && (
+                        <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3.5 flex items-start gap-3">
+                          <AlertCircle className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                          <div className="text-xs space-y-1.5 flex-1">
+                            <p className="font-semibold text-amber-800 dark:text-amber-300">
+                              {syncQuality === "partial"
+                                ? "Irembo returned Exam Records only — NIDA Photo, Signature & Document Details were gated upstream"
+                                : syncQuality === "cached"
+                                ? "Live NIDA Document Lookup Restricted — Showing Saved Database Profile"
+                                : iremboDiagnostics.exams?.failedCount
+                                ? `Some exam score lookups timed out (${iremboDiagnostics.exams.failedCount}) — click Update from Irembo to retry`
+                                : "No Live NIDA or Exam Records Returned by Irembo"}
+                            </p>
+                            {iremboDiagnostics.summary && (
+                              <p className="text-amber-700/90 dark:text-amber-300/80 leading-relaxed">
+                                {iremboDiagnostics.summary}
+                              </p>
+                            )}
+                            <div className="flex flex-wrap gap-2 pt-0.5">
+                              {iremboDiagnostics.dl && !iremboDiagnostics.dl.ok && (
+                                <Badge variant="outline" className="text-[10px] bg-background/60 border-amber-500/30 text-amber-700 dark:text-amber-300">
+                                  DL API: {iremboDiagnostics.dl.responseCode || iremboDiagnostics.dl.status}
+                                </Badge>
+                              )}
+                              {iremboDiagnostics.theory && !iremboDiagnostics.theory.ok && (
+                                <Badge variant="outline" className="text-[10px] bg-background/60 border-amber-500/30 text-amber-700 dark:text-amber-300">
+                                  Theory Pre-fill API: {iremboDiagnostics.theory.responseCode || iremboDiagnostics.theory.status}
+                                </Badge>
+                              )}
+                              {iremboDiagnostics.exams && (
+                                <Badge variant="outline" className="text-[10px] bg-background/60 border-amber-500/30 text-amber-700 dark:text-amber-300">
+                                  Exams API:{" "}
+                                  {iremboDiagnostics.exams.ok
+                                    ? `${iremboDiagnostics.exams.count || 0} code(s)${
+                                        iremboDiagnostics.exams.failedCount
+                                          ? ` (${iremboDiagnostics.exams.failedCount} retry needed)`
+                                          : ""
+                                      }`
+                                    : iremboDiagnostics.exams.status}
+                                </Badge>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
                       {/* Photo, Signature & Document Status Banner */}
                       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                         {/* Citizen Photo */}
@@ -696,13 +918,13 @@ export function UserInfoDetailDialog({
                             <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
                           </div>
                           <CardContent className="p-4 flex flex-col items-center justify-center">
-                            {photoBase64 ? (
+                            {photoSrc ? (
                               <div
                                 className="relative group cursor-pointer"
-                                onClick={() => setZoomedImage({ src: `data:image/jpeg;base64,${photoBase64}`, title: t("officialPhoto") || "Official Photo" })}
+                                onClick={() => setZoomedImage({ src: photoSrc, title: t("officialPhoto") || "Official Photo" })}
                               >
                                 <img
-                                  src={`data:image/jpeg;base64,${photoBase64}`}
+                                  src={photoSrc}
                                   alt={docName || "Citizen Photo"}
                                   className="h-44 w-36 object-cover rounded-xl border border-border/80 shadow-md group-hover:scale-102 transition-transform"
                                 />
@@ -725,7 +947,7 @@ export function UserInfoDetailDialog({
                             <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                               {t("officialSignature") || "Citizen Signature"}
                             </span>
-                            {signatureBase64 && (
+                            {signatureSrc && (
                               <Button
                                 size="sm"
                                 variant="ghost"
@@ -747,15 +969,15 @@ export function UserInfoDetailDialog({
                             )}
                           </div>
                           <CardContent className="p-4 flex-1 flex flex-col items-center justify-center">
-                            {signatureBase64 ? (
+                            {signatureSrc ? (
                               showSignature ? (
                                 <div
                                   className="relative group cursor-pointer"
-                                  onClick={() => setZoomedImage({ src: `data:image/jpeg;base64,${signatureBase64}`, title: t("officialSignature") || "Citizen Signature" })}
+                                  onClick={() => setZoomedImage({ src: signatureSrc, title: t("officialSignature") || "Citizen Signature" })}
                                 >
                                   <div className="h-44 w-36 bg-white dark:bg-zinc-100 rounded-xl border border-border/80 shadow-md p-2 flex items-center justify-center group-hover:scale-102 transition-transform">
                                     <img
-                                      src={`data:image/jpeg;base64,${signatureBase64}`}
+                                      src={signatureSrc}
                                       alt="Citizen Signature"
                                       className="max-h-36 max-w-full object-contain"
                                     />
@@ -903,23 +1125,24 @@ export function UserInfoDetailDialog({
                               <Car className="h-4 w-4 text-primary" />
                               <h3 className="font-semibold text-sm">{t("drivingLicenseDetails") || "Driving License Record"}</h3>
                             </div>
-                            {dlInfo?.license?.status && (
+                            {(dlInfo?.license?.status || citizenProfile?.licenseStatus) && (
                               <Badge
                                 variant="outline"
                                 className={`text-xs ${
-                                  dlInfo.license.status.toUpperCase() === "VALID" || dlInfo.license.status.toUpperCase() === "ACTIVE"
+                                  (dlInfo?.license?.status || citizenProfile?.licenseStatus || "").toUpperCase() === "VALID" ||
+                                  (dlInfo?.license?.status || citizenProfile?.licenseStatus || "").toUpperCase() === "ACTIVE"
                                     ? "bg-emerald-500/10 text-emerald-600 border-emerald-500/30"
                                     : "bg-amber-500/10 text-amber-600 border-amber-500/30"
                                 }`}
                               >
-                                {dlInfo.license.status}
+                                {dlInfo?.license?.status || citizenProfile?.licenseStatus}
                               </Badge>
                             )}
                           </div>
                           <CardContent className="p-4 space-y-3">
-                            <DataField label={t("licenseNumber") || "License Number"} value={dlInfo?.license?.licenseNumber} mono />
-                            <DataField label={t("vehicleClass") || "Vehicle Class / Categories"} value={dlInfo?.license?.vehicleClass} />
-                            <DataField label={t("placeOfIssue") || "Place of Issue"} value={dlInfo?.license?.placeOfIssue} />
+                            <DataField label={t("licenseNumber") || "License Number"} value={dlInfo?.license?.licenseNumber || citizenProfile?.licenseNumber} mono />
+                            <DataField label={t("vehicleClass") || "Vehicle Class / Categories"} value={dlInfo?.license?.vehicleClass || citizenProfile?.vehicleClass} />
+                            <DataField label={t("placeOfIssue") || "Place of Issue"} value={dlInfo?.license?.placeOfIssue || citizenProfile?.placeOfIssue} />
                             <div className="grid grid-cols-2 gap-3">
                               <DataField label={t("dateOfIssue") || "Date of Issue"} value={dlInfo?.license?.dateOfIssue || docIssueDate} />
                               <DataField label={t("expiryDate") || "Expiry Date"} value={dlInfo?.license?.expiryDate || docExpiryDate} />
@@ -1210,7 +1433,12 @@ function ExamResultCard({
 
         {result && (
           <div className="flex items-center gap-2">
-            {result.status === "PENDING_APPROVAL" || result.grade === "PENDING" ? (
+            {result.status === "FETCH_FAILED" ? (
+              <Badge variant="outline" className="gap-1 bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30 text-xs font-bold">
+                <AlertCircle className="h-3 w-3" />
+                {t("retry") || "Retry Needed"}
+              </Badge>
+            ) : result.status === "PENDING_APPROVAL" || result.grade === "PENDING" ? (
               <Badge variant="outline" className="gap-1 bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30 text-xs font-bold">
                 <Clock className="h-3 w-3" />
                 {t("pendingApproval") || "Ategerezwa Kwemezwa (Pending)"}
@@ -1226,7 +1454,7 @@ function ExamResultCard({
                 {result.grade || "FAIL"}
               </Badge>
             )}
-            {result.status !== "PENDING_APPROVAL" && result.grade !== "PENDING" && (
+            {result.status !== "FETCH_FAILED" && result.status !== "PENDING_APPROVAL" && result.grade !== "PENDING" && (
               <span className="text-xs font-bold">
                 {result.marksObtained}/{result.totalMarks} ({percentage}%)
               </span>
@@ -1247,7 +1475,7 @@ function ExamResultCard({
               <span className="truncate">{result.testCenter || "N/A"}</span>
             </div>
           </div>
-          {result.status !== "PENDING_APPROVAL" && result.grade !== "PENDING" && result.totalMarks > 0 && (
+          {result.status !== "FETCH_FAILED" && result.status !== "PENDING_APPROVAL" && result.grade !== "PENDING" && result.totalMarks > 0 && (
             <Progress value={percentage} className={`h-1.5 ${result.passed ? "bg-muted text-emerald-500" : "bg-muted text-red-500"}`} />
           )}
         </>

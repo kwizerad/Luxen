@@ -23,7 +23,42 @@ const STORE_PRIVATE = "private_student";
 const CACHE_SCHEMA_VERSION = 1;
 
 const HARD_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000; // 14 days retention ceiling
+const VAULT_MAX_AGE_MS = 180 * 24 * 60 * 60 * 1000; // 180 days retention ceiling for offline study vaults
 const MAX_LRU_REVIEW_ENTRIES = 25; // Cap cached exam review question sets per user
+export const LAST_OFFLINE_UID_KEY = "navo_last_offline_uid";
+
+function getMaxRetentionMs(key: string, category?: string): number {
+  if (
+    category === "offline_vault" ||
+    category === "course_catalog" ||
+    category === "course_progress" ||
+    category === "exam_history" ||
+    category === "exam_review" ||
+    key === "offline_viewed_vault_v1" ||
+    key === "offline_study_pack_v1" ||
+    key.startsWith("offline_flashcards_") ||
+    key.startsWith("course_catalog_") ||
+    key.startsWith("course_progress_") ||
+    key === "course_learning_language" ||
+    key === "exam_meta" ||
+    key === "exam_history_v3" ||
+    key === "browser_exam_history" ||
+    key.startsWith("exam_review_")
+  ) {
+    return VAULT_MAX_AGE_MS;
+  }
+  return HARD_MAX_AGE_MS;
+}
+
+export function getStoredOfflineUserId(): string | null {
+  if (!isBrowser()) return null;
+  try {
+    const uid = localStorage.getItem(LAST_OFFLINE_UID_KEY);
+    return uid && uid.trim() ? uid.trim() : null;
+  } catch {
+    return null;
+  }
+}
 
 const RAW_SECRET_MATERIAL =
   process.env.NEXT_PUBLIC_E2E_KEY ||
@@ -320,7 +355,7 @@ export const studentCache = {
       hotMemory.delete(hotKey);
       return null;
     }
-    if (Date.now() - entry.updatedAt > HARD_MAX_AGE_MS) {
+    if (Date.now() - entry.updatedAt > getMaxRetentionMs(key)) {
       hotMemory.delete(hotKey);
       return null;
     }
@@ -332,7 +367,7 @@ export const studentCache = {
    */
   async read<T>(
     key: string,
-    options: { tier?: CacheTier; userId?: string; maxAgeMs?: number } = {}
+    options: { tier?: CacheTier; userId?: string; maxAgeMs?: number; category?: string } = {}
   ): Promise<{ data: T; updatedAt: number; isStale: boolean } | null> {
     const tier = options.tier || "public";
     const userId = options.userId;
@@ -344,7 +379,7 @@ export const studentCache = {
     const hot = hotMemory.get(hotKey);
     if (hot && hot.schemaVersion === CACHE_SCHEMA_VERSION) {
       const age = Date.now() - hot.updatedAt;
-      if (age <= HARD_MAX_AGE_MS) {
+      if (age <= getMaxRetentionMs(key, options.category)) {
         return {
           data: hot.data as T,
           updatedAt: hot.updatedAt,
@@ -360,7 +395,7 @@ export const studentCache = {
     if (!record) return null;
 
     const age = Date.now() - (record.updatedAt || 0);
-    if (record.schemaVersion !== CACHE_SCHEMA_VERSION || age > HARD_MAX_AGE_MS) {
+    if (record.schemaVersion !== CACHE_SCHEMA_VERSION || age > getMaxRetentionMs(key, record.category)) {
       void idbDelete(storeName, storageKey);
       return null;
     }
@@ -426,6 +461,11 @@ export const studentCache = {
     const storeName = getStoreName(tier);
 
     if (tier === "private") {
+      if (isBrowser() && userId) {
+        try {
+          localStorage.setItem(LAST_OFFLINE_UID_KEY, userId);
+        } catch {}
+      }
       const encrypted = await encryptForUser(userId!, data);
       if (!encrypted) return; // Fail closed for persistence if WebCrypto cannot encrypt private data
       await idbPut(storeName, {
@@ -540,6 +580,10 @@ export async function purgePrivateStudentCache(userId?: string | null): Promise<
         }
       }
       keysToClear.forEach((k) => localStorage.removeItem(k));
+      const storedOfflineUid = localStorage.getItem(LAST_OFFLINE_UID_KEY);
+      if (!userId || storedOfflineUid === userId) {
+        localStorage.removeItem(LAST_OFFLINE_UID_KEY);
+      }
     } catch {}
   }
 
@@ -578,6 +622,15 @@ export function syncActiveStudentCacheUser(nextUserId: string | null): void {
     void purgePrivateStudentCache(lastKnownUserId);
   } else if (lastKnownUserId && !nextUserId) {
     void purgePrivateStudentCache(lastKnownUserId);
+  }
+  if (isBrowser() && nextUserId) {
+    try {
+      const prevStored = localStorage.getItem(LAST_OFFLINE_UID_KEY);
+      if (prevStored && prevStored !== nextUserId) {
+        void purgePrivateStudentCache(prevStored);
+      }
+      localStorage.setItem(LAST_OFFLINE_UID_KEY, nextUserId);
+    } catch {}
   }
   lastKnownUserId = nextUserId;
 }

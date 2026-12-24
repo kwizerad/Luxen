@@ -1,4 +1,4 @@
-const CACHE_NAME = "navo-lite-v6";
+const CACHE_NAME = "navo-lite-v8";
 const OFFLINE_STUDY_CACHE = "navo-offline-study-v1";
 const OFFLINE_URL = "/offline";
 
@@ -121,9 +121,28 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
+  // Next.js chunks: network-first with cache fallback so stale dev/deployment chunks never cause ChunkLoadError
+  if (url.pathname.startsWith("/_next/static/")) {
+    event.respondWith(
+      caches.open(CACHE_NAME).then(async (appCache) => {
+        try {
+          const response = await fetch(request);
+          if (response && response.ok) {
+            appCache.put(request, response.clone()).catch(() => undefined);
+          }
+          return response;
+        } catch (err) {
+          const cached = await appCache.match(request);
+          if (cached) return cached;
+          throw err;
+        }
+      })
+    );
+    return;
+  }
+
   // Static assets, OS icons, flags & sign images: cache first across app & offline-study caches
   if (
-    url.pathname.startsWith("/_next/static/") ||
     url.pathname.startsWith("/_next/image") ||
     url.pathname.startsWith("/icons/") ||
     url.pathname.startsWith("/assets/") ||
@@ -131,16 +150,16 @@ self.addEventListener("fetch", (event) => {
     url.pathname.startsWith("/manifest.json")
   ) {
     event.respondWith(
-      caches.match(request).then(
-        (cached) =>
-          cached ||
-          fetch(request).then((response) => {
-            if (response && response.ok) {
-              const copy = response.clone();
-              caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-            }
-            return response;
-          })
+      Promise.all([caches.open(CACHE_NAME), caches.open(OFFLINE_STUDY_CACHE)]).then(
+        async ([appCache, studyCache]) => {
+          const cached = (await appCache.match(request)) || (await studyCache.match(request));
+          if (cached) return cached;
+          const response = await fetch(request);
+          if (response && response.ok) {
+            appCache.put(request, response.clone()).catch(() => undefined);
+          }
+          return response;
+        }
       )
     );
     return;

@@ -14,6 +14,10 @@ import {
   Clock,
   HelpCircle,
   RotateCcw,
+  WifiOff,
+  Play,
+  Route,
+  Scale,
 } from "lucide-react";
 import { motion } from "framer-motion";
 import { Button } from "@/components/ui/button";
@@ -52,6 +56,14 @@ interface OSExamLauncherProps {
   onStartMissedPractice?: () => void;
   onOpenMistakeBank?: () => void;
   readinessReport?: RnpReadinessReport | null;
+  isOffline?: boolean;
+  viewedQuestionsCount?: number;
+  offlineMinQuestions?: number;
+  gradableOfflineCount?: number;
+  onStartOfflineRepeatExam?: (maxQuestions?: number) => void;
+  scenarioPuzzlesEnabled?: boolean;
+  scenarioPublishedCount?: number;
+  onOpenScenarioPractice?: (examLanguage: string) => void;
 }
 
 const FLAG_TRACKS = [
@@ -96,6 +108,14 @@ export function OSExamLauncher({
   onStartMissedPractice,
   onOpenMistakeBank,
   readinessReport,
+  isOffline = false,
+  viewedQuestionsCount = 0,
+  offlineMinQuestions = 50,
+  gradableOfflineCount = 0,
+  onStartOfflineRepeatExam,
+  scenarioPuzzlesEnabled = false,
+  scenarioPublishedCount = 0,
+  onOpenScenarioPractice,
 }: OSExamLauncherProps) {
   const { t, language } = useLanguage();
   const [failedFlags, setFailedFlags] = useState<Record<string, boolean>>({});
@@ -345,6 +365,96 @@ export function OSExamLauncher({
               })}
             </div>
 
+            {isOffline && (
+              <div className="rounded-2xl border border-amber-500/35 bg-amber-500/5 dark:bg-amber-500/10 p-4 sm:p-5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs sm:text-sm font-semibold text-amber-700 dark:text-amber-300">
+                    <WifiOff className="w-4 h-4 shrink-0" />
+                    <span>
+                      {isRw
+                        ? "Kora Offline · Subiramo Ibibazo Wabonye"
+                        : isFr
+                        ? "Mode Hors Ligne · Répéter vos Questions Consultées"
+                        : "Offline Mode · Repeat Viewed Questions"}
+                    </span>
+                  </div>
+                  <span className="text-xs font-mono font-bold tabular-nums px-2 py-0.5 rounded-md bg-background/80 border border-border/60 text-foreground">
+                    {viewedQuestionsCount} / {offlineMinQuestions}
+                  </span>
+                </div>
+
+                {viewedQuestionsCount < offlineMinQuestions ? (
+                  <div className="space-y-2">
+                    <p className="text-xs text-muted-foreground leading-relaxed">
+                      {isRw
+                        ? `Banza urebe nibura ibibazo ${offlineMinQuestions} kuri interineti mbere yo kubisubiramo offline. Ubu umaze kureba ${viewedQuestionsCount}.`
+                        : isFr
+                        ? `Consultez au moins ${offlineMinQuestions} questions en ligne avant de pouvoir les répéter hors ligne (${viewedQuestionsCount} vues).`
+                        : `View at least ${offlineMinQuestions} questions while online to unlock offline repeat exams (${viewedQuestionsCount} viewed so far).`}
+                    </p>
+                    <div className="h-2 w-full rounded-full bg-muted overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-amber-500 transition-all duration-300"
+                        style={{
+                          width: `${Math.min(
+                            100,
+                            Math.round((viewedQuestionsCount / Math.max(1, offlineMinQuestions)) * 100)
+                          )}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    <p className="text-xs text-muted-foreground leading-relaxed">
+                      {isRw
+                        ? `Ufite ibibazo ${viewedQuestionsCount} wabonye (${gradableOfflineCount} bifite ibisubizo byo gukosora). Ushobora kubisubiramo nta interineti.`
+                        : isFr
+                        ? `Vous avez ${viewedQuestionsCount} questions consultées (${gradableOfflineCount} avec correction). Répétez-les hors ligne sans limite.`
+                        : `You have ${viewedQuestionsCount} viewed questions saved (${gradableOfflineCount} auto-gradable). Practice any of them offline anytime.`}
+                    </p>
+                    {onStartOfflineRepeatExam && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={loadingExam}
+                          onClick={() => onStartOfflineRepeatExam(20)}
+                          className="rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white gap-1.5 cursor-pointer"
+                        >
+                          <Play className="w-3.5 h-3.5" />
+                          <span>
+                            {isRw
+                              ? "Subiramo Ibibazo 20"
+                              : isFr
+                              ? "Répéter 20 Questions"
+                              : "Repeat 20 Questions"}
+                          </span>
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={loadingExam}
+                          onClick={() => onStartOfflineRepeatExam(Math.min(50, viewedQuestionsCount))}
+                          className="rounded-xl gap-1.5 cursor-pointer"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>
+                            {isRw
+                              ? `Subiramo Byose (${Math.min(50, viewedQuestionsCount)})`
+                              : isFr
+                              ? `Tout Répéter (${Math.min(50, viewedQuestionsCount)})`
+                              : `Repeat ${Math.min(50, viewedQuestionsCount)} Questions`}
+                          </span>
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
             {readinessReport && (
               <RnpReadinessCard
                 report={readinessReport}
@@ -368,7 +478,14 @@ export function OSExamLauncher({
           </div>
         ) : (
           /* Stage 2: Exam Mode Cards & Action Buttons */
-          <div className="w-full max-w-3xl space-y-6 animate-in fade-in duration-200">
+          <div
+            className={cn(
+              "w-full space-y-6 animate-in fade-in duration-200",
+              scenarioPuzzlesEnabled && scenarioPublishedCount > 0 && onOpenScenarioPractice
+                ? "max-w-5xl"
+                : "max-w-3xl"
+            )}
+          >
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-border/50 pb-4">
               <div className="space-y-1">
                 <p className="text-xs text-muted-foreground">
@@ -395,7 +512,14 @@ export function OSExamLauncher({
               </Button>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+            <div
+              className={cn(
+                "grid grid-cols-1 gap-5",
+                scenarioPuzzlesEnabled && scenarioPublishedCount > 0 && onOpenScenarioPractice
+                  ? "md:grid-cols-3"
+                  : "sm:grid-cols-2"
+              )}
+            >
               {/* Card 1: Individual Exam */}
               <Card className="flex flex-col justify-between border border-border/80 dark:border-white/10 bg-card/95 hover:border-emerald-500/45 transition-colors shadow-sm">
                 <CardHeader className="space-y-3 pb-3">
@@ -439,16 +563,27 @@ export function OSExamLauncher({
                 <CardFooter className="pt-0">
                   <Button
                     type="button"
-                    disabled={loadingExam}
+                    disabled={loadingExam || isOffline}
                     onClick={() => {
-                      if (!loadingExam) {
+                      if (!loadingExam && !isOffline) {
                         onStartExam(targetCategoryId, selectedLanguageForMode);
                       }
                     }}
-                    className="w-full rounded-xl font-semibold gap-2 bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
+                    className={cn(
+                      "w-full rounded-xl font-semibold gap-2 text-white",
+                      isOffline
+                        ? "bg-muted text-muted-foreground cursor-not-allowed"
+                        : "bg-emerald-600 hover:bg-emerald-700 cursor-pointer"
+                    )}
                   >
                     <span>
-                      {loadingExam
+                      {isOffline
+                        ? isRw
+                          ? "Bisaba interineti"
+                          : isFr
+                          ? "Internet requis"
+                          : "Requires Internet"
+                        : loadingExam
                         ? isRw
                           ? "Birategurwa..."
                           : isFr
@@ -460,7 +595,7 @@ export function OSExamLauncher({
                         ? "Commencer l'examen"
                         : "Start Individual Exam"}
                     </span>
-                    <ArrowRight className="w-4 h-4" />
+                    {!isOffline && <ArrowRight className="w-4 h-4" />}
                   </Button>
                 </CardFooter>
               </Card>
@@ -515,22 +650,28 @@ export function OSExamLauncher({
                 <CardFooter className="pt-0">
                   <Button
                     type="button"
-                    variant={groupExamEnabled ? "default" : "outline"}
-                    disabled={!groupExamEnabled || loadingExam}
+                    variant={groupExamEnabled && !isOffline ? "default" : "outline"}
+                    disabled={!groupExamEnabled || loadingExam || isOffline}
                     onClick={() => {
-                      if (groupExamEnabled && !loadingExam) {
+                      if (groupExamEnabled && !loadingExam && !isOffline) {
                         onOpenGroupChallenge(targetCategoryId, selectedLanguageForMode);
                       }
                     }}
                     className={cn(
                       "w-full rounded-xl font-semibold gap-2",
-                      groupExamEnabled
+                      groupExamEnabled && !isOffline
                         ? "bg-sky-600 hover:bg-sky-700 text-white cursor-pointer"
                         : "cursor-not-allowed"
                     )}
                   >
                     <span>
-                      {groupExamEnabled
+                      {isOffline
+                        ? isRw
+                          ? "Bisaba interineti"
+                          : isFr
+                          ? "Internet requis"
+                          : "Requires Internet"
+                        : groupExamEnabled
                         ? isRw
                           ? "Tangira Ikizamini cy'Itsinda"
                           : isFr
@@ -542,10 +683,69 @@ export function OSExamLauncher({
                         ? "Suspendu"
                         : "Paused"}
                     </span>
-                    {groupExamEnabled && <ArrowRight className="w-4 h-4" />}
+                    {groupExamEnabled && !isOffline && <ArrowRight className="w-4 h-4" />}
                   </Button>
                 </CardFooter>
               </Card>
+
+              {/* Card 3: Scenario Practice (Only shown once Admin verifies & enables Student Access) */}
+              {scenarioPuzzlesEnabled && scenarioPublishedCount > 0 && onOpenScenarioPractice && (
+                <Card className="flex flex-col justify-between border border-border/80 dark:border-white/10 bg-card/95 hover:border-amber-500/45 transition-colors shadow-sm">
+                  <CardHeader className="space-y-3 pb-3">
+                    <div className="w-11 h-11 rounded-xl bg-amber-500/12 border border-amber-500/25 text-amber-600 dark:text-amber-400 flex items-center justify-center">
+                      <Route className="w-5 h-5" />
+                    </div>
+                    <div className="space-y-1.5">
+                      <CardTitle className="text-base sm:text-lg font-semibold text-foreground">
+                        {isRw
+                          ? "Imyitozo y'Amasangano"
+                          : isFr
+                          ? "Pratique Scénarios"
+                          : "Scenario Practice"}
+                      </CardTitle>
+                      <CardDescription className="text-xs sm:text-sm leading-relaxed">
+                        {isRw
+                          ? `Kanda imodoka n'abanyamaguru ukurikije uko bagenda mbere mu ${chosenTrack?.label || selectedLanguageForMode}.`
+                          : isFr
+                          ? `Résolvez des intersections et priorités piétonnes en ${chosenTrack?.label || selectedLanguageForMode} selon le Code.`
+                          : `Tap vehicles & pedestrians in legal go-first order in ${chosenTrack?.label || selectedLanguageForMode}.`}
+                      </CardDescription>
+                    </div>
+                  </CardHeader>
+
+                  <CardContent className="pb-4">
+                    <div className="flex items-center gap-2 text-xs text-muted-foreground tabular-nums">
+                      <Scale className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                      <span>
+                        {scenarioPublishedCount}{" "}
+                        {isRw ? "imyitozo" : isFr ? "scénarios" : "puzzles"}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>
+                        {isRw ? "Igazeti ya Leta" : isFr ? "Journal Officiel" : "Gazette Rules"}
+                      </span>
+                    </div>
+                  </CardContent>
+
+                  <CardFooter className="pt-0">
+                    <Button
+                      type="button"
+                      disabled={loadingExam}
+                      onClick={() => onOpenScenarioPractice(selectedLanguageForMode)}
+                      className="w-full rounded-xl font-semibold gap-2 bg-amber-600 hover:bg-amber-700 text-white cursor-pointer"
+                    >
+                      <span>
+                        {isRw
+                          ? "Tangira Imyitozo"
+                          : isFr
+                          ? "Ouvrir Scénarios"
+                          : "Play Scenario Practice"}
+                      </span>
+                      <ArrowRight className="w-4 h-4" />
+                    </Button>
+                  </CardFooter>
+                </Card>
+              )}
             </div>
           </div>
         )}

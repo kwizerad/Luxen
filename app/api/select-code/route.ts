@@ -18,12 +18,12 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const selectedCode = body.selected_code;
-  if (!selectedCode) {
+  const selectedCode = String(body.selected_code || "").trim().toUpperCase();
+  if (!selectedCode || !/^[A-Z0-9_-]{4,40}$/.test(selectedCode)) {
     return NextResponse.json<SelectCodeResponse>(
       {
         status: "error",
-        message: "Missing selected_code field.",
+        message: "Missing or invalid selected_code field.",
       },
       { status: 400 }
     );

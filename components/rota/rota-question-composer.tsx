@@ -36,7 +36,10 @@ import {
   ListChecks,
   X,
   Dices,
+  Sparkles,
+  Image as ImageIcon,
 } from "lucide-react";
+import { toast } from "sonner";
 
 interface PreviewQuestion {
   id: string;
@@ -46,6 +49,7 @@ interface PreviewQuestion {
   options?: RotaOptionItem[];
   imageUrl?: string | null;
   svgSignId?: string | null;
+  hasImage?: boolean;
   source: "navo" | "rota";
 }
 
@@ -83,6 +87,7 @@ export function RotaQuestionComposer({
     useDifficulty ? initialDifficulty : "all"
   );
   const [query, setQuery] = useState("");
+  const [imagesOnly, setImagesOnly] = useState(false);
   const [loadingBank, setLoadingBank] = useState(false);
   const [bankItems, setBankItems] = useState<PreviewQuestion[]>([]);
 
@@ -105,6 +110,8 @@ export function RotaQuestionComposer({
   const [spinningTerm, setSpinningTerm] = useState(false);
 
   // Custom question state
+  const [customTopic, setCustomTopic] = useState("");
+  const [generatingAiCustom, setGeneratingAiCustom] = useState(false);
   const [customPrompt, setCustomPrompt] = useState("");
   const [customResponseType, setCustomResponseType] = useState<RotaResponseType>("open_ended");
   const [customOptions, setCustomOptions] = useState<[string, string, string, string]>(["", "", "", ""]);
@@ -151,6 +158,7 @@ export function RotaQuestionComposer({
       useDifficulty ? difficulty : "all",
       String(useDifficulty),
       enabledDiffKey,
+      String(imagesOnly),
       query.trim(),
     ].join("|");
     if (reqKey === lastBankKeyRef.current) return;
@@ -165,6 +173,7 @@ export function RotaQuestionComposer({
           difficulty: useDifficulty ? difficulty : "all",
           useDifficulty: String(useDifficulty),
           enabledDifficulties: enabledDiffKey,
+          imagesOnly: String(imagesOnly),
           q: query,
           mode: "bank",
         });
@@ -188,7 +197,7 @@ export function RotaQuestionComposer({
       active = false;
       window.clearTimeout(handle);
     };
-  }, [tab, language, category, difficulty, useDifficulty, enabledDiffKey, query]);
+  }, [tab, language, category, difficulty, useDifficulty, enabledDiffKey, imagesOnly, query]);
 
   useEffect(() => {
     if (tab !== "explain_term") return;
@@ -243,6 +252,7 @@ export function RotaQuestionComposer({
         difficulty: useDifficulty ? difficulty : "all",
         useDifficulty: String(useDifficulty),
         enabledDifficulties: enabledDifficulties.join(","),
+        imagesOnly: String(imagesOnly),
         mode: "random",
         exclude: seenRandomIds.slice(-12).join(","),
       });
@@ -322,6 +332,47 @@ export function RotaQuestionComposer({
       }, ms);
       reelTimersRef.current.push(tId);
     });
+  };
+
+  const handleGenerateAiCustom = async () => {
+    setGeneratingAiCustom(true);
+    try {
+      const sp = new URLSearchParams({
+        mode: "ai_custom",
+        lang: language,
+        category,
+        difficulty: useDifficulty ? difficulty : "all",
+        responseType: customResponseType,
+        topic: customTopic.trim(),
+      });
+      const res = await authFetch(`/api/rota/questions?${sp.toString()}`, {
+        cache: "no-store",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.question) {
+        toast.error(data?.error || strings.sofiaFailedHint);
+        return;
+      }
+      const q = data.question;
+      setCustomPrompt(q.prompt || "");
+      if (Array.isArray(q.options) && q.options.length === 4) {
+        setCustomOptions([
+          String(q.options[0] || ""),
+          String(q.options[1] || ""),
+          String(q.options[2] || ""),
+          String(q.options[3] || ""),
+        ]);
+      }
+      if (q.correctAnswer === "A" || q.correctAnswer === "B" || q.correctAnswer === "C" || q.correctAnswer === "D") {
+        setCustomCorrect(q.correctAnswer);
+      }
+      setCustomReference(q.explanation || q.referenceAnswer || "");
+      rotaAudio.playLand();
+    } catch {
+      toast.error(strings.sofiaFailedHint);
+    } finally {
+      setGeneratingAiCustom(false);
+    }
   };
 
   const activeTerm = terms.find((t) => t.id === selectedTermId) || terms[0] || null;
@@ -421,7 +472,7 @@ export function RotaQuestionComposer({
                       <RoadSignSvg signId={displayPreview.svgSignId} className="w-14 h-14" />
                     </div>
                   ) : displayPreview.imageUrl ? (
-                    <div className="shrink-0 flex items-center justify-center rounded-lg bg-background border border-border p-1.5 w-24 h-20 overflow-hidden">
+                    <div className="shrink-0 flex items-center justify-center rounded-lg bg-white border border-border p-1.5 w-28 h-22 overflow-hidden">
                       <img
                         src={displayPreview.imageUrl}
                         alt=""
@@ -458,7 +509,19 @@ export function RotaQuestionComposer({
                           <span className="font-mono font-bold text-primary shrink-0">
                             {opt.letter}.
                           </span>
-                          <span className="leading-snug">{opt.text}</span>
+                          <div className="min-w-0 flex-1 space-y-1">
+                            {opt.imageUrl && (
+                              <div className="w-16 h-12 rounded bg-white border border-border/60 p-0.5 overflow-hidden">
+                                <img
+                                  src={opt.imageUrl}
+                                  alt={opt.text || opt.letter}
+                                  referrerPolicy="no-referrer"
+                                  className="w-full h-full object-contain"
+                                />
+                              </div>
+                            )}
+                            {opt.text && <span className="leading-snug block">{opt.text}</span>}
+                          </div>
                         </motion.div>
                       ))}
                     </div>
@@ -554,6 +617,31 @@ export function RotaQuestionComposer({
                 className="pl-9 min-h-[42px] bg-background"
               />
             </div>
+            <div className="flex items-center gap-1 p-1 rounded-md border border-border bg-background shrink-0">
+              <button
+                type="button"
+                onClick={() => setImagesOnly(false)}
+                className={`px-2.5 py-1.5 rounded text-xs font-semibold cursor-pointer transition-colors ${
+                  !imagesOnly
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {strings.allQuestionsFilter}
+              </button>
+              <button
+                type="button"
+                onClick={() => setImagesOnly(true)}
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded text-xs font-semibold cursor-pointer transition-colors ${
+                  imagesOnly
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <ImageIcon className="w-3.5 h-3.5" />
+                {strings.imagesFilterBtn}
+              </button>
+            </div>
             <select
               value={category}
               onChange={(e) => setCategory(e.target.value as RotaCategory)}
@@ -612,14 +700,20 @@ export function RotaQuestionComposer({
                   className="w-full text-left px-3.5 py-3 hover:bg-muted/70 transition-colors flex items-center gap-3 cursor-pointer"
                 >
                   {item.svgSignId ? (
-                    <RoadSignSvg signId={item.svgSignId} className="w-9 h-9 shrink-0" />
+                    <RoadSignSvg signId={item.svgSignId} className="w-10 h-10 shrink-0" />
                   ) : item.imageUrl ? (
-                    <img
-                      src={item.imageUrl}
-                      alt=""
-                      referrerPolicy="no-referrer"
-                      className="w-10 h-10 rounded object-cover shrink-0 bg-muted"
-                    />
+                    <div className="w-12 h-10 rounded bg-white border border-border/70 p-0.5 shrink-0 overflow-hidden">
+                      <img
+                        src={item.imageUrl}
+                        alt=""
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-contain"
+                      />
+                    </div>
+                  ) : item.hasImage ? (
+                    <div className="w-10 h-10 rounded border border-border bg-muted/70 flex items-center justify-center shrink-0">
+                      <ImageIcon className="w-4 h-4 text-primary" />
+                    </div>
                   ) : null}
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-medium text-foreground line-clamp-2">
@@ -630,6 +724,7 @@ export function RotaQuestionComposer({
                       {useDifficulty
                         ? ` · ${getRotaDifficultyLabel(item.difficulty, language)}`
                         : ""}
+                      {item.hasImage ? ` · ${strings.imageQuestionBadge}` : ""}
                       {" · "}
                       {item.source === "navo" ? "Navo Bank" : "Rota"}
                     </p>
@@ -812,6 +907,32 @@ export function RotaQuestionComposer({
       {/* Tab 3: Ask Anything Else */}
       {tab === "custom" && (
         <div className="space-y-3">
+          {/* Sofia AI question generator bar */}
+          <div className="rounded-xl border border-primary/35 bg-primary/5 p-3 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+            <Input
+              value={customTopic}
+              onChange={(e) => setCustomTopic(e.target.value)}
+              placeholder={strings.aiTopicPlaceholder}
+              maxLength={120}
+              className="h-9 text-xs bg-background flex-1"
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={generatingAiCustom || submitting}
+              onClick={() => void handleGenerateAiCustom()}
+              className="h-9 text-xs font-semibold whitespace-nowrap border-primary/40 text-primary hover:bg-primary/10"
+            >
+              {generatingAiCustom ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" />
+              ) : (
+                <Sparkles className="w-3.5 h-3.5 mr-1.5" />
+              )}
+              {generatingAiCustom ? strings.generatingQuestion : strings.aiGenerateQuestion}
+            </Button>
+          </div>
+
           <div className="space-y-1.5">
             <label className="text-xs font-semibold text-foreground">
               {strings.customPromptLabel}

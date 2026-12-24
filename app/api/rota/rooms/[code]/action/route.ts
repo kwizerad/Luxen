@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAuthUserFromRequest } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { checkRateLimit, extractRequestIp, parseJsonBody } from "@/lib/safe-request";
-import { getAiClient, isAiConfigured } from "@/lib/ai/gemini-client";
+import { isAiConfigured } from "@/lib/ai/gemini-client";
+import { answerQuestionAsBot, gradeOpenEndedAnswerWithAi } from "@/lib/rota/ai";
 import {
   addBotToRoom,
   applyScoreOutcome,
@@ -258,6 +259,9 @@ export async function POST(
         if (typeof body.streakBonus === "boolean") room.settings.streakBonus = body.streakBonus;
         if (typeof body.autoPickQuestions === "boolean") {
           room.settings.autoPickQuestions = body.autoPickQuestions;
+        }
+        if (body.judgeMode === "ai" || body.judgeMode === "manual") {
+          room.settings.judgeMode = body.judgeMode;
         }
         await saveRotaRoom(adminClient, room);
         return NextResponse.json({ room: toClientRoomState(room, user.id), event: "state_sync" });
@@ -525,6 +529,47 @@ export async function POST(
           return NextResponse.json({ error: "Please write your answer before sending." }, { status: 400 });
         }
 
+        if (room.settings.judgeMode !== "manual" && isAiConfigured()) {
+          try {
+            const graded = await gradeOpenEndedAnswerWithAi({
+              language: room.settings.language,
+              prompt: q.prompt,
+              term: q.term,
+              referenceAnswer: q.referenceAnswer,
+              explanation: q.explanation,
+              playerAnswer: replyText,
+            });
+            const { delta, wasFloored } = applyScoreOutcome(
+              room,
+              myPlayer,
+              graded.isCorrect ? "correct" : "wrong",
+              q.difficulty
+            );
+            recordReveal(room, {
+              playerId: myPlayer.id,
+              playerName: myPlayer.name,
+              submittedText: replyText,
+              isCorrect: graded.isCorrect,
+              timedOut: false,
+              skipped: false,
+              delta,
+              wasFloored,
+              newScore: myPlayer.score,
+              newStreak: myPlayer.streak,
+              explanation: q.explanation || q.referenceAnswer || "",
+              judgeNote: graded.feedback,
+              judgedByName: "Sofia AI",
+            });
+            await saveRotaRoom(adminClient, room);
+            return NextResponse.json({
+              room: toClientRoomState(room, user.id),
+              event: "answer_revealed",
+            });
+          } catch {
+            // Fall through gracefully to manual review phase
+          }
+        }
+
         room.pendingReply = {
           playerId: myPlayer.id,
           playerName: myPlayer.name,
@@ -559,8 +604,42 @@ export async function POST(
           return NextResponse.json({ room: toClientRoomState(room, user.id), event: "answer_revealed" });
         }
 
-        const isCorrect = Boolean(body.isCorrect);
-        const note = sanitizeText(body.note, 180) || null;
+        let isCorrect = Boolean(body.isCorrect);
+        let note = sanitizeText(body.note, 180) || null;
+        let judgedByName = myPlayer.name;
+
+        if (body.useAi === true) {
+          if (!isAiConfigured()) {
+            return NextResponse.json(
+              { error: "Sofia AI verification requires GEMINI_API_KEY on the server." },
+              { status: 503 }
+            );
+          }
+          try {
+            const graded = await gradeOpenEndedAnswerWithAi({
+              language: room.settings.language,
+              prompt: room.currentQuestion.prompt,
+              term: room.currentQuestion.term,
+              referenceAnswer: room.currentQuestion.referenceAnswer,
+              explanation: room.currentQuestion.explanation,
+              playerAnswer: room.pendingReply.text,
+            });
+            isCorrect = graded.isCorrect;
+            note = graded.feedback;
+            judgedByName = "Sofia AI";
+          } catch (err) {
+            return NextResponse.json(
+              {
+                error:
+                  err instanceof Error
+                    ? err.message
+                    : "Unable to reach Sofia AI to check that reply.",
+              },
+              { status: 502 }
+            );
+          }
+        }
+
         const { delta, wasFloored } = applyScoreOutcome(
           room,
           activePlayer,
@@ -581,7 +660,7 @@ export async function POST(
           explanation:
             room.currentQuestion.explanation || room.currentQuestion.referenceAnswer || "",
           judgeNote: note,
-          judgedByName: myPlayer.name,
+          judgedByName,
         });
         await saveRotaRoom(adminClient, room);
         return NextResponse.json({ room: toClientRoomState(room, user.id), event: "answer_revealed" });
@@ -682,43 +761,35 @@ export async function POST(
           return NextResponse.json({ room: toClientRoomState(room, user.id), event: "answer_revealed" });
         }
 
-        // Bot answering open-ended or custom question: use Gemini AI when configured so Sofia/bot gives real, accurate answers
+        // Bot answering open-ended or custom question: answer strictly in room.settings.language via Sofia AI
         const hasBankReference = Boolean((q.referenceAnswer || "").trim() || (q.explanation || "").trim());
+        const hasVisual = Boolean(
+          q.imageUrl || q.svgSignId || q.options?.some((o) => Boolean(o.imageUrl))
+        );
         let botText = "";
 
         if (isAiConfigured()) {
           try {
-            const langLabel =
-              room.settings.language === "rw"
-                ? "Kinyarwanda"
-                : room.settings.language === "fr"
-                ? "French"
-                : "English";
-            const cleanBotName = activePlayer.name.replace(/\s*\(Bot\)$/i, "").trim() || "Sofia";
-            const aiClient = getAiClient();
-            const interaction = await Promise.race([
-              aiClient.interactions.create({
-                model: "gemini-helium",
-                system_instruction: `You are ${cleanBotName}, a smart and friendly student player in the Navo Rota quiz game. Detect the language of the user's question and ALWAYS answer in that EXACT same language (for example: reply in Kinyarwanda if asked in Kinyarwanda, French if asked in French, English if asked in English, Swahili if asked in Swahili). Only if the language is unclear or purely symbols, default to ${langLabel}. Answer accurately, clearly, and concisely in 1 to 3 short sentences. If the question is about Rwanda or international road traffic rules, explain the rule accurately. If the question is about another topic (science, math, general knowledge, etc.), still answer it helpfully and accurately. Do not use markdown formatting, bullet points, or emojis.`,
-                input: q.term ? `${q.term}: ${q.prompt}` : q.prompt,
-                generation_config: { thinking_level: "low" },
-                store: false,
-              }),
-              new Promise<never>((_, reject) =>
-                setTimeout(() => reject(new Error("Gemini response timed out")), 12000)
-              ),
-            ]);
-            botText = sanitizeText(interaction.output_text || "", 360);
+            botText = await answerQuestionAsBot({
+              botName: activePlayer.name,
+              language: room.settings.language,
+              prompt: q.prompt,
+              term: q.term,
+              options: q.options,
+              referenceAnswer: q.referenceAnswer,
+              explanation: q.explanation,
+              hasImage: hasVisual,
+            });
           } catch (err) {
             console.error("[Rota Bot Gemini Error]:", err);
-            if (!hasBankReference) {
+            if (!hasBankReference || q.mode === "custom") {
               return NextResponse.json(
                 { error: "Unable to get an AI answer right now. Please try again." },
                 { status: 502 }
               );
             }
           }
-        } else if (!hasBankReference) {
+        } else if (!hasBankReference || q.mode === "custom") {
           return NextResponse.json(
             { error: "AI answers require GEMINI_API_KEY to be configured on the server." },
             { status: 503 }
@@ -727,13 +798,13 @@ export async function POST(
 
         if (!botText) {
           const ref = q.referenceAnswer || q.explanation || "";
-          botText = sanitizeText(ref, 300);
+          botText = sanitizeText(ref, 450);
         }
 
         room.pendingReply = {
           playerId: activePlayer.id,
           playerName: activePlayer.name,
-          text: sanitizeText(botText, 360),
+          text: sanitizeText(botText, 650),
           skipped: false,
           submittedAt: Date.now(),
           judgeDeadlineAt: getJudgeDeadline(),

@@ -2,7 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   fetchDLInfoByNationalId,
   fetchTheoryExamDLInfo,
-  fetchCitizenFullDetails,
+  fetchRegistrationCodes,
+  fetchCodeDetailsDetailed,
+  extractRegistrationCodes,
+  runInBatches,
+  createBaseCitizenProfile,
+  mergeCitizenFromIremboPayload,
+  applyCandidateToProfile,
 } from "@/lib/live-exam/irembo";
 import { saveNationalIdRecord } from "@/lib/live-exam/save-record";
 import { createClient } from "@/lib/supabase/server";
@@ -24,7 +30,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const nationalId = (body.national_id || "").replace(/\D/g, "").slice(0, 16);
+  const nationalId = String(body.national_id || "").replace(/\D/g, "").slice(0, 16);
   const examType = body.exam_type;
 
   if (!nationalId || nationalId.length !== 16) {
@@ -43,7 +49,9 @@ export async function POST(request: NextRequest) {
 
   try {
     const supabase = await createClient();
-    const { data: { user } } = await supabase.auth.getUser();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
 
     if (!user) {
       return NextResponse.json(
@@ -52,19 +60,28 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // Fetch each Irembo endpoint at most once in parallel (eliminating duplicate requests)
+    const [dlSettled, theorySettled] = await Promise.allSettled([
+      fetchDLInfoByNationalId(nationalId).catch(() => null),
+      examType === "theory"
+        ? fetchTheoryExamDLInfo(nationalId).catch(() => null)
+        : Promise.resolve(null),
+    ]);
+
+    const dlResponse = dlSettled.status === "fulfilled" ? dlSettled.value : null;
+    const theoryResponse = theorySettled.status === "fulfilled" ? theorySettled.value : null;
+
     let hasExam = false;
     let iremboResponse: Record<string, unknown> = {};
     let allowedCategories: { category: string; description: string }[] = [];
 
-    // Fetch live citizen info concurrently so registration always reflects live API state
-    const citizenPromise = fetchCitizenFullDetails(nationalId).catch(() => null);
-
     if (examType === "theory") {
-      const response = await fetchTheoryExamDLInfo(nationalId);
-      iremboResponse = response as unknown as Record<string, unknown>;
+      iremboResponse = (theoryResponse || dlResponse || {}) as unknown as Record<string, unknown>;
 
-      if (response.status && response.data) {
-        const categories = response.data.categoriesAllowed || [];
+      if (theoryResponse?.data) {
+        const categories = Array.isArray(theoryResponse.data.categoriesAllowed)
+          ? theoryResponse.data.categoriesAllowed
+          : [];
         hasExam = categories.length > 0;
       }
 
@@ -81,28 +98,24 @@ export async function POST(request: NextRequest) {
         }
       }
 
-      if (!hasExam) {
-        try {
-          const dlResponse = await fetchDLInfoByNationalId(nationalId);
-          if (dlResponse.status && dlResponse.data) {
-            const dlCategories = dlResponse.data.categoriesAllowed || [];
-            const hasPractical = dlCategories.some(
-              (c) => (c.category || "").toUpperCase() !== "P"
-            );
-            if (hasPractical) {
-              hasExam = true;
-            }
-          }
-        } catch {
-          // DL info fetch failed — continue with existing result
+      if (!hasExam && dlResponse?.data) {
+        const dlCategories = Array.isArray(dlResponse.data.categoriesAllowed)
+          ? dlResponse.data.categoriesAllowed
+          : [];
+        const hasPractical = dlCategories.some(
+          (c) => (c.category || "").toUpperCase() !== "P"
+        );
+        if (hasPractical) {
+          hasExam = true;
         }
       }
     } else {
-      const response = await fetchDLInfoByNationalId(nationalId);
-      iremboResponse = response as unknown as Record<string, unknown>;
+      iremboResponse = (dlResponse || {}) as unknown as Record<string, unknown>;
 
-      if (response.status && response.data) {
-        const categories = response.data.categoriesAllowed || [];
+      if (dlResponse?.data) {
+        const categories = Array.isArray(dlResponse.data.categoriesAllowed)
+          ? dlResponse.data.categoriesAllowed
+          : [];
         allowedCategories = categories.map((c) => ({
           category: c.category || "",
           description: c.description || "",
@@ -113,18 +126,60 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const citizenProfile = await citizenPromise;
+    // Build unified citizen profile from the single set of responses
+    const citizenProfile = createBaseCitizenProfile(nationalId);
+    mergeCitizenFromIremboPayload(citizenProfile, dlResponse, theoryResponse);
+
+    // Only look up registration codes if identity fields are still missing
+    if (!citizenProfile.firstName || !citizenProfile.lastName) {
+      try {
+        const codesRes = await fetchRegistrationCodes(nationalId);
+        if (codesRes.ok) {
+          const codesPayload = await codesRes.json();
+          const codes = extractRegistrationCodes(codesPayload);
+          if (codes.length > 0) {
+            citizenProfile.hasOfficialRecord = true;
+            const outcomes = await runInBatches(codes.slice(0, 3), 3, (code) =>
+              fetchCodeDetailsDetailed(code)
+            );
+            for (const outcome of outcomes) {
+              if (outcome.candidate) {
+                applyCandidateToProfile(citizenProfile, outcome.candidate);
+              }
+              if (citizenProfile.firstName && citizenProfile.lastName) break;
+            }
+            citizenProfile.fullName = [
+              citizenProfile.firstName,
+              citizenProfile.middleName,
+              citizenProfile.lastName,
+            ]
+              .map((s) => (s || "").trim())
+              .filter(Boolean)
+              .join(" ");
+          }
+        }
+      } catch {
+        // Ignore fallback exam code failure
+      }
+    }
+
     await saveNationalIdRecord(nationalId, user.id, {
-      isVerified: Boolean(citizenProfile && (citizenProfile.firstName || citizenProfile.lastName || citizenProfile.fullName)),
-      citizen: citizenProfile,
+      isVerified: Boolean(
+        citizenProfile.firstName || citizenProfile.lastName || citizenProfile.fullName
+      ),
+      citizen: citizenProfile.hasOfficialRecord ? citizenProfile : null,
       userEmail: user.email,
-      userName: user.user_metadata?.full_name || user.user_metadata?.username,
+      userName:
+        citizenProfile.fullName ||
+        user.user_metadata?.full_name ||
+        user.user_metadata?.username,
     }).catch(() => {});
 
     if (hasExam) {
-      const message = examType === "theory"
-        ? "You have already successfully completed the theory exam. Your provisional driving license (Category P) has been granted. You can now proceed to request a practical exam."
-        : "You already have a practical exam record. Please select a category below to continue.";
+      const message =
+        examType === "theory"
+          ? "You have already successfully completed the theory exam. Your provisional driving license (Category P) has been granted. You can now proceed to request a practical exam."
+          : "You already have a practical exam record. Please select a category below to continue.";
 
       return NextResponse.json(
         {
@@ -149,15 +204,17 @@ export async function POST(request: NextRequest) {
 
     const { data: payment } = await supabase
       .from("exam_request_payments")
-      .insert([{
-        user_id: user.id,
-        exam_type: examType,
-        national_id: nationalId,
-        amount,
-        payment_status: "pending",
-        irembo_verified: true,
-        irembo_response: iremboResponse,
-      }])
+      .insert([
+        {
+          user_id: user.id,
+          exam_type: examType,
+          national_id: nationalId,
+          amount,
+          payment_status: "pending",
+          irembo_verified: true,
+          irembo_response: iremboResponse,
+        },
+      ])
       .select()
       .single();
 

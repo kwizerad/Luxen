@@ -25,8 +25,28 @@ const nextConfig = {
   compress: true,
   poweredByHeader: false,
   onDemandEntries: {
-    maxInactiveAge: 1000 * 30,
-    pagesBufferLength: 1,
+    maxInactiveAge: 1000 * 60 * 5,
+    pagesBufferLength: 3,
+  },
+  experimental: {
+    optimizePackageImports: [
+      "lucide-react",
+      "framer-motion",
+      "recharts",
+      "date-fns",
+      "@radix-ui/react-alert-dialog",
+      "@radix-ui/react-avatar",
+      "@radix-ui/react-checkbox",
+      "@radix-ui/react-dialog",
+      "@radix-ui/react-dropdown-menu",
+      "@radix-ui/react-label",
+      "@radix-ui/react-progress",
+      "@radix-ui/react-scroll-area",
+      "@radix-ui/react-select",
+      "@radix-ui/react-slot",
+      "@radix-ui/react-switch",
+      "@radix-ui/react-tabs",
+    ],
   },
   async headers() {
     return [

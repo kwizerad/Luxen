@@ -1,7 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { fetchDLInfoByNationalId } from "@/lib/live-exam/irembo";
+import {
+  fetchDLInfoByNationalId,
+  createBaseCitizenProfile,
+  mergeCitizenFromIremboPayload,
+} from "@/lib/live-exam/irembo";
 import { saveNationalIdRecord } from "@/lib/live-exam/save-record";
 import { createClient } from "@/lib/supabase/server";
+import { requirePrimaryAdmin } from "@/app/Admin/actions/_shared";
 import type { DLInfoAPIResponse } from "@/lib/live-exam/types";
 
 export const dynamic = "force-dynamic";
@@ -21,7 +26,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const nationalId = body.national_id;
+  const nationalId = String(body.national_id || "").trim().replace(/\D/g, "");
   if (!nationalId || nationalId.length !== 16) {
     return NextResponse.json<DLInfoAPIResponse>(
       {
@@ -35,6 +40,20 @@ export async function POST(request: NextRequest) {
   const url = new URL(request.url);
   const includeFull = url.searchParams.get("full") === "true";
 
+  if (includeFull) {
+    try {
+      await requirePrimaryAdmin();
+    } catch {
+      return NextResponse.json<DLInfoAPIResponse>(
+        {
+          status: "error",
+          message: "Forbidden: Primary Administrator access required for full document images.",
+        },
+        { status: 403 }
+      );
+    }
+  }
+
   try {
     const supabase = await createClient();
     const {
@@ -43,53 +62,33 @@ export async function POST(request: NextRequest) {
     const userId = user?.id;
 
     const response = await fetchDLInfoByNationalId(nationalId);
+    const hasData = Boolean(
+      response?.data && (response.data.document || response.data.license)
+    );
 
-    if (!response.status || !response.data) {
+    if (!response?.status && !hasData) {
       return NextResponse.json<DLInfoAPIResponse>(
         {
           status: "error",
-          message: response.message || "No data found for this National ID.",
+          message: response?.message || "No data found for this National ID.",
         },
         { status: 404 }
       );
     }
 
-    const { license, document, categoriesAllowed } = response.data;
-
+    const { license, document, categoriesAllowed } = response.data || {};
     const sanitizedDocument = includeFull
       ? document
-      : { ...document, photo: "", signature: "" };
+      : document
+      ? { ...document, photo: "", signature: "" }
+      : undefined;
 
-    // Save canonical record with belonging citizen info
+    const citizen = createBaseCitizenProfile(nationalId);
+    mergeCitizenFromIremboPayload(citizen, response, null);
+
     await saveNationalIdRecord(nationalId, userId, {
       userEmail: user?.email || undefined,
-      citizen: {
-        nationalId,
-        firstName: document?.firstName || license?.firstName || "",
-        lastName: document?.lastName || license?.lastName || "",
-        fullName: [document?.firstName || license?.firstName, document?.lastName || license?.lastName].filter(Boolean).join(" ") || document?.names || "",
-        dateOfBirth: document?.dateOfBirth || license?.dob || "",
-        gender: document?.sex || "",
-        nationality: document?.nationality === "RW" ? "Rwandan" : document?.nationality || "",
-        photoUrl: document?.photo ? `data:image/jpeg;base64,${document.photo}` : "",
-        signatureUrl: document?.signature ? `data:image/jpeg;base64,${document.signature}` : "",
-        civilStatus: document?.civilStatus,
-        spouse: document?.spouse,
-        fatherNames: document?.fatherNames,
-        motherNames: document?.motherNames,
-        placeOfBirth: document?.placeOfBirth || license?.placeOfBirth,
-        placeOfIssue: document?.placeOfIssue || license?.placeOfIssue,
-        province: document?.province,
-        district: document?.district,
-        sector: document?.sector,
-        cell: document?.cell,
-        village: document?.village,
-        licenseNumber: license?.licenseNumber,
-        vehicleClass: license?.vehicleClass,
-        licenseStatus: license?.status,
-        dateOfIssue: license?.dateOfIssue,
-        dateOfExpiry: license?.expiryDate,
-      },
+      citizen,
     });
 
     return NextResponse.json<DLInfoAPIResponse>(

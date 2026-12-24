@@ -25,6 +25,13 @@ import {
   clearOfflineStudyPack,
   type OfflineStudyLanguagePack,
 } from "@/lib/offline-study";
+import { getIsOfflineNow } from "@/lib/offline-status";
+import {
+  OFFLINE_MIN_VIEWED_QUESTIONS,
+  clearOfflineViewedVault,
+  syncOfflineVaultInBackground,
+  useOfflineVault,
+} from "@/lib/offline-vault";
 
 type TextSize = "sm" | "md" | "lg";
 type Language = "English" | "Kinyarwanda" | "French";
@@ -105,6 +112,9 @@ export default function UserSettings({
   const { isInstallable, isInstalled, isIOS, promptInstall } = usePwaInstall();
   const [offlinePacks, setOfflinePacks] = useState<OfflineStudyLanguagePack[]>([]);
   const [clearingPackLang, setClearingPackLang] = useState<string | null>(null);
+  const { summary: vaultSummary } = useOfflineVault(!isAdminMode ? user?.id : null);
+  const [syncingVault, setSyncingVault] = useState(false);
+  const [clearingVault, setClearingVault] = useState(false);
 
   // Classmates visibility state
   const [isPublicProfile, setIsPublicProfile] = useState<boolean>(true);
@@ -1162,6 +1172,134 @@ export default function UserSettings({
                     </p>
                   )}
                 </div>
+
+                {/* Offline Viewed Vault Status & Controls */}
+                {user?.id && (
+                  <div className="rounded-lg border border-border/60 bg-muted/30 p-3 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-foreground">
+                        {language === "rw"
+                          ? "Ububiko bw'Ibyo Wabonye (Offline)"
+                          : language === "fr"
+                          ? "Coffre Hors Ligne (Déjà Consulté)"
+                          : "Offline Viewed Vault"}
+                      </span>
+                      <span
+                        className={`text-[11px] font-mono font-bold tabular-nums px-2 py-0.5 rounded border ${
+                          vaultSummary.isQuestionsUnlocked
+                            ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                            : "border-amber-500/35 bg-amber-500/10 text-amber-600 dark:text-amber-400"
+                        }`}
+                      >
+                        {vaultSummary.viewedQuestionsCount}/{OFFLINE_MIN_VIEWED_QUESTIONS}
+                      </span>
+                    </div>
+
+                    <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all duration-300 ${
+                          vaultSummary.isQuestionsUnlocked ? "bg-emerald-500" : "bg-amber-500"
+                        }`}
+                        style={{
+                          width: `${Math.min(
+                            100,
+                            Math.round(
+                              (vaultSummary.viewedQuestionsCount / OFFLINE_MIN_VIEWED_QUESTIONS) * 100
+                            )
+                          )}%`,
+                        }}
+                      />
+                    </div>
+
+                    <p className="text-[11px] text-muted-foreground leading-relaxed tabular-nums">
+                      {language === "rw"
+                        ? `${vaultSummary.viewedLessonsCount} amasomo · ${vaultSummary.viewedRoadSignsCount} ibyapa · ${vaultSummary.viewedQuestionsCount} ibibazo (${vaultSummary.isQuestionsUnlocked ? "Ibibazo birafunguye offline" : `Hasigaye ${vaultSummary.remainingQuestionsToUnlock}`})`
+                        : language === "fr"
+                        ? `${vaultSummary.viewedLessonsCount} leçons · ${vaultSummary.viewedRoadSignsCount} panneaux · ${vaultSummary.viewedQuestionsCount} questions (${vaultSummary.isQuestionsUnlocked ? "Questions débloquées hors ligne" : `${vaultSummary.remainingQuestionsToUnlock} restantes`})`
+                        : `${vaultSummary.viewedLessonsCount} lessons · ${vaultSummary.viewedRoadSignsCount} road signs · ${vaultSummary.viewedQuestionsCount} questions (${vaultSummary.isQuestionsUnlocked ? "Questions unlocked offline" : `${vaultSummary.remainingQuestionsToUnlock} more needed`})`}
+                    </p>
+
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={syncingVault}
+                        onClick={async () => {
+                          if (getIsOfflineNow()) {
+                            toast.info(
+                              language === "rw"
+                                ? "Gusuzuma bishya bisaba interineti."
+                                : language === "fr"
+                                ? "La synchronisation nécessite Internet."
+                                : "Connect to the internet to sync offline cache."
+                            );
+                            return;
+                          }
+                          setSyncingVault(true);
+                          try {
+                            await syncOfflineVaultInBackground(user.id, contextLanguage, { force: true });
+                            toast.success(
+                              language === "rw"
+                                ? "Ububiko bwa offline buvuguruwe."
+                                : language === "fr"
+                                ? "Cache hors ligne synchronisé."
+                                : "Offline viewed vault synced."
+                            );
+                          } finally {
+                            setSyncingVault(false);
+                          }
+                        }}
+                        className="min-h-[36px] text-xs gap-1.5"
+                      >
+                        <RefreshCw className={`h-3.5 w-3.5 ${syncingVault ? "animate-spin" : ""}`} />
+                        <span>
+                          {language === "rw"
+                            ? "Vugurura Cache"
+                            : language === "fr"
+                            ? "Synchroniser"
+                            : "Sync Offline Cache"}
+                        </span>
+                      </Button>
+
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={clearingVault}
+                        onClick={async () => {
+                          setClearingVault(true);
+                          try {
+                            await clearOfflineViewedVault(user.id);
+                            toast.success(
+                              language === "rw"
+                                ? "Ububiko bw'ibibazo n'amasomo byasibwe."
+                                : language === "fr"
+                                ? "Coffre hors ligne vidé."
+                                : "Offline viewed vault cleared."
+                            );
+                          } finally {
+                            setClearingVault(false);
+                          }
+                        }}
+                        className="min-h-[36px] text-xs gap-1.5 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10"
+                      >
+                        {clearingVault ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Trash2 className="h-3.5 w-3.5" />
+                        )}
+                        <span>
+                          {language === "rw"
+                            ? "Siba Ububiko"
+                            : language === "fr"
+                            ? "Vider le coffre"
+                            : "Clear Vault"}
+                        </span>
+                      </Button>
+                    </div>
+                  </div>
+                )}
 
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">

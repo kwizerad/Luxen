@@ -1,7 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { fetchTheoryExamDLInfo } from "@/lib/live-exam/irembo";
+import {
+  fetchTheoryExamDLInfo,
+  createBaseCitizenProfile,
+  mergeCitizenFromIremboPayload,
+} from "@/lib/live-exam/irembo";
 import { saveNationalIdRecord } from "@/lib/live-exam/save-record";
 import { createClient } from "@/lib/supabase/server";
+import { requirePrimaryAdmin } from "@/app/Admin/actions/_shared";
 import type { TheoryExamDLInfoAPIResponse } from "@/lib/live-exam/types";
 
 export const dynamic = "force-dynamic";
@@ -21,7 +26,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const nationalId = body.national_id;
+  const nationalId = String(body.national_id || "").trim().replace(/\D/g, "");
   if (!nationalId || nationalId.length !== 16) {
     return NextResponse.json<TheoryExamDLInfoAPIResponse>(
       {
@@ -35,6 +40,20 @@ export async function POST(request: NextRequest) {
   const url = new URL(request.url);
   const includeFull = url.searchParams.get("full") === "true";
 
+  if (includeFull) {
+    try {
+      await requirePrimaryAdmin();
+    } catch {
+      return NextResponse.json<TheoryExamDLInfoAPIResponse>(
+        {
+          status: "error",
+          message: "Forbidden: Primary Administrator access required for full document images.",
+        },
+        { status: 403 }
+      );
+    }
+  }
+
   try {
     const supabase = await createClient();
     const {
@@ -43,50 +62,31 @@ export async function POST(request: NextRequest) {
     const userId = user?.id;
 
     const response = await fetchTheoryExamDLInfo(nationalId);
+    const hasDoc = Boolean(response?.data?.document);
 
-    if (!response.status || !response.data) {
+    if (!response?.status && !hasDoc) {
       return NextResponse.json<TheoryExamDLInfoAPIResponse>(
         {
           status: "error",
-          message: response.message || "No data found for this National ID.",
+          message: response?.message || "No data found for this National ID.",
         },
         { status: 404 }
       );
     }
 
-    const { document, categoriesAllowed } = response.data;
-
+    const { document, categoriesAllowed } = response.data || {};
     const sanitizedDocument = includeFull
       ? document
-      : { ...document, photo: "", signature: "" };
+      : document
+      ? { ...document, photo: "", signature: "" }
+      : undefined;
 
-    // Save canonical record with belonging citizen info
+    const citizen = createBaseCitizenProfile(nationalId);
+    mergeCitizenFromIremboPayload(citizen, null, response);
+
     await saveNationalIdRecord(nationalId, userId, {
       userEmail: user?.email || undefined,
-      citizen: document
-        ? {
-            nationalId,
-            firstName: document.firstName || "",
-            lastName: document.lastName || "",
-            fullName: [document.firstName, document.lastName].filter(Boolean).join(" ") || "",
-            dateOfBirth: document.dateOfBirth || "",
-            gender: document.sex || "",
-            nationality: document.nationality === "RW" ? "Rwandan" : document.nationality || "",
-            photoUrl: document.photo ? `data:image/jpeg;base64,${document.photo}` : "",
-            signatureUrl: document.signature ? `data:image/jpeg;base64,${document.signature}` : "",
-            civilStatus: document.civilStatus || undefined,
-            spouse: document.spouse || undefined,
-            fatherNames: document.fatherNames || undefined,
-            motherNames: document.motherNames || undefined,
-            placeOfBirth: document.placeOfBirth || undefined,
-            placeOfIssue: document.placeOfIssue || undefined,
-            province: document.province || undefined,
-            district: document.district || undefined,
-            sector: document.sector || undefined,
-            cell: document.cell || undefined,
-            village: document.village || undefined,
-          }
-        : undefined,
+      citizen: document ? citizen : undefined,
     });
 
     return NextResponse.json<TheoryExamDLInfoAPIResponse>(

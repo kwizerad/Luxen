@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { fetchDLInfoByNationalId } from "@/lib/live-exam/irembo";
+import {
+  fetchDLInfoByNationalId,
+  createBaseCitizenProfile,
+  mergeCitizenFromIremboPayload,
+} from "@/lib/live-exam/irembo";
 import { saveNationalIdRecord } from "@/lib/live-exam/save-record";
 import { createClient } from "@/lib/supabase/server";
 
@@ -16,7 +20,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const nationalId = body.national_id;
+  const nationalId = String(body.national_id || "").trim().replace(/\D/g, "");
   if (!nationalId || nationalId.length !== 16) {
     return NextResponse.json(
       { status: "error", message: "Invalid National ID. Please enter a valid 16-digit ID." },
@@ -26,7 +30,9 @@ export async function POST(request: NextRequest) {
 
   try {
     const supabase = await createClient();
-    const { data: { user } } = await supabase.auth.getUser();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
 
     if (!user) {
       return NextResponse.json(
@@ -36,15 +42,24 @@ export async function POST(request: NextRequest) {
     }
 
     const response = await fetchDLInfoByNationalId(nationalId);
+    const hasData = Boolean(
+      response?.data &&
+        (response.data.document ||
+          response.data.license ||
+          (Array.isArray(response.data.categoriesAllowed) &&
+            response.data.categoriesAllowed.length > 0))
+    );
 
-    if (!response.status || !response.data) {
+    if (!response?.status && !hasData) {
       return NextResponse.json(
-        { status: "error", message: response.message || "No data found for this National ID." },
+        { status: "error", message: response?.message || "No data found for this National ID." },
         { status: 404 }
       );
     }
 
-    const categoriesAllowed = response.data.categoriesAllowed || [];
+    const categoriesAllowed = Array.isArray(response?.data?.categoriesAllowed)
+      ? response.data.categoriesAllowed
+      : [];
     let hasProvision = categoriesAllowed.some(
       (c) => (c.category || "").toUpperCase() === "P"
     );
@@ -95,45 +110,23 @@ export async function POST(request: NextRequest) {
       })
       .eq("id", user.id);
 
-    const doc = response.data.document;
-    const lic = response.data.license;
+    const citizen = createBaseCitizenProfile(nationalId);
+    mergeCitizenFromIremboPayload(citizen, response, null);
+
     await saveNationalIdRecord(nationalId, user.id, {
       isVerified: true,
       userEmail: user.email || undefined,
-      citizen: {
-        nationalId,
-        firstName: doc?.firstName || lic?.firstName || "",
-        lastName: doc?.lastName || lic?.lastName || "",
-        fullName: [doc?.firstName || lic?.firstName, doc?.lastName || lic?.lastName].filter(Boolean).join(" ") || doc?.names || "",
-        dateOfBirth: doc?.dateOfBirth || lic?.dob || "",
-        gender: doc?.sex || "",
-        nationality: doc?.nationality === "RW" ? "Rwandan" : doc?.nationality || "",
-        photoUrl: doc?.photo ? `data:image/jpeg;base64,${doc.photo}` : "",
-        signatureUrl: doc?.signature ? `data:image/jpeg;base64,${doc.signature}` : "",
-        civilStatus: doc?.civilStatus,
-        spouse: doc?.spouse,
-        fatherNames: doc?.fatherNames,
-        motherNames: doc?.motherNames,
-        placeOfBirth: doc?.placeOfBirth || lic?.placeOfBirth,
-        placeOfIssue: doc?.placeOfIssue || lic?.placeOfIssue,
-        province: doc?.province,
-        district: doc?.district,
-        sector: doc?.sector,
-        cell: doc?.cell,
-        village: doc?.village,
-        licenseNumber: lic?.licenseNumber,
-        vehicleClass: lic?.vehicleClass,
-        licenseStatus: lic?.status,
-        dateOfIssue: lic?.dateOfIssue,
-        dateOfExpiry: lic?.expiryDate,
-      },
+      citizen,
     });
 
     return NextResponse.json(
       {
         status: "success",
         has_provision: hasProvision,
-        categories: categoriesAllowed.map((c) => ({ category: c.category, description: c.description })),
+        categories: categoriesAllowed.map((c) => ({
+          category: c.category,
+          description: c.description,
+        })),
       },
       { headers: { "Cache-Control": "no-store, max-age=0" } }
     );

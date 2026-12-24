@@ -8,7 +8,6 @@ import { useAuth } from "@/lib/auth-context";
 import { useNavoLeagueStudentStatus } from "@/hooks/use-navo-league-enabled";
 import { useLanguage } from "@/lib/language-context";
 import { ViewTransition } from "@/components/spa-views/view-transition";
-import { OSDesktopView } from "@/components/os/os-desktop-view";
 import { OSWindow } from "@/components/os/os-window";
 import { OSContextMenu } from "@/components/os/os-context-menu";
 import {
@@ -58,7 +57,26 @@ import {
   ChatListViewSkeleton,
   ChatConversationViewSkeleton,
 } from "@/components/skeletons";
-import { ExamView } from "@/components/spa-views/exam-view";
+
+function withChunkRetry<T>(loader: () => Promise<T>): () => Promise<T> {
+  return async () => {
+    try {
+      return await loader();
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      return await loader();
+    }
+  };
+}
+
+const OSDesktopView = nextDynamic(
+  withChunkRetry(() => import("@/components/os/os-desktop-view").then((m) => m.OSDesktopView)),
+  { ssr: false }
+);
+const ExamView = nextDynamic(
+  withChunkRetry(() => import("@/components/spa-views/exam-view").then((m) => m.ExamView)),
+  { ssr: false, loading: () => <LiveExamViewSkeleton /> }
+);
 
 function CourseDynamicSkeleton() {
   const isSignsRoute =
@@ -70,22 +88,23 @@ function CourseDynamicSkeleton() {
   return isSignsRoute ? <RoadSignsSkeleton /> : <CourseViewSkeleton />;
 }
 
-const CourseView = nextDynamic(() => import("@/components/spa-views/course-view").then(m => m.CourseView), { ssr: false, loading: () => <CourseDynamicSkeleton /> });
-const ServicesView = nextDynamic(() => import("@/components/spa-views/services-view").then(m => m.ServicesView), { ssr: false, loading: () => <ServicesViewSkeleton /> });
-const LiveExamView = nextDynamic(() => import("@/components/spa-views/live-exam-view").then(m => m.LiveExamView), { ssr: false, loading: () => <LiveExamViewSkeleton /> });
-const SettingsView = nextDynamic(() => import("@/components/spa-views/settings-view").then(m => m.SettingsView), { ssr: false, loading: () => <SettingsViewSkeleton /> });
-const RequestCodeView = nextDynamic(() => import("@/components/spa-views/request-code-view").then(m => m.RequestCodeView), { ssr: false, loading: () => <RequestCodeViewSkeleton /> });
-const ExamHistoryView = nextDynamic(() => import("@/components/spa-views/exam-history-view").then(m => m.ExamHistoryView), { ssr: false, loading: () => <ExamHistorySkeleton /> });
-const MyReportsView = nextDynamic(() => import("@/components/spa-views/my-reports-view").then(m => m.MyReportsView), { ssr: false, loading: () => <MyReportsViewSkeleton /> });
-const ClassmatesView = nextDynamic(() => import("@/components/spa-views/classmates-view").then(m => m.ClassmatesView), { ssr: false, loading: () => <ClassmatesViewSkeleton /> });
-const GroupExamResultsView = nextDynamic(() => import("@/components/group-exam-results-view").then(m => m.GroupExamResultsView), { ssr: false, loading: () => <GroupExamResultsSkeleton /> });
-const GroupExamView = nextDynamic(() => import("@/components/spa-views/group-exam-view").then(m => m.GroupExamView), { ssr: false, loading: () => <GroupExamViewSkeleton /> });
-const ChatListView = nextDynamic(() => import("@/components/spa-views/chat-list-view").then(m => m.ChatListView), { ssr: false, loading: () => <ChatListViewSkeleton /> });
-const ChatConversationView = nextDynamic(() => import("@/components/spa-views/chat-conversation-view").then(m => m.ChatConversationView), { ssr: false, loading: () => <ChatConversationViewSkeleton /> });
-const NavoLeagueView = nextDynamic(() => import("@/components/spa-views/navo-league-view").then(m => m.NavoLeagueView), { ssr: false, loading: () => <ExamHistorySkeleton /> });
-const RotaView = nextDynamic(() => import("@/components/spa-views/rota-view").then(m => m.RotaView), { ssr: false, loading: () => <GroupExamViewSkeleton /> });
-const PhoneView = nextDynamic(() => import("@/components/spa-views/phone-view").then(m => m.PhoneView), { ssr: false, loading: () => <SettingsViewSkeleton /> });
-const HardAlertGate = nextDynamic(() => import("@/components/hard-alert-gate").then(m => m.HardAlertGate), { ssr: false });
+const CourseView = nextDynamic(withChunkRetry(() => import("@/components/spa-views/course-view").then(m => m.CourseView)), { ssr: false, loading: () => <CourseDynamicSkeleton /> });
+const ServicesView = nextDynamic(withChunkRetry(() => import("@/components/spa-views/services-view").then(m => m.ServicesView)), { ssr: false, loading: () => <ServicesViewSkeleton /> });
+const LiveExamView = nextDynamic(withChunkRetry(() => import("@/components/spa-views/live-exam-view").then(m => m.LiveExamView)), { ssr: false, loading: () => <LiveExamViewSkeleton /> });
+const SettingsView = nextDynamic(withChunkRetry(() => import("@/components/spa-views/settings-view").then(m => m.SettingsView)), { ssr: false, loading: () => <SettingsViewSkeleton /> });
+const RequestCodeView = nextDynamic(withChunkRetry(() => import("@/components/spa-views/request-code-view").then(m => m.RequestCodeView)), { ssr: false, loading: () => <RequestCodeViewSkeleton /> });
+const ExamHistoryView = nextDynamic(withChunkRetry(() => import("@/components/spa-views/exam-history-view").then(m => m.ExamHistoryView)), { ssr: false, loading: () => <ExamHistorySkeleton /> });
+const MyReportsView = nextDynamic(withChunkRetry(() => import("@/components/spa-views/my-reports-view").then(m => m.MyReportsView)), { ssr: false, loading: () => <MyReportsViewSkeleton /> });
+const ClassmatesView = nextDynamic(withChunkRetry(() => import("@/components/spa-views/classmates-view").then(m => m.ClassmatesView)), { ssr: false, loading: () => <ClassmatesViewSkeleton /> });
+const GroupExamResultsView = nextDynamic(withChunkRetry(() => import("@/components/group-exam-results-view").then(m => m.GroupExamResultsView)), { ssr: false, loading: () => <GroupExamResultsSkeleton /> });
+const GroupExamView = nextDynamic(withChunkRetry(() => import("@/components/spa-views/group-exam-view").then(m => m.GroupExamView)), { ssr: false, loading: () => <GroupExamViewSkeleton /> });
+const ChatListView = nextDynamic(withChunkRetry(() => import("@/components/spa-views/chat-list-view").then(m => m.ChatListView)), { ssr: false, loading: () => <ChatListViewSkeleton /> });
+const ChatConversationView = nextDynamic(withChunkRetry(() => import("@/components/spa-views/chat-conversation-view").then(m => m.ChatConversationView)), { ssr: false, loading: () => <ChatConversationViewSkeleton /> });
+const NavoLeagueView = nextDynamic(withChunkRetry(() => import("@/components/spa-views/navo-league-view").then(m => m.NavoLeagueView)), { ssr: false, loading: () => <ExamHistorySkeleton /> });
+const RotaView = nextDynamic(withChunkRetry(() => import("@/components/spa-views/rota-view").then(m => m.RotaView)), { ssr: false, loading: () => <GroupExamViewSkeleton /> });
+const PhoneView = nextDynamic(withChunkRetry(() => import("@/components/spa-views/phone-view").then(m => m.PhoneView)), { ssr: false, loading: () => <SettingsViewSkeleton /> });
+const HardAlertGate = nextDynamic(withChunkRetry(() => import("@/components/hard-alert-gate").then(m => m.HardAlertGate)), { ssr: false });
+import { registerOSViewPreloaders } from "@/components/os/os-view-preload";
 
 export default function DashboardPage() {
   const { user } = useAuth();
@@ -95,6 +114,23 @@ export default function DashboardPage() {
   const isRw = language === "Kinyarwanda" || language === "rw";
   const isFr = language === "French" || language === "fr";
   const loc = (rw: string, fr: string, en: string) => (isRw ? rw : isFr ? fr : en);
+
+  useEffect(() => {
+    registerOSViewPreloaders({
+      course: () => import("@/components/spa-views/course-view"),
+      signs: () => import("@/components/spa-views/course-view"),
+      "traffic-rules": () => import("@/components/spa-views/course-view"),
+      terminal: () => import("@/components/spa-views/course-view"),
+      services: () => import("@/components/spa-views/services-view"),
+      results: () => import("@/components/spa-views/exam-history-view"),
+      phone: () => import("@/components/spa-views/phone-view"),
+      "navo-league": () => import("@/components/spa-views/navo-league-view"),
+      rota: () => import("@/components/spa-views/rota-view"),
+      agora: () => import("@/components/spa-views/classmates-view"),
+      classmates: () => import("@/components/spa-views/classmates-view"),
+      settings: () => import("@/components/spa-views/settings-view"),
+    });
+  }, []);
 
   // When Admin turns Navo League OFF, completely hide and block access from the student panel
   useEffect(() => {

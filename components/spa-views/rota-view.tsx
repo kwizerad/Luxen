@@ -23,14 +23,18 @@ import {
   type RotaDifficulty,
   type RotaDifficultyLevel,
   type RotaEntryMode,
+  type RotaJudgeMode,
   type RotaLanguage,
   type RotaOptionLetter,
+  type RotaRoomSummary,
 } from "@/lib/rota/types";
 import {
   RotaAppIcon,
   PlayroomRoadSign,
   FriendsRoadSign,
   BotRoadSign,
+  RotaCarBadge,
+  CheckeredFlagIcon,
 } from "@/components/rota/road-sign-svg";
 import { RotaWheel } from "@/components/rota/rota-wheel";
 import { RotaQuestionComposer } from "@/components/rota/rota-question-composer";
@@ -45,8 +49,6 @@ import { toast } from "sonner";
 import {
   Users,
   KeyRound,
-  Copy,
-  Check,
   Volume2,
   VolumeX,
   Plus,
@@ -67,6 +69,7 @@ import {
   X,
   RotateCcw,
   Flag,
+  Sparkles,
 } from "lucide-react";
 
 interface FriendItem {
@@ -105,7 +108,9 @@ export function RotaView({ navigate, params }: RotaViewProps) {
 
   // Hub setup state
   const [hubMode, setHubMode] = useState<"choose" | "friends" | "playroom" | "bot">("choose");
+  const [codeRoomTab, setCodeRoomTab] = useState<"create" | "enter">("create");
   const [joinCodeInput, setJoinCodeInput] = useState("");
+  const [draftCustomCode, setDraftCustomCode] = useState("");
   const [draftLang, setDraftLang] = useState<RotaLanguage>(defaultLang);
   const [draftCategory, setDraftCategory] = useState<RotaCategory>("all");
   const [draftDifficulty, setDraftDifficulty] = useState<RotaDifficulty>("all");
@@ -116,7 +121,8 @@ export function RotaView({ navigate, params }: RotaViewProps) {
   const [draftTimerInput, setDraftTimerInput] = useState("30");
   const [draftStreakBonus, setDraftStreakBonus] = useState(true);
   const [draftAutoPick, setDraftAutoPick] = useState(false);
-  const [draftAddBot, setDraftAddBot] = useState(true);
+  const [draftJudgeMode, setDraftJudgeMode] = useState<RotaJudgeMode>("ai");
+  const [draftAddBot, setDraftAddBot] = useState(false);
   const [categories, setCategories] = useState<RotaCategoryRecord[]>([]);
   const [lobbyRoundsInput, setLobbyRoundsInput] = useState("8");
   const [lobbyTimerInput, setLobbyTimerInput] = useState("30");
@@ -124,7 +130,9 @@ export function RotaView({ navigate, params }: RotaViewProps) {
   const [selectedFriends, setSelectedFriends] = useState<Set<string>>(new Set());
   const [inviteOpen, setInviteOpen] = useState(false);
   const [quitToScoresRoom, setQuitToScoresRoom] = useState<RotaClientRoom | null>(null);
-  const [hasPendingRooms, setHasPendingRooms] = useState(false);
+  const [openRooms, setOpenRooms] = useState<RotaRoomSummary[]>([]);
+  const [botStepLoading, setBotStepLoading] = useState(false);
+  const [botStepError, setBotStepError] = useState<string | null>(null);
   const [hoveredMode, setHoveredMode] = useState<"playroom" | "friends" | "bot" | null>(null);
 
   const channelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
@@ -184,18 +192,31 @@ export function RotaView({ navigate, params }: RotaViewProps) {
     };
   }, [userId]);
 
-  // Check whether any existing or pending Rota rooms are open before showing "Join Playroom"
+  // Fetch active, invited, and open rooms for quick join & Code Room Console
   useEffect(() => {
     if (!userId || room) return;
     let active = true;
     const checkPending = () => {
       authFetch("/api/rota/rooms", { cache: "no-store" })
-        .then((r) => (r.ok ? r.json() : { hasPendingRooms: false }))
+        .then((r) => (r.ok ? r.json() : { myRooms: [], invitedRooms: [], openRooms: [] }))
         .then((data) => {
-          if (active) setHasPendingRooms(Boolean(data?.hasPendingRooms));
+          if (!active) return;
+          const merged: RotaRoomSummary[] = [];
+          const seen = new Set<string>();
+          for (const item of [
+            ...(data?.invitedRooms || []),
+            ...(data?.myRooms || []),
+            ...(data?.openRooms || []),
+          ]) {
+            if (item?.code && !seen.has(item.code)) {
+              seen.add(item.code);
+              merged.push(item);
+            }
+          }
+          setOpenRooms(merged);
         })
         .catch(() => {
-          if (active) setHasPendingRooms(false);
+          if (active) setOpenRooms([]);
         });
     };
     checkPending();
@@ -383,6 +404,39 @@ export function RotaView({ navigate, params }: RotaViewProps) {
     return () => window.clearTimeout(id);
   }, [room?.phase, room?.currentSpin?.nonce, room?.hostId, room?.code, userId, dispatchAction]);
 
+  const runBotStep = useCallback(
+    async (code: string) => {
+      setBotStepLoading(true);
+      setBotStepError(null);
+      try {
+        const res = await authFetch(
+          `/api/rota/rooms/${encodeURIComponent(code)}/action`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "bot_step" }),
+          }
+        );
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setBotStepError(data?.error || strings.sofiaFailedHint);
+          return;
+        }
+        if (data?.room) {
+          roomVersionRef.current = data.room.version;
+          setRoom(data.room);
+          setActiveCode(data.room.code);
+          broadcastSync(data.event || "state_sync", data.room.version);
+        }
+      } catch {
+        setBotStepError(strings.sofiaFailedHint);
+      } finally {
+        setBotStepLoading(false);
+      }
+    },
+    [broadcastSync, strings.sofiaFailedHint]
+  );
+
   // Host triggers bot answer after natural delay (keyed strictly on primitives so room polls don't cancel it)
   const botQuestionId = room?.currentQuestion?.id || "";
   const botActivePlayer = room?.players.find((p) => p.id === room?.activePlayerId);
@@ -390,6 +444,11 @@ export function RotaView({ navigate, params }: RotaViewProps) {
   const botRoomCode = room?.code || "";
   const botPhase = room?.phase || "";
   const botHostId = room?.hostId || "";
+
+  useEffect(() => {
+    setBotStepError(null);
+    setBotStepLoading(false);
+  }, [botQuestionId, botPhase]);
 
   useEffect(() => {
     if (!botRoomCode || botPhase !== "question" || !botQuestionId) return;
@@ -401,10 +460,10 @@ export function RotaView({ navigate, params }: RotaViewProps) {
 
     const delay = 1400 + Math.floor(Math.random() * 800);
     const id = window.setTimeout(() => {
-      void dispatchAction(botRoomCode, { action: "bot_step" }, { silent: true });
+      void runBotStep(botRoomCode);
     }, delay);
     return () => window.clearTimeout(id);
-  }, [botRoomCode, botPhase, botQuestionId, botHostId, botActiveIsBot, userId, dispatchAction]);
+  }, [botRoomCode, botPhase, botQuestionId, botHostId, botActiveIsBot, userId, runBotStep]);
 
   const parsedDraftRounds = Math.max(
     1,
@@ -424,6 +483,10 @@ export function RotaView({ navigate, params }: RotaViewProps) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           entryMode,
+          customCode:
+            entryMode === "playroom" && !forceBot && draftCustomCode.trim()
+              ? draftCustomCode.trim()
+              : undefined,
           addBot: forceBot || draftAddBot,
           inviteUserIds: entryMode === "friends" ? Array.from(selectedFriends) : [],
           settings: {
@@ -437,6 +500,7 @@ export function RotaView({ navigate, params }: RotaViewProps) {
             timerSeconds: parsedDraftTimer,
             streakBonus: draftStreakBonus,
             autoPickQuestions: draftAutoPick,
+            judgeMode: draftJudgeMode,
           },
         }),
       });
@@ -449,6 +513,7 @@ export function RotaView({ navigate, params }: RotaViewProps) {
       setRoom(data.room);
       setActiveCode(data.room.code);
       setSelectedFriends(new Set());
+      setDraftCustomCode("");
       toast.success(`${strings.roomCode}: ${data.room.code}`);
     } catch {
       toast.error("Could not create room.");
@@ -457,8 +522,8 @@ export function RotaView({ navigate, params }: RotaViewProps) {
     }
   };
 
-  const handleJoinRoom = async () => {
-    const code = normalizeRotaRoomCode(joinCodeInput);
+  const handleJoinRoom = async (codeOverride?: string) => {
+    const code = normalizeRotaRoomCode(codeOverride ?? joinCodeInput);
     if (!code) {
       toast.error(strings.joinPlayroomHint);
       return;
@@ -686,13 +751,8 @@ export function RotaView({ navigate, params }: RotaViewProps) {
                     {
                       id: "playroom" as const,
                       shape: "circle" as const,
-                      title:
-                        uiLang === "rw"
-                          ? "Fungura Icyumba"
-                          : uiLang === "fr"
-                          ? "Créer Salle"
-                          : "Playroom",
-                      meta: "NAVO-XXXXXX",
+                      title: strings.createPlayroom,
+                      meta: "CODE · RACE",
                       haloBorder: "border-blue-500/65",
                       accentText: "text-blue-600 dark:text-blue-400",
                       dropShadowClass:
@@ -705,7 +765,8 @@ export function RotaView({ navigate, params }: RotaViewProps) {
                       renderSign: () => <PlayroomRoadSign className="w-full h-full" />,
                       onClick: () => {
                         rotaAudio.playTick();
-                        setDraftAddBot(true);
+                        setDraftAddBot(false);
+                        setCodeRoomTab("create");
                         setHubMode("playroom");
                       },
                     },
@@ -879,40 +940,63 @@ export function RotaView({ navigate, params }: RotaViewProps) {
                 </p>
               </div>
 
-              {/* Conditional Join Playroom Bar (only shown when an existing or pending room is open) */}
-              {hasPendingRooms && (
-                <motion.div
-                  initial={prefersReduced ? false : { opacity: 0, y: 12 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ type: "spring", stiffness: 360, damping: 26, delay: 0.18 }}
-                  className="relative z-10 w-full max-w-md px-4"
-                >
-                  <div className="flex items-center gap-2 rounded-full border border-border/80 bg-background/90 dark:bg-zinc-900/90 p-1.5 pl-4 shadow-sm">
-                    <KeyRound className="w-4 h-4 text-primary shrink-0" />
-                    <Input
-                      value={joinCodeInput}
-                      onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") void handleJoinRoom();
-                      }}
-                      placeholder="NAVO-7K4M9Q"
-                      className="h-9 border-0 bg-transparent px-1 font-mono tracking-widest text-xs sm:text-sm shadow-none focus-visible:ring-0 flex-1"
-                    />
-                    <Button
-                      type="button"
-                      disabled={submitting}
-                      onClick={() => void handleJoinRoom()}
-                      className="h-9 px-5 rounded-full font-semibold shrink-0 cursor-pointer"
-                    >
-                      {submitting ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        strings.joinBtn
-                      )}
-                    </Button>
+              {/* Always-visible Join Room by Code Bar + Invited/Active quick chips */}
+              <motion.div
+                initial={prefersReduced ? false : { opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ type: "spring", stiffness: 360, damping: 26, delay: 0.14 }}
+                className="relative z-10 w-full max-w-lg px-4 space-y-2.5"
+              >
+                <div className="flex items-center gap-2 rounded-full border border-border/80 bg-background/95 dark:bg-zinc-900/90 p-1.5 pl-4 shadow-sm">
+                  <KeyRound className="w-4 h-4 text-primary shrink-0" />
+                  <Input
+                    value={joinCodeInput}
+                    onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") void handleJoinRoom();
+                    }}
+                    placeholder={strings.joinPlayroomHint}
+                    className="h-9 border-0 bg-transparent px-1 font-mono tracking-wider text-xs sm:text-sm shadow-none focus-visible:ring-0 flex-1"
+                  />
+                  <Button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => void handleJoinRoom()}
+                    className="h-9 px-5 rounded-full font-semibold shrink-0 cursor-pointer"
+                  >
+                    {submitting ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      strings.joinBtn
+                    )}
+                  </Button>
+                </div>
+
+                {openRooms.length > 0 && (
+                  <div className="flex flex-wrap items-center justify-center gap-1.5">
+                    {openRooms.slice(0, 4).map((r) => (
+                      <button
+                        key={r.code}
+                        type="button"
+                        onClick={() => void handleJoinRoom(r.code)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background/90 hover:border-primary/60 hover:bg-muted/70 px-2.5 py-1 text-[11px] font-medium text-foreground cursor-pointer transition-colors"
+                      >
+                        <span className="font-mono font-bold text-primary">{r.code}</span>
+                        <span className="text-muted-foreground">·</span>
+                        <span className="truncate max-w-[90px]">{r.hostName}</span>
+                        <span className="text-muted-foreground tabular-nums">
+                          {r.playerCount}/{r.maxPlayers}
+                        </span>
+                        {r.isInvited && (
+                          <span className="text-amber-500 font-semibold">
+                            · {strings.invitedStatus}
+                          </span>
+                        )}
+                      </button>
+                    ))}
                   </div>
-                </motion.div>
-              )}
+                )}
+              </motion.div>
             </div>
           ) : (
             <motion.div
@@ -949,6 +1033,134 @@ export function RotaView({ navigate, params }: RotaViewProps) {
                   {strings.backToHub}
                 </Button>
               </div>
+
+              {/* 2-tab Code Room Console: Create Room vs Enter Code / Active Rooms */}
+              {hubMode === "playroom" && (
+                <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-muted max-w-md">
+                  <button
+                    type="button"
+                    onClick={() => setCodeRoomTab("create")}
+                    className={`min-h-[38px] rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer ${
+                      codeRoomTab === "create"
+                        ? "bg-card text-foreground shadow-sm"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {strings.tabCreateCodeRoom}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCodeRoomTab("enter")}
+                    className={`min-h-[38px] rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer ${
+                      codeRoomTab === "enter"
+                        ? "bg-card text-foreground shadow-sm"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {strings.tabEnterCodeRoom}
+                    {openRooms.length > 0 ? ` (${openRooms.length})` : ""}
+                  </button>
+                </div>
+              )}
+
+              {hubMode === "playroom" && codeRoomTab === "enter" ? (
+                <div className="space-y-4">
+                  <div className="space-y-2">
+                    <label className="text-xs font-semibold text-foreground">
+                      {strings.joinPlayroom}
+                    </label>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <Input
+                        value={joinCodeInput}
+                        onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") void handleJoinRoom();
+                        }}
+                        placeholder={strings.joinPlayroomHint}
+                        className="min-h-[44px] font-mono tracking-wider text-sm bg-background flex-1"
+                      />
+                      <Button
+                        type="button"
+                        disabled={submitting}
+                        onClick={() => void handleJoinRoom()}
+                        className="min-h-[44px] px-7 font-semibold cursor-pointer whitespace-nowrap"
+                      >
+                        {submitting ? (
+                          <Loader2 className="w-4 h-4 animate-spin mr-1.5" />
+                        ) : (
+                          <KeyRound className="w-4 h-4 mr-1.5" />
+                        )}
+                        {strings.joinBtn}
+                      </Button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2 pt-2 border-t border-border">
+                    <p className="text-xs font-semibold text-foreground">
+                      {strings.openRoomsTitle}
+                    </p>
+                    {openRooms.length === 0 ? (
+                      <p className="text-xs text-muted-foreground rounded-xl border border-dashed border-border p-4 text-center">
+                        {strings.noOpenRooms}
+                      </p>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        {openRooms.map((r) => (
+                          <div
+                            key={r.code}
+                            className="flex items-center justify-between gap-3 rounded-xl border border-border bg-background p-3"
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <span className="font-mono text-sm font-bold text-primary">
+                                  {r.code}
+                                </span>
+                                {r.isInvited && (
+                                  <span className="text-[11px] font-semibold text-amber-500">
+                                    · {strings.invitedStatus}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-xs text-muted-foreground truncate mt-0.5 tabular-nums">
+                                {r.hostName} · {r.playerCount}/{r.maxPlayers} · {r.language.toUpperCase()}
+                              </p>
+                            </div>
+                            <Button
+                              type="button"
+                              size="sm"
+                              disabled={submitting}
+                              onClick={() => void handleJoinRoom(r.code)}
+                              className="h-9 px-4 font-semibold shrink-0 cursor-pointer"
+                            >
+                              {strings.joinBtn}
+                            </Button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <>
+                  {hubMode === "playroom" && (
+                    <div className="rounded-xl border border-border bg-background p-3.5 space-y-1.5">
+                      <label className="text-xs font-semibold text-foreground">
+                        {strings.customCodeLabel}
+                      </label>
+                      <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                        <Input
+                          value={draftCustomCode}
+                          onChange={(e) => setDraftCustomCode(e.target.value.toUpperCase())}
+                          placeholder={strings.customCodePlaceholder}
+                          maxLength={16}
+                          className="h-10 font-mono tracking-wider text-sm bg-card sm:max-w-xs"
+                        />
+                        <span className="text-[11px] text-muted-foreground">
+                          {strings.customCodeHint}
+                        </span>
+                      </div>
+                    </div>
+                  )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 <div className="space-y-1.5">
@@ -1155,6 +1367,14 @@ export function RotaView({ navigate, params }: RotaViewProps) {
                   />
                   <span>{strings.autoPickQuestions}</span>
                 </label>
+                <label className="inline-flex items-center gap-2 cursor-pointer">
+                  <Checkbox
+                    checked={draftJudgeMode === "ai"}
+                    onCheckedChange={(v) => setDraftJudgeMode(v ? "ai" : "manual")}
+                  />
+                  <Sparkles className="w-3.5 h-3.5 text-primary" />
+                  <span>{strings.aiAutoJudge}</span>
+                </label>
                 {hubMode !== "bot" && (
                   <label className="inline-flex items-center gap-2 cursor-pointer">
                     <Checkbox
@@ -1250,6 +1470,8 @@ export function RotaView({ navigate, params }: RotaViewProps) {
                   {submitting ? strings.creating : strings.createRoomBtn}
                 </Button>
               </div>
+                </>
+              )}
             </motion.div>
           )}
         </div>
@@ -1338,6 +1560,71 @@ export function RotaView({ navigate, params }: RotaViewProps) {
             </button>
           </div>
         </div>
+
+        {/* Driving Circuit Race Track (active gameplay rounds) */}
+        {room.phase !== "lobby" && room.phase !== "summary" && (
+          <div className="rounded-2xl border border-border bg-card px-4 py-3 space-y-2.5">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 font-bold text-foreground">
+                <CheckeredFlagIcon className="w-4 h-4 text-primary" />
+                <span>{strings.circuitLap}</span>
+              </div>
+              <span className="text-[11px] font-medium text-muted-foreground tabular-nums">
+                {strings.polePosition}: {rankedPlayers[0]?.name || "—"} · {rankedPlayers[0]?.score ?? 0} pts
+              </span>
+            </div>
+            <div className="relative space-y-2">
+              {rankedPlayers.map((p) => {
+                const topScore = Math.max(300, rankedPlayers[0]?.score || 0);
+                const progressPct =
+                  p.score > 0
+                    ? Math.min(88, Math.max(8, Math.round((p.score / topScore) * 82) + 6))
+                    : 6;
+                const isTurn = room.activePlayerId === p.id;
+                return (
+                  <div key={p.id} className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span
+                        className={`font-semibold truncate ${
+                          isTurn ? "text-primary" : "text-foreground"
+                        }`}
+                      >
+                        {p.name}
+                      </span>
+                      <span className="font-mono tabular-nums text-muted-foreground">
+                        {p.score} pts
+                      </span>
+                    </div>
+                    <div className="relative h-6 rounded-full bg-zinc-900/90 dark:bg-zinc-950 border border-border/70 overflow-hidden flex items-center px-2">
+                      <div
+                        aria-hidden="true"
+                        className="w-full border-t border-dashed border-amber-400/35"
+                      />
+                      <div
+                        className="absolute right-2 top-1/2 -translate-y-1/2 opacity-75"
+                        aria-hidden="true"
+                      >
+                        <CheckeredFlagIcon className="w-3.5 h-3.5 text-zinc-200" />
+                      </div>
+                      <motion.div
+                        animate={{ left: `${progressPct}%` }}
+                        transition={{ type: "spring", stiffness: 220, damping: 24 }}
+                        className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 flex items-center"
+                      >
+                        <RotaCarBadge
+                          color={p.color}
+                          className={`w-8 h-4 ${
+                            isTurn ? "drop-shadow-[0_0_6px_rgba(34,197,94,0.65)]" : ""
+                          }`}
+                        />
+                      </motion.div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* Main Game Arena Grid: ~68% Stage / ~32% Standings */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
@@ -1459,6 +1746,31 @@ export function RotaView({ navigate, params }: RotaViewProps) {
                       </div>
                     ))}
                   </div>
+
+                  {/* Pending invited friends waiting to accept */}
+                  {Array.isArray(room.invitedUserIds) &&
+                    room.invitedUserIds.some(
+                      (invId) => !room.players.some((p) => p.id === invId)
+                    ) && (
+                      <div className="flex flex-wrap items-center gap-2 pt-1 text-xs text-muted-foreground">
+                        <span className="font-semibold text-foreground">
+                          {strings.invitedStatus}:
+                        </span>
+                        {room.invitedUserIds
+                          .filter((invId) => !room.players.some((p) => p.id === invId))
+                          .map((invId) => {
+                            const f = friends.find((fr) => fr.id === invId);
+                            return (
+                              <span
+                                key={invId}
+                                className="inline-flex items-center gap-1.5 rounded-md border border-dashed border-border bg-background px-2 py-0.5 text-[11px]"
+                              >
+                                <span>{f?.full_name || f?.username || "Driver"}</span>
+                              </span>
+                            );
+                          })}
+                      </div>
+                    )}
                 </div>
 
                 {/* Quick invite friends panel inside lobby */}
@@ -1699,6 +2011,19 @@ export function RotaView({ navigate, params }: RotaViewProps) {
                         />
                         <span>{strings.streakBonus}</span>
                       </label>
+                      <label className="inline-flex items-center gap-2 cursor-pointer">
+                        <Checkbox
+                          checked={room.settings.judgeMode !== "manual"}
+                          onCheckedChange={(v) =>
+                            void dispatchAction(room.code, {
+                              action: "settings",
+                              judgeMode: v ? "ai" : "manual",
+                            })
+                          }
+                        />
+                        <Sparkles className="w-3.5 h-3.5 text-primary" />
+                        <span>{strings.aiAutoJudge}</span>
+                      </label>
                     </div>
                   </div>
                 )}
@@ -1817,6 +2142,9 @@ export function RotaView({ navigate, params }: RotaViewProps) {
                   !room.settings.unlimitedRounds && room.roundIndex >= room.totalRounds
                 }
                 submitting={submitting}
+                botStepLoading={botStepLoading}
+                botStepError={botStepError}
+                onRetryBotStep={() => void runBotStep(room.code)}
                 onAnswerMcq={async (letter: RotaOptionLetter) => {
                   await dispatchAction(room.code, {
                     action: "answer",
@@ -1840,6 +2168,12 @@ export function RotaView({ navigate, params }: RotaViewProps) {
                     action: "judge",
                     isCorrect,
                     note,
+                  });
+                }}
+                onAiJudge={async () => {
+                  await dispatchAction(room.code, {
+                    action: "judge",
+                    useAi: true,
                   });
                 }}
                 onTimeout={() => {

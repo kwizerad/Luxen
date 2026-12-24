@@ -1,4 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { getExternalAdminClient } from "@/lib/supabase/external";
+import { CACHE_KEYS, getCached } from "@/lib/server-cache";
+import { translateQuestionBatch } from "@/lib/ai/exam-translator";
 import {
   buildGlossaryMcqDistractors,
   categoryFromExamCategoryName,
@@ -100,7 +103,10 @@ export function toClientRoomState(
       difficulty: q.difficulty,
       term: q.term || null,
       trickStyle: q.trickStyle || null,
-      options: q.options || [],
+      options: (q.options || []).map((opt) => ({
+        ...opt,
+        imageUrl: isValidImageUrl(opt.imageUrl),
+      })),
       imageUrl: isValidImageUrl(q.imageUrl),
       svgSignId: q.svgSignId || null,
       askedByPlayerId: q.askedByPlayerId,
@@ -134,6 +140,7 @@ export function toClientRoomState(
       Array.isArray(room.settings.enabledDifficulties) && room.settings.enabledDifficulties.length > 0
         ? room.settings.enabledDifficulties
         : ["easy", "medium", "hard"],
+    judgeMode: room.settings.judgeMode === "manual" ? "manual" : "ai",
   };
 
   return {
@@ -143,6 +150,7 @@ export function toClientRoomState(
     phase: room.phase,
     settings: normalizedRoomSettings,
     players: room.players,
+    invitedUserIds: Array.isArray(room.invitedUserIds) ? room.invitedUserIds : [],
     roundIndex: room.roundIndex,
     totalRounds: room.totalRounds,
     questionerPlayerId: room.questionerPlayerId,
@@ -167,24 +175,32 @@ export async function loadRotaRoom(
   const code = normalizeRotaRoomCode(rawCode);
   if (!code) return null;
 
-  const { data, error } = await adminClient
-    .from("system_config")
-    .select("value")
-    .eq("key", roomConfigKey(code))
-    .maybeSingle();
-
-  if (error || !data?.value) return null;
-  try {
-    const parsed = JSON.parse(String(data.value)) as RotaStoredRoom;
-    if (!parsed || typeof parsed !== "object" || !parsed.code) return null;
-    if (parsed.expiresAt && parsed.expiresAt < Date.now()) {
-      void adminClient.from("system_config").delete().eq("key", roomConfigKey(code));
-      return null;
-    }
-    return parsed;
-  } catch {
-    return null;
+  const candidateCodes = [code];
+  if (!code.startsWith("NAVO-") && /^[A-Z0-9]{6}$/.test(code)) {
+    candidateCodes.push(`NAVO-${code}`);
   }
+
+  for (const candidate of candidateCodes) {
+    const { data, error } = await adminClient
+      .from("system_config")
+      .select("value")
+      .eq("key", roomConfigKey(candidate))
+      .maybeSingle();
+
+    if (error || !data?.value) continue;
+    try {
+      const parsed = JSON.parse(String(data.value)) as RotaStoredRoom;
+      if (!parsed || typeof parsed !== "object" || !parsed.code) continue;
+      if (parsed.expiresAt && parsed.expiresAt < Date.now()) {
+        void adminClient.from("system_config").delete().eq("key", roomConfigKey(candidate));
+        return null;
+      }
+      return parsed;
+    } catch {
+      continue;
+    }
+  }
+  return null;
 }
 
 export async function saveRotaRoom(
@@ -623,6 +639,7 @@ function normalizeSettings(input?: Partial<RotaSettings>): RotaSettings {
     timerSeconds,
     streakBonus: input?.streakBonus !== false,
     autoPickQuestions: Boolean(input?.autoPickQuestions),
+    judgeMode: input?.judgeMode === "manual" ? "manual" : "ai",
   };
 }
 
@@ -639,6 +656,7 @@ export async function createRotaRoom(
   hostUser: { id: string; email?: string | null; user_metadata?: Record<string, any> },
   options: {
     entryMode?: RotaEntryMode;
+    customCode?: string;
     settings?: Partial<RotaSettings>;
     addBot?: boolean;
     inviteUserIds?: string[];
@@ -650,11 +668,25 @@ export async function createRotaRoom(
   const settings = normalizeSettings(options.settings);
   const entryMode: RotaEntryMode = options.entryMode === "friends" ? "friends" : "playroom";
 
-  let code = generateRotaRoomCode();
-  for (let i = 0; i < 6; i++) {
-    const existing = await loadRotaRoom(adminClient, code);
-    if (!existing) break;
+  let code = "";
+  const rawCustom = typeof options.customCode === "string" ? options.customCode.trim() : "";
+  if (rawCustom.length > 0) {
+    const normalizedCustom = normalizeRotaRoomCode(rawCustom);
+    if (!normalizedCustom) {
+      throw new Error("INVALID_ROOM_CODE");
+    }
+    const existingCustom = await loadRotaRoom(adminClient, normalizedCustom);
+    if (existingCustom) {
+      throw new Error("ROOM_CODE_TAKEN");
+    }
+    code = normalizedCustom;
+  } else {
     code = generateRotaRoomCode();
+    for (let i = 0; i < 6; i++) {
+      const existing = await loadRotaRoom(adminClient, code);
+      if (!existing) break;
+      code = generateRotaRoomCode();
+    }
   }
 
   const players: RotaPlayer[] = [
@@ -786,6 +818,203 @@ export async function sendRotaFriendInvites(
   return invited;
 }
 
+function itemHasVisual(item: RotaQuestionSearchItem): boolean {
+  return Boolean(
+    item.imageUrl ||
+      item.svgSignId ||
+      item.options?.some((o) => Boolean(o.imageUrl))
+  );
+}
+
+function parseExternalChoiceArray(rawChoice: unknown): string[] {
+  if (Array.isArray(rawChoice)) {
+    return rawChoice.map((c) => sanitizeText(c, 180)).filter(Boolean);
+  }
+  if (typeof rawChoice === "string") {
+    try {
+      const parsed = JSON.parse(rawChoice);
+      if (Array.isArray(parsed)) {
+        return parsed.map((c) => sanitizeText(c, 180)).filter(Boolean);
+      }
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+function defaultImageQuestionPrompt(lang: RotaLanguage): string {
+  if (lang === "rw") return "Sobanura iki cyapa cyangwa ishusho igaragazwa:";
+  if (lang === "fr") return "Identifiez ce panneau ou cette illustration routière :";
+  return "Identify this road sign or traffic illustration:";
+}
+
+function defaultExplanation(correctAnswer: RotaOptionLetter, lang: RotaLanguage): string {
+  if (lang === "rw") return `Igisubizo cy'ukuri ni ${correctAnswer}.`;
+  if (lang === "fr") return `La bonne réponse est ${correctAnswer}.`;
+  return `The correct answer is ${correctAnswer}.`;
+}
+
+function mapSupabaseQuestionRow(
+  row: Record<string, any>,
+  idPrefix: "navo" | "modq",
+  language: RotaLanguage,
+  category: RotaCategory,
+  difficulty: RotaDifficulty,
+  allowedDiffs: Set<RotaDifficultyLevel> | null
+): RotaQuestionSearchItem | null {
+  const imgUrl = isValidImageUrl(row.question_image);
+  const optAImg = isValidImageUrl(row.option_a_image);
+  const optBImg = isValidImageUrl(row.option_b_image);
+  const optCImg = isValidImageUrl(row.option_c_image);
+  const optDImg = isValidImageUrl(row.option_d_image);
+
+  const optA = sanitizeText(row.option_a, 180) || (optAImg ? "A" : "");
+  const optB = sanitizeText(row.option_b, 180) || (optBImg ? "B" : "");
+  const optC = sanitizeText(row.option_c, 180) || (optCImg ? "C" : "");
+  const optD = sanitizeText(row.option_d, 180) || (optDImg ? "D" : "");
+
+  const prompt =
+    sanitizeText(row.question, 320) || (imgUrl ? defaultImageQuestionPrompt(language) : "");
+  if (!prompt || !optA || !optB) return null;
+
+  const hasAnyImage = Boolean(imgUrl || optAImg || optBImg || optCImg || optDImg);
+  const catObj = Array.isArray(row.exam_categories)
+    ? row.exam_categories[0]
+    : row.exam_categories;
+  const mappedFromDb = categoryFromExamCategoryName(catObj?.name);
+  const inferredCat = mappedFromDb || classifyQuestionCategory(prompt, hasAnyImage);
+  if (category !== "all" && inferredCat !== category) return null;
+
+  const correctRaw = String(row.correct_answer || "A").trim().toUpperCase();
+  const correctAnswer: RotaOptionLetter =
+    correctRaw === "B" || correctRaw === "C" || correctRaw === "D" ? correctRaw : "A";
+
+  const options: RotaOptionItem[] = [
+    { letter: "A", text: optA, imageUrl: optAImg },
+    { letter: "B", text: optB, imageUrl: optBImg },
+    { letter: "C", text: optC || "Option C", imageUrl: optCImg },
+    { letter: "D", text: optD || "Option D", imageUrl: optDImg },
+  ];
+
+  const inferredDiff: Exclude<RotaDifficulty, "all"> =
+    prompt.length > 130 ? "hard" : prompt.length > 75 ? "medium" : "easy";
+  if (difficulty !== "all" && inferredDiff !== difficulty) return null;
+  if (allowedDiffs && !allowedDiffs.has(inferredDiff)) return null;
+
+  return {
+    id: `${idPrefix}-${String(row.id)}`,
+    prompt,
+    category: inferredCat,
+    difficulty: inferredDiff,
+    options,
+    correctAnswer,
+    explanation:
+      sanitizeText(row.explanation, 280) || defaultExplanation(correctAnswer, language),
+    imageUrl: imgUrl,
+    svgSignId: null,
+    source: "navo",
+  };
+}
+
+function targetLanguageName(lang: RotaLanguage): "English" | "French" | "Kinyarwanda" {
+  if (lang === "en") return "English";
+  if (lang === "fr") return "French";
+  return "Kinyarwanda";
+}
+
+function mapExternalRow(
+  row: Record<string, any>,
+  language: RotaLanguage,
+  category: RotaCategory,
+  difficulty: RotaDifficulty,
+  allowedDiffs: Set<RotaDifficultyLevel> | null
+): RotaQuestionSearchItem | null {
+  const imgUrl = isValidImageUrl(row.image);
+  const prompt = sanitizeText(row.title, 320) || (imgUrl ? defaultImageQuestionPrompt(language) : "");
+  const choices = parseExternalChoiceArray(row.choice);
+  if (!prompt || choices.length < 2) return null;
+
+  const inferredCat = classifyQuestionCategory(prompt, Boolean(imgUrl));
+  if (category !== "all" && inferredCat !== category) return null;
+
+  const inferredDiff: Exclude<RotaDifficulty, "all"> =
+    prompt.length > 130 ? "hard" : prompt.length > 75 ? "medium" : "easy";
+  if (difficulty !== "all" && inferredDiff !== difficulty) return null;
+  if (allowedDiffs && !allowedDiffs.has(inferredDiff)) return null;
+
+  const ansIdx =
+    typeof row.choice_answer === "number" ? row.choice_answer : Number(row.choice_answer) || 0;
+  const correctAnswer: RotaOptionLetter =
+    ansIdx === 1 ? "B" : ansIdx === 2 ? "C" : ansIdx === 3 ? "D" : "A";
+
+  const options: RotaOptionItem[] = [
+    { letter: "A", text: choices[0] || "Option A" },
+    { letter: "B", text: choices[1] || "Option B" },
+    { letter: "C", text: choices[2] || "Option C" },
+    { letter: "D", text: choices[3] || "Option D" },
+  ];
+
+  return {
+    id: `ext-${String(row.id)}`,
+    prompt,
+    category: inferredCat,
+    difficulty: inferredDiff,
+    options,
+    correctAnswer,
+    explanation: defaultExplanation(correctAnswer, language),
+    imageUrl: imgUrl,
+    svgSignId: null,
+    source: "navo",
+  };
+}
+
+async function translateItemsIfNeeded(
+  adminClient: SupabaseClient,
+  items: RotaQuestionSearchItem[],
+  language: RotaLanguage
+): Promise<RotaQuestionSearchItem[]> {
+  if (language === "rw" || items.length === 0) return items;
+  const extItems = items.filter((it) => it.id.startsWith("ext-"));
+  if (extItems.length === 0) return items;
+
+  try {
+    const batch = extItems.slice(0, 18).map((it) => ({
+      id: it.id.slice(4),
+      question: it.prompt,
+      option_a: it.options[0]?.text || "",
+      option_b: it.options[1]?.text || "",
+      option_c: it.options[2]?.text || "",
+      option_d: it.options[3]?.text || "",
+      explanation: it.explanation,
+    }));
+    const translated = await translateQuestionBatch(
+      adminClient,
+      batch,
+      targetLanguageName(language),
+      "Kinyarwanda"
+    );
+    const byId = new Map(translated.map((t) => [`ext-${String(t.id)}`, t]));
+    return items.map((it) => {
+      const tr = byId.get(it.id);
+      if (!tr) return it;
+      return {
+        ...it,
+        prompt: sanitizeText(tr.question, 320) || it.prompt,
+        options: [
+          { ...it.options[0], text: sanitizeText(tr.option_a, 180) || it.options[0]?.text || "A" },
+          { ...it.options[1], text: sanitizeText(tr.option_b, 180) || it.options[1]?.text || "B" },
+          { ...it.options[2], text: sanitizeText(tr.option_c, 180) || it.options[2]?.text || "C" },
+          { ...it.options[3], text: sanitizeText(tr.option_d, 180) || it.options[3]?.text || "D" },
+        ],
+        explanation: sanitizeText(tr.explanation, 280) || defaultExplanation(it.correctAnswer, language),
+      };
+    });
+  } catch {
+    return items;
+  }
+}
+
 export async function searchRotaQuestionBank(
   adminClient: SupabaseClient,
   params: {
@@ -795,6 +1024,7 @@ export async function searchRotaQuestionBank(
     enabledDifficulties?: RotaDifficultyLevel[];
     useDifficulty?: boolean;
     search?: string;
+    imagesOnly?: boolean;
     limit?: number;
   }
 ): Promise<RotaQuestionSearchItem[]> {
@@ -808,103 +1038,149 @@ export async function searchRotaQuestionBank(
       ? new Set(params.enabledDifficulties)
       : null;
   const q = (params.search || "").trim().toLowerCase();
-  const limit = Math.max(4, Math.min(40, params.limit || 24));
+  const imagesOnly = Boolean(params.imagesOnly);
+  const limit = Math.max(4, Math.min(48, params.limit || 28));
 
   const fallbackAll = getRotaFallbackQuestions(params.language, category, difficulty, q).filter(
     (item) => (!allowedDiffs || allowedDiffs.has(item.difficulty))
   );
-  const liveItems: RotaQuestionSearchItem[] = [];
+
+  const examCols =
+    "id, question, question_image, option_a, option_a_image, option_b, option_b_image, option_c, option_c_image, option_d, option_d_image, correct_answer, explanation";
+  const imgFilter =
+    "question_image.not.is.null,option_a_image.not.is.null,option_b_image.not.is.null,option_c_image.not.is.null,option_d_image.not.is.null";
+
+  const livePrimaryItems: RotaQuestionSearchItem[] = [];
+  const externalItems: RotaQuestionSearchItem[] = [];
 
   try {
-    let query = adminClient
-      .from("exam_questions")
-      .select(
-        "id, question, question_image, option_a, option_b, option_c, option_d, correct_answer, explanation, exam_categories(name)"
-      )
-      .limit(55);
+    const safeSearch = q.replace(/[%_,]/g, "");
 
-    if (q) {
-      const safe = q.replace(/[%_,]/g, "");
-      if (safe.length >= 2) {
-        query = query.ilike("question", `%${safe}%`);
-      }
+    let examBaseQ = adminClient
+      .from("exam_questions")
+      .select(`${examCols}, exam_categories(name)`)
+      .limit(50);
+    let examImgQ = adminClient
+      .from("exam_questions")
+      .select(`${examCols}, exam_categories(name)`)
+      .or(imgFilter)
+      .limit(50);
+    let modBaseQ = adminClient.from("module_exam_questions").select(examCols).limit(40);
+    let modImgQ = adminClient
+      .from("module_exam_questions")
+      .select(examCols)
+      .or(imgFilter)
+      .limit(40);
+
+    if (safeSearch.length >= 2) {
+      examBaseQ = examBaseQ.ilike("question", `%${safeSearch}%`);
+      examImgQ = examImgQ.ilike("question", `%${safeSearch}%`);
+      modBaseQ = modBaseQ.ilike("question", `%${safeSearch}%`);
+      modImgQ = modImgQ.ilike("question", `%${safeSearch}%`);
     }
 
-    const { data, error } = await query;
-    if (!error && Array.isArray(data)) {
-      for (const row of data) {
-        const prompt = sanitizeText(row.question, 320);
-        if (!prompt) continue;
-        const optA = sanitizeText(row.option_a, 180);
-        const optB = sanitizeText(row.option_b, 180);
-        const optC = sanitizeText(row.option_c, 180);
-        const optD = sanitizeText(row.option_d, 180);
-        if (!optA || !optB) continue;
+    const [examBaseRes, examImgRes, modBaseRes, modImgRes, extPool] = await Promise.all([
+      imagesOnly ? Promise.resolve({ data: null, error: null }) : examBaseQ,
+      examImgQ,
+      imagesOnly ? Promise.resolve({ data: null, error: null }) : modBaseQ,
+      modImgQ,
+      (async () => {
+        try {
+          const extSb = await getExternalAdminClient();
+          if (!extSb) return [];
+          return await getCached(CACHE_KEYS.EXTERNAL_QUESTIONS_POOL, 120_000, async () => {
+            const { data: qData } = await extSb
+              .from("questions")
+              .select("id, title, choice, choice_answer, image")
+              .order("question_numbers", { ascending: true, nullsFirst: false })
+              .order("id", { ascending: true });
+            return Array.isArray(qData) ? qData : [];
+          });
+        } catch {
+          return [];
+        }
+      })(),
+    ]);
 
-        const imgUrl = isValidImageUrl(row.question_image);
-        const catObj = Array.isArray(row.exam_categories)
-          ? row.exam_categories[0]
-          : row.exam_categories;
-        const mappedFromDb = categoryFromExamCategoryName(catObj?.name);
-        const inferredCat = mappedFromDb || classifyQuestionCategory(prompt, Boolean(imgUrl));
-        if (category !== "all" && inferredCat !== category) continue;
+    const seenPrimaryIds = new Set<string>();
+    for (const row of [...(examImgRes.data || []), ...(examBaseRes.data || [])]) {
+      const id = String(row?.id || "");
+      if (!id || seenPrimaryIds.has(`navo-${id}`)) continue;
+      seenPrimaryIds.add(`navo-${id}`);
+      const mapped = mapSupabaseQuestionRow(
+        row,
+        "navo",
+        params.language,
+        category,
+        difficulty,
+        allowedDiffs
+      );
+      if (mapped) livePrimaryItems.push(mapped);
+    }
 
-        const correctRaw = String(row.correct_answer || "A").trim().toUpperCase();
-        const correctAnswer: RotaOptionLetter =
-          correctRaw === "B" || correctRaw === "C" || correctRaw === "D" ? correctRaw : "A";
+    for (const row of [...(modImgRes.data || []), ...(modBaseRes.data || [])]) {
+      const id = String(row?.id || "");
+      if (!id || seenPrimaryIds.has(`modq-${id}`)) continue;
+      seenPrimaryIds.add(`modq-${id}`);
+      const mapped = mapSupabaseQuestionRow(
+        row,
+        "modq",
+        params.language,
+        category,
+        difficulty,
+        allowedDiffs
+      );
+      if (mapped) livePrimaryItems.push(mapped);
+    }
 
-        const options: RotaOptionItem[] = [
-          { letter: "A", text: optA },
-          { letter: "B", text: optB },
-          { letter: "C", text: optC || "Option C" },
-          { letter: "D", text: optD || "Option D" },
-        ];
-
-        const inferredDiff: Exclude<RotaDifficulty, "all"> =
-          prompt.length > 130 ? "hard" : prompt.length > 75 ? "medium" : "easy";
-        if (difficulty !== "all" && inferredDiff !== difficulty) continue;
-        if (allowedDiffs && !allowedDiffs.has(inferredDiff)) continue;
-
-        liveItems.push({
-          id: `navo-${String(row.id)}`,
-          prompt,
-          category: inferredCat,
-          difficulty: inferredDiff,
-          options,
-          correctAnswer,
-          explanation:
-            sanitizeText(row.explanation, 280) ||
-            (params.language === "rw"
-              ? `Igisubizo cy'ukuri ni ${correctAnswer}.`
-              : params.language === "fr"
-              ? `La bonne réponse est ${correctAnswer}.`
-              : `The correct answer is ${correctAnswer}.`),
-          imageUrl: imgUrl,
-          svgSignId: null,
-          source: "navo",
-        });
+    if (Array.isArray(extPool) && extPool.length > 0) {
+      for (const row of extPool) {
+        if (imagesOnly && !isValidImageUrl(row?.image)) continue;
+        if (q && !String(row?.title || "").toLowerCase().includes(q)) continue;
+        const mapped = mapExternalRow(row, params.language, category, difficulty, allowedDiffs);
+        if (mapped) externalItems.push(mapped);
       }
     }
   } catch {
-    // Gracefully rely on fallback bank if live query is unavailable
+    // Gracefully rely on fallback bank if live queries fail
   }
 
-  const seen = new Set<string>();
-  const combined: RotaQuestionSearchItem[] = [];
-  for (const item of [...liveItems, ...fallbackAll]) {
-    const sig = item.prompt.toLowerCase().slice(0, 64);
-    if (seen.has(sig)) continue;
-    seen.add(sig);
-    combined.push(item);
-    if (combined.length >= limit) break;
+  const rawAll = [...livePrimaryItems, ...externalItems, ...fallbackAll];
+  const dedupedVisual: RotaQuestionSearchItem[] = [];
+  const dedupedText: RotaQuestionSearchItem[] = [];
+  const seenSig = new Set<string>();
+
+  for (const item of rawAll) {
+    if (imagesOnly && !itemHasVisual(item)) continue;
+    const sig = `${item.prompt.toLowerCase().slice(0, 64)}|${itemHasVisual(item) ? "1" : "0"}`;
+    if (seenSig.has(sig)) continue;
+    seenSig.add(sig);
+    if (itemHasVisual(item)) {
+      dedupedVisual.push(item);
+    } else if (!imagesOnly) {
+      dedupedText.push(item);
+    }
   }
 
-  // If filtering by a brand-new custom category returned 0 items, fall back to all topics so rounds never stall
-  if (combined.length === 0 && category !== "all" && !q) {
-    return getRotaFallbackQuestions(params.language, "all", difficulty).slice(0, limit);
+  // Interleave visual/image questions with text questions so random & search draws highlight image questions naturally
+  const interleaved: RotaQuestionSearchItem[] = [];
+  let vi = 0;
+  let ti = 0;
+  while (interleaved.length < limit && (vi < dedupedVisual.length || ti < dedupedText.length)) {
+    if (vi < dedupedVisual.length) interleaved.push(dedupedVisual[vi++]);
+    if (interleaved.length >= limit) break;
+    if (!imagesOnly && ti < dedupedText.length) interleaved.push(dedupedText[ti++]);
   }
 
-  return combined;
+  // Translate external Kinyarwanda items when viewing/playing in English or French
+  const localized = await translateItemsIfNeeded(adminClient, interleaved, params.language);
+
+  if (localized.length === 0 && category !== "all" && !q) {
+    const fb = getRotaFallbackQuestions(params.language, "all", difficulty);
+    return (imagesOnly ? fb.filter(itemHasVisual) : fb).slice(0, limit);
+  }
+
+  return localized;
 }
 
 export async function getRotaQuestionById(
@@ -918,62 +1194,54 @@ export async function getRotaQuestionById(
   const fallback = getRotaFallbackQuestions(language, "all", "all").find((q) => q.id === cleanId);
   if (fallback) return fallback;
 
-  if (cleanId.startsWith("navo-")) {
+  const examCols =
+    "id, question, question_image, option_a, option_a_image, option_b, option_b_image, option_c, option_c_image, option_d, option_d_image, correct_answer, explanation";
+
+  if (cleanId.startsWith("navo-") || cleanId.startsWith("modq-")) {
+    const isMod = cleanId.startsWith("modq-");
     const rawId = cleanId.slice(5);
     try {
       const { data: row } = await adminClient
-        .from("exam_questions")
-        .select(
-          "id, question, question_image, option_a, option_b, option_c, option_d, correct_answer, explanation, exam_categories(name)"
-        )
+        .from(isMod ? "module_exam_questions" : "exam_questions")
+        .select(isMod ? examCols : `${examCols}, exam_categories(name)`)
         .eq("id", rawId)
         .maybeSingle();
 
       if (row) {
-        const prompt = sanitizeText(row.question, 320);
-        const optA = sanitizeText(row.option_a, 180);
-        const optB = sanitizeText(row.option_b, 180);
-        if (prompt && optA && optB) {
-          const imgUrl = isValidImageUrl(row.question_image);
-          const catObj = Array.isArray(row.exam_categories)
-            ? row.exam_categories[0]
-            : row.exam_categories;
-          const inferredCat =
-            categoryFromExamCategoryName(catObj?.name) ||
-            classifyQuestionCategory(prompt, Boolean(imgUrl));
-          const correctRaw = String(row.correct_answer || "A").trim().toUpperCase();
-          const correctAnswer: RotaOptionLetter =
-            correctRaw === "B" || correctRaw === "C" || correctRaw === "D" ? correctRaw : "A";
-          const inferredDiff: Exclude<RotaDifficulty, "all"> =
-            prompt.length > 130 ? "hard" : prompt.length > 75 ? "medium" : "easy";
-
-          return {
-            id: cleanId,
-            prompt,
-            category: inferredCat,
-            difficulty: inferredDiff,
-            options: [
-              { letter: "A", text: optA },
-              { letter: "B", text: optB },
-              { letter: "C", text: sanitizeText(row.option_c, 180) || "Option C" },
-              { letter: "D", text: sanitizeText(row.option_d, 180) || "Option D" },
-            ],
-            correctAnswer,
-            explanation:
-              sanitizeText(row.explanation, 280) ||
-              (language === "rw"
-                ? `Igisubizo cy'ukuri ni ${correctAnswer}.`
-                : language === "fr"
-                ? `La bonne réponse est ${correctAnswer}.`
-                : `The correct answer is ${correctAnswer}.`),
-            imageUrl: imgUrl,
-            svgSignId: null,
-            source: "navo",
-          };
-        }
+        return mapSupabaseQuestionRow(
+          row,
+          isMod ? "modq" : "navo",
+          language,
+          "all",
+          "all",
+          null
+        );
       }
     } catch {
       // Fallback below
+    }
+  }
+
+  if (cleanId.startsWith("ext-")) {
+    const rawId = cleanId.slice(4);
+    try {
+      const extSb = await getExternalAdminClient();
+      if (extSb) {
+        const { data: row } = await extSb
+          .from("questions")
+          .select("id, title, choice, choice_answer, image")
+          .eq("id", rawId)
+          .maybeSingle();
+        if (row) {
+          const mapped = mapExternalRow(row, language, "all", "all", null);
+          if (mapped) {
+            const [translated] = await translateItemsIfNeeded(adminClient, [mapped], language);
+            return translated || mapped;
+          }
+        }
+      }
+    } catch {
+      // Non-fatal
     }
   }
 

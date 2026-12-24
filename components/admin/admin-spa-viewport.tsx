@@ -4,7 +4,7 @@ import React from "react";
 import dynamic from "next/dynamic";
 import { useAdminSpa } from "@/lib/admin-spa-router";
 import { ViewTransition } from "@/components/spa-views/view-transition";
-import { Loader2, Sparkles, BookOpen, HelpCircle, RotateCcw, BarChart3, Megaphone, Shield, FileCheck } from "lucide-react";
+import { Loader2, Sparkles, BookOpen, HelpCircle, RotateCcw, BarChart3, Megaphone, Shield, FileCheck, Route } from "lucide-react";
 
 function AdminViewSkeleton({ label }: { label: string }) {
   return (
@@ -58,6 +58,11 @@ const AdminRetakeRequestsView = dynamic(() => import("@/app/Admin/retake-request
   loading: () => <AdminViewSkeleton label="Retake Approvals" />,
 });
 
+const AdminScenarioPuzzlesView = dynamic(() => import("@/app/Admin/scenario-puzzles/page"), {
+  ssr: false,
+  loading: () => <AdminViewSkeleton label="Scenario Puzzles" />,
+});
+
 const AdminUsersView = dynamic(() => import("@/app/Admin/users/page"), {
   ssr: false,
   loading: () => <AdminViewSkeleton label="User Management" />,
@@ -102,7 +107,11 @@ export function AdminSpaViewport() {
   const { view, navigateAdmin } = useAdminSpa();
 
   //Contextual sub-navigation strip for grouped workspaces (Exams / Reports / Course)
-  const isExamsGroup = view === "exams" || view === "questions" || view === "retake-requests";
+  const isExamsGroup =
+    view === "exams" ||
+    view === "questions" ||
+    view === "retake-requests" ||
+    view === "scenario-puzzles";
   const isReportsGroup = view === "reports" || view === "notifications" || view === "audit";
   const isCourseSubView = view === "course-studio" || view === "course-management";
 
@@ -122,6 +131,8 @@ export function AdminSpaViewport() {
         return <AdminQuestionsView />;
       case "retake-requests":
         return <AdminRetakeRequestsView />;
+      case "scenario-puzzles":
+        return <AdminScenarioPuzzlesView />;
       case "users":
         return <AdminUsersView />;
       case "reports":
@@ -153,6 +164,7 @@ export function AdminSpaViewport() {
               { id: "exams", href: "/Admin/exams", label: "Categories & Exams", icon: FileCheck },
               { id: "questions", href: "/Admin/questions", label: "Question Bank", icon: HelpCircle },
               { id: "retake-requests", href: "/Admin/retake-requests", label: "Retake Requests", icon: RotateCcw },
+              { id: "scenario-puzzles", href: "/Admin/scenario-puzzles", label: "Scenario Puzzles", icon: Route },
             ].map((tab) => {
               const Icon = tab.icon;
               const active = view === tab.id;

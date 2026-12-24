@@ -10,6 +10,7 @@ export type AdminViewId =
   | "exams"
   | "questions"
   | "retake-requests"
+  | "scenario-puzzles"
   | "users"
   | "reports"
   | "notifications"
@@ -43,6 +44,7 @@ export function resolveAdminViewFromPath(pathname: string): AdminViewId {
   if (lower === "/admin/exams" || lower === "/admin/categories") return "exams";
   if (lower === "/admin/questions") return "questions";
   if (lower === "/admin/retake-requests") return "retake-requests";
+  if (lower === "/admin/scenario-puzzles") return "scenario-puzzles";
   if (lower === "/admin/users") return "users";
   if (lower === "/admin/reports") return "reports";
   if (lower === "/admin/notifications") return "notifications";
@@ -90,6 +92,7 @@ export function resolvePathFromAdminInput(input: string): { pathname: string; se
     exams: "/Admin/exams",
     questions: "/Admin/questions",
     "retake-requests": "/Admin/retake-requests",
+    "scenario-puzzles": "/Admin/scenario-puzzles",
     users: "/Admin/users",
     reports: "/Admin/reports",
     notifications: "/Admin/notifications",

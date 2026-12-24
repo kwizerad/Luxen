@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { fetchCitizenFullDetails, type CitizenFullProfile } from "@/lib/live-exam/irembo";
+import {
+  fetchCitizenFullDetails,
+  hydrateCitizenFromSavedRecord,
+  type CitizenFullProfile,
+} from "@/lib/live-exam/irembo";
 import { saveNationalIdRecord } from "@/lib/live-exam/save-record";
 
 export const dynamic = "force-dynamic";
@@ -281,20 +285,25 @@ export async function POST(request: NextRequest) {
     // Also check if current user or national_id_records has existing record
     const { data: existingRecord } = await adminSupabase
       .from("national_id_records")
-      .select("national_id, user_name, user_email, is_verified")
+      .select("*")
       .eq("national_id", cleanId)
       .maybeSingle();
 
     const { data: currentProfile } = await adminSupabase
       .from("user_profiles")
-      .select("id, full_name, first_name, last_name, birthdate")
+      .select("id, full_name, first_name, last_name, birthdate, gender, nationality, avatar_url")
       .eq("id", user.id)
       .maybeSingle();
+
+    if (existingRecord || currentProfile) {
+      hydrateCitizenFromSavedRecord(citizen, existingRecord, currentProfile);
+    }
 
     const hasOfficialRecord =
       citizen.hasOfficialRecord ||
       Boolean(citizen.firstName) ||
       Boolean(citizen.lastName) ||
+      Boolean(existingRecord?.full_name) ||
       Boolean(existingRecord?.user_name);
 
     const helperRecordFailed = () => {

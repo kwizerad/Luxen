@@ -26,6 +26,8 @@ interface RoadSignsFlashcardsProps {
   cards: RoadSignCard[];
   userId?: string | null;
   studyLanguage: string;
+  isOffline?: boolean;
+  onCardViewed?: (card: RoadSignCard) => void;
   onExit?: () => void;
   className?: string;
 }
@@ -34,6 +36,8 @@ export function RoadSignsFlashcards({
   cards,
   userId,
   studyLanguage,
+  isOffline = false,
+  onCardViewed,
   onExit,
   className,
 }: RoadSignsFlashcardsProps) {
@@ -93,6 +97,15 @@ export function RoadSignsFlashcards({
   }, [cards, deckMode]);
 
   const activeCard = queue[0] || null;
+  const reportedCardIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (!activeCard || isOffline || !onCardViewed) return;
+    if (reportedCardIdsRef.current.has(activeCard.id)) return;
+    reportedCardIdsRef.current.add(activeCard.id);
+    onCardViewed(activeCard);
+  }, [activeCard, isOffline, onCardViewed]);
+
   const knownCount = useMemo(
     () => cards.filter((c) => knownIds.has(c.id)).length,
     [cards, knownIds]
@@ -258,11 +271,17 @@ export function RoadSignsFlashcards({
         {cards.length === 0 ? (
           <div className="text-center space-y-2 max-w-sm">
             <p className="text-sm font-semibold text-foreground">
-              {loc(
-                "Nta byapa by'amafoto bibonetse muri iri somo.",
-                "Aucun panneau illustré trouvé dans ce module.",
-                "No visual road sign cards found in this module."
-              )}
+              {isOffline
+                ? loc(
+                    "Nta byapa wari warasuzumye biboneka kuri offline muri iki cyiciro.",
+                    "Aucun panneau déjà consulté n'est disponible hors ligne dans ce module.",
+                    "No previously viewed road sign cards are available offline in this module."
+                  )
+                : loc(
+                    "Nta byapa by'amafoto bibonetse muri iri somo.",
+                    "Aucun panneau illustré trouvé dans ce module.",
+                    "No visual road sign cards found in this module."
+                  )}
             </p>
             {onExit && (
               <Button size="sm" variant="outline" onClick={onExit}>

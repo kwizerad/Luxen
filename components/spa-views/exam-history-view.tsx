@@ -37,7 +37,9 @@ import {
   Tag,
   Folder,
   AlertTriangle,
+  WifiOff,
 } from "lucide-react";
+import { toast } from "sonner";
 import { useLanguage } from "@/lib/language-context";
 import { useAuth } from "@/lib/auth-context";
 import { createClient } from "@/lib/supabase/client";
@@ -47,6 +49,12 @@ import { cn, isUUID } from "@/lib/utils";
 import { authFetch, secureApiPost } from "@/lib/e2e-crypto";
 import { spaCache } from "@/lib/spa-cache";
 import { studentCache } from "@/lib/student-cache";
+import { getIsOfflineNow, useIsOffline } from "@/lib/offline-status";
+import {
+  OFFLINE_MIN_VIEWED_QUESTIONS,
+  recordViewedQuestions,
+  useOfflineVault,
+} from "@/lib/offline-vault";
 import {
   getBrowserExamRecordsAsync,
   getBrowserExamQuestions,
@@ -229,6 +237,8 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
   const isRw = language === "Kinyarwanda" || language === "rw";
   const isFr = language === "French" || language === "fr";
   const { user } = useAuth();
+  const isOffline = useIsOffline();
+  const { summary: offlineVaultSummary } = useOfflineVault(user?.id);
 
   const cached = user
     ? studentCache.getHot<{ attempts: ExamAttemptWithAnswers[]; ongoingChallenges: any[] }>(
@@ -383,7 +393,7 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
       }>("exam_history_v3", {
         tier: "private",
         userId: user.id,
-        maxAgeMs: 5 * 60 * 1000,
+        maxAgeMs: 180 * 24 * 60 * 60 * 1000,
       });
       if (active && !freshLoaded && persisted?.data) {
         setAttempts(normalizeAttemptsForDisplay(persisted.data.attempts || []));
@@ -394,6 +404,52 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
 
     const fetchData = async () => {
       try {
+        if (getIsOfflineNow()) {
+          const [browserRecords, persisted] = await Promise.all([
+            getBrowserExamRecordsAsync(user.id).catch(() => [] as BrowserExamRecord[]),
+            studentCache
+              .read<{ attempts: ExamAttemptWithAnswers[]; ongoingChallenges: any[] }>(
+                "exam_history_v3",
+                {
+                  tier: "private",
+                  userId: user.id,
+                  maxAgeMs: 180 * 24 * 60 * 60 * 1000,
+                }
+              )
+              .catch(() => null),
+          ]);
+
+          const byId = new Map<string, ExamAttemptWithAnswers>();
+          for (const rec of browserRecords) {
+            if (!rec?.attempt?.id) continue;
+            byId.set(String(rec.attempt.id), {
+              ...(rec.attempt as ExamAttemptWithAnswers),
+              answers: Array.isArray(rec.attempt.answers) ? rec.attempt.answers : [],
+              correct_answers: rec.attempt.correct_answers ?? 0,
+              score_percentage: rec.attempt.score_percentage ?? 0,
+            });
+          }
+          for (const att of persisted?.data?.attempts || []) {
+            if (att?.id && !byId.has(String(att.id))) {
+              byId.set(String(att.id), att);
+            }
+          }
+
+          const combinedOffline = normalizeAttemptsForDisplay(
+            Array.from(byId.values()).sort((a, b) => {
+              const dateA = new Date(a.created_at || a.started_at || 0).getTime();
+              const dateB = new Date(b.created_at || b.started_at || 0).getTime();
+              return dateB - dateA;
+            })
+          );
+          if (active) {
+            freshLoaded = true;
+            setAttempts(combinedOffline);
+            setLoading(false);
+          }
+          return;
+        }
+
         // 1. Fetch standard mock/solo/group exam attempts
         const examPromise = supabase
           .from("exam_attempts")
@@ -623,7 +679,7 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
               try {
                 const cachedReview = await studentCache.read<ExamQuestion[]>(
                   `exam_review_${att.id}`,
-                  { tier: "private", userId: user.id, maxAgeMs: 14 * 24 * 60 * 60 * 1000 }
+                  { tier: "private", userId: user.id, maxAgeMs: 180 * 24 * 60 * 60 * 1000 }
                 );
                 const inferred = inferCanonicalLanguageFromQuestions(cachedReview?.data);
                 if (inferred && (inferred !== "Kinyarwanda" || !resolvedAttemptLangMap.has(att.id))) {
@@ -870,7 +926,30 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
 
   const handleReview = async (attempt: ExamAttemptWithAnswers) => {
     setHoveredAttemptCard(null);
+    const offlineNow = getIsOfflineNow();
+
+    if (offlineNow && !offlineVaultSummary.isQuestionsUnlocked) {
+      toast.info(
+        isRw
+          ? `Banza urebe nibura ibibazo ${OFFLINE_MIN_VIEWED_QUESTIONS} kuri interineti mbere yo gusoma ibisubizo offline (${offlineVaultSummary.viewedQuestionsCount}/${OFFLINE_MIN_VIEWED_QUESTIONS}).`
+          : isFr
+          ? `Consultez au moins ${OFFLINE_MIN_VIEWED_QUESTIONS} questions en ligne avant de revoir vos examens hors ligne (${offlineVaultSummary.viewedQuestionsCount}/${OFFLINE_MIN_VIEWED_QUESTIONS}).`
+          : `View at least ${OFFLINE_MIN_VIEWED_QUESTIONS} questions online to unlock exam review offline (${offlineVaultSummary.viewedQuestionsCount}/${OFFLINE_MIN_VIEWED_QUESTIONS}).`
+      );
+      return;
+    }
+
     if (attempt.challenge_id) {
+      if (offlineNow) {
+        toast.info(
+          isRw
+            ? "Urutonde rw'itsinda rusaba interineti."
+            : isFr
+            ? "Les résultats de groupe nécessitent une connexion Internet."
+            : "Group leaderboard results require an internet connection."
+        );
+        return;
+      }
       navigate("classmates/group-results", { id: attempt.challenge_id });
       return;
     }
@@ -901,7 +980,7 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
         const cachedReview = await studentCache.read<ExamQuestion[]>(reviewKey, {
           tier: "private",
           userId: user.id,
-          maxAgeMs: 24 * 60 * 60 * 1000,
+          maxAgeMs: 180 * 24 * 60 * 60 * 1000,
         });
         for (const cq of cachedReview?.data || []) {
           if (cq?.id) resolvedMap.set(String(cq.id), cq);
@@ -917,50 +996,60 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
         cacheInferredLang ||
         normalizeCanonicalExamLanguage(language);
 
-      const missingAfterCache = questionIds.filter((id) => !resolvedMap.has(id));
-      if (
-        missingAfterCache.length > 0 &&
-        (preferredFetchLang === "English" || preferredFetchLang === "French")
-      ) {
-        const { ok, data } = await secureApiPost("/api/external-courses/exam", {
-          action: "get_questions_by_ids",
-          questionIds: missingAfterCache,
-          language: preferredFetchLang,
-        });
-        if (ok && Array.isArray(data?.questions)) {
-          for (const eq of data.questions) {
-            if (eq?.id) resolvedMap.set(String(eq.id), eq as ExamQuestion);
+      if (!offlineNow) {
+        const missingAfterCache = questionIds.filter((id) => !resolvedMap.has(id));
+        if (
+          missingAfterCache.length > 0 &&
+          (preferredFetchLang === "English" || preferredFetchLang === "French")
+        ) {
+          const { ok, data } = await secureApiPost("/api/external-courses/exam", {
+            action: "get_questions_by_ids",
+            questionIds: missingAfterCache,
+            language: preferredFetchLang,
+          });
+          if (ok && Array.isArray(data?.questions)) {
+            for (const eq of data.questions) {
+              if (eq?.id) resolvedMap.set(String(eq.id), eq as ExamQuestion);
+            }
           }
         }
-      }
 
-      const missingAfterServerTranslate = questionIds.filter((id) => !resolvedMap.has(id));
-      if (missingAfterServerTranslate.length > 0) {
-        const uuidIds = missingAfterServerTranslate.filter((id) => isUUID(id));
-        if (uuidIds.length > 0) {
-          const supabase = createClient();
-          const { data: questionData } = await supabase
-            .from(attempt.is_module ? "module_exam_questions" : "exam_questions")
-            .select("*")
-            .in("id", uuidIds);
-          for (const sq of questionData || []) {
-            if (sq?.id) resolvedMap.set(String(sq.id), sq as ExamQuestion);
+        const missingAfterServerTranslate = questionIds.filter((id) => !resolvedMap.has(id));
+        if (missingAfterServerTranslate.length > 0) {
+          const uuidIds = missingAfterServerTranslate.filter((id) => isUUID(id));
+          if (uuidIds.length > 0) {
+            const supabase = createClient();
+            const { data: questionData } = await supabase
+              .from(attempt.is_module ? "module_exam_questions" : "exam_questions")
+              .select("*")
+              .in("id", uuidIds);
+            for (const sq of questionData || []) {
+              if (sq?.id) resolvedMap.set(String(sq.id), sq as ExamQuestion);
+            }
           }
         }
-      }
 
-      const missingForServer = questionIds.filter((id) => !resolvedMap.has(id));
-      if (missingForServer.length > 0) {
-        const { ok, data } = await secureApiPost("/api/external-courses/exam", {
-          action: "get_questions_by_ids",
-          questionIds: missingForServer,
-          language: preferredFetchLang,
-        });
-        if (ok && Array.isArray(data?.questions)) {
-          for (const eq of data.questions) {
-            if (eq?.id) resolvedMap.set(String(eq.id), eq as ExamQuestion);
+        const missingForServer = questionIds.filter((id) => !resolvedMap.has(id));
+        if (missingForServer.length > 0) {
+          const { ok, data } = await secureApiPost("/api/external-courses/exam", {
+            action: "get_questions_by_ids",
+            questionIds: missingForServer,
+            language: preferredFetchLang,
+          });
+          if (ok && Array.isArray(data?.questions)) {
+            for (const eq of data.questions) {
+              if (eq?.id) resolvedMap.set(String(eq.id), eq as ExamQuestion);
+            }
           }
         }
+      } else if (resolvedMap.size === 0) {
+        toast.info(
+          isRw
+            ? "Ibibazo by'iki kizamini ntibyari byabitswe kuri iyi telefoni."
+            : isFr
+            ? "Les questions de cet examen n'ont pas été enregistrées sur cet appareil."
+            : "This attempt's questions were not cached on this device."
+        );
       }
 
       if (resolvedMap.size > 0) {
@@ -995,6 +1084,12 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
             prev.map((a) => (a.id === attempt.id ? updatedAtt : a))
           );
         }
+        if (!offlineNow) {
+          void recordViewedQuestions(
+            user.id,
+            ordered.map((q) => ({ ...q, language: inferredReviewLang || preferredFetchLang }))
+          );
+        }
         void studentCache.write(reviewKey, ordered, {
           tier: "private",
           userId: user.id,
@@ -1010,6 +1105,16 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
 
   const handleChangeReviewLanguage = async (nextLang: CanonicalExamLanguage) => {
     if (!selectedAttempt || !user || changingReviewLanguage) return;
+    if (getIsOfflineNow()) {
+      toast.info(
+        isRw
+          ? "Guhindura ururimi bisaba interineti."
+          : isFr
+          ? "Le changement de langue nécessite Internet."
+          : "Changing review language requires an internet connection."
+      );
+      return;
+    }
 
     const currentAttempt = selectedAttempt;
     const questionIds = Array.from(
@@ -1511,9 +1616,29 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
 
           {/* Quick Search, Grouping Selector, Filter & Grid/List Switcher */}
           <div className="flex items-center gap-2 self-start sm:self-auto w-full sm:w-auto flex-wrap sm:flex-nowrap">
+            {isOffline && (
+              <span className="inline-flex items-center gap-1.5 min-h-[38px] px-2.5 py-1.5 rounded-lg border border-amber-500/35 bg-amber-500/10 text-xs font-mono font-semibold text-amber-700 dark:text-amber-300 whitespace-nowrap shrink-0 tabular-nums">
+                <WifiOff className="h-3.5 w-3.5 shrink-0" />
+                <span>
+                  Offline: {offlineVaultSummary.viewedQuestionsCount}/{OFFLINE_MIN_VIEWED_QUESTIONS}
+                </span>
+              </span>
+            )}
             <button
               type="button"
-              onClick={() => setShowMistakeBank(true)}
+              onClick={() => {
+                if (getIsOfflineNow() && !offlineVaultSummary.isQuestionsUnlocked) {
+                  toast.info(
+                    isRw
+                      ? `Banza urebe nibura ibibazo ${OFFLINE_MIN_VIEWED_QUESTIONS} kuri interineti mbere yo kubisubiramo offline (${offlineVaultSummary.viewedQuestionsCount}/${OFFLINE_MIN_VIEWED_QUESTIONS}).`
+                      : isFr
+                      ? `Consultez au moins ${OFFLINE_MIN_VIEWED_QUESTIONS} questions en ligne avant d'ouvrir hors ligne (${offlineVaultSummary.viewedQuestionsCount}/${OFFLINE_MIN_VIEWED_QUESTIONS}).`
+                      : `View at least ${OFFLINE_MIN_VIEWED_QUESTIONS} questions online to unlock Mistake Bank offline (${offlineVaultSummary.viewedQuestionsCount}/${OFFLINE_MIN_VIEWED_QUESTIONS}).`
+                  );
+                  return;
+                }
+                setShowMistakeBank(true);
+              }}
               className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-lg border border-amber-500/35 bg-amber-500/10 hover:bg-amber-500/15 text-xs font-semibold text-amber-700 dark:text-amber-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer tabular-nums"
             >
               <RotateCcw className="h-3.5 w-3.5 shrink-0" />
@@ -1640,7 +1765,19 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
           curriculumPct,
           language,
         })}
-        onDrillMistakes={() => setShowMistakeBank(true)}
+        onDrillMistakes={() => {
+          if (getIsOfflineNow() && !offlineVaultSummary.isQuestionsUnlocked) {
+            toast.info(
+              isRw
+                ? `Banza urebe nibura ibibazo ${OFFLINE_MIN_VIEWED_QUESTIONS} kuri interineti mbere yo kubisubiramo offline (${offlineVaultSummary.viewedQuestionsCount}/${OFFLINE_MIN_VIEWED_QUESTIONS}).`
+                : isFr
+                ? `Consultez au moins ${OFFLINE_MIN_VIEWED_QUESTIONS} questions en ligne avant d'ouvrir hors ligne (${offlineVaultSummary.viewedQuestionsCount}/${OFFLINE_MIN_VIEWED_QUESTIONS}).`
+                : `View at least ${OFFLINE_MIN_VIEWED_QUESTIONS} questions online to unlock Mistake Bank offline (${offlineVaultSummary.viewedQuestionsCount}/${OFFLINE_MIN_VIEWED_QUESTIONS}).`
+            );
+            return;
+          }
+          setShowMistakeBank(true);
+        }}
         onStartExam={() => navigate("exam")}
       />
 
@@ -2868,6 +3005,16 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
         userId={user?.id}
         onCountChanged={(count) => setMissedQuestionsCount(count)}
         onStartDrill={(opts) => {
+          if (getIsOfflineNow() && !offlineVaultSummary.isQuestionsUnlocked) {
+            toast.info(
+              isRw
+                ? `Banza urebe nibura ibibazo ${OFFLINE_MIN_VIEWED_QUESTIONS} kuri interineti (${offlineVaultSummary.viewedQuestionsCount}/${OFFLINE_MIN_VIEWED_QUESTIONS}).`
+                : isFr
+                ? `Consultez au moins ${OFFLINE_MIN_VIEWED_QUESTIONS} questions en ligne (${offlineVaultSummary.viewedQuestionsCount}/${OFFLINE_MIN_VIEWED_QUESTIONS}).`
+                : `View at least ${OFFLINE_MIN_VIEWED_QUESTIONS} questions online first (${offlineVaultSummary.viewedQuestionsCount}/${OFFLINE_MIN_VIEWED_QUESTIONS}).`
+            );
+            return;
+          }
           const drillParams: Record<string, string> = {
             mode: "missed",
             count: String(opts.maxQuestions || 20),

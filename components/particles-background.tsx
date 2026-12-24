@@ -1,9 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import nextDynamic from "next/dynamic";
 import { useThemeConfig } from "@/lib/theme-config";
-import Particles from "@/components/Particles";
-import LightRays from "@/components/LightRays";
+
+const Particles = nextDynamic(() => import("@/components/Particles"), { ssr: false });
+const LightRays = nextDynamic(() => import("@/components/LightRays"), { ssr: false });
 
 export function ParticlesBackground() {
   const [isDark, setIsDark] = useState(false);

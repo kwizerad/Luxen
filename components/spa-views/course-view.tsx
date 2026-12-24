@@ -52,6 +52,7 @@ import {
   PanelLeftOpen,
   PanelLeftClose,
   Layers2,
+  WifiOff,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -77,6 +78,15 @@ import {
   getOfflineStudyManifest,
   saveCourseForOfflineStudy,
 } from "@/lib/offline-study";
+import { getIsOfflineNow, useIsOffline } from "@/lib/offline-status";
+import {
+  filterViewedRoadSignsFromVault,
+  isLessonViewedInVault,
+  isModuleViewedInVault,
+  isTopicViewedInVault,
+  recordViewedCourseItem,
+  useOfflineVault,
+} from "@/lib/offline-vault";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { loadCourseByLanguage } from "@/app/dashboard/actions/course";
@@ -120,6 +130,15 @@ interface LessonTopicUI {
 
 const isLearningLanguage = (language: string): language is LearningLanguage =>
   LEARNING_LANGUAGES.includes(language as LearningLanguage);
+
+const COURSE_LANG_MANUAL_KEY = "luxen_course_lang_manual";
+
+function normalizeInterfaceLanguageToCourse(lang?: string | null): LearningLanguage {
+  const raw = String(lang || "").trim().toLowerCase();
+  if (raw === "en" || raw === "english") return "English";
+  if (raw === "fr" || raw === "french" || raw === "français" || raw === "francais") return "French";
+  return "Kinyarwanda";
+}
 
 interface RawTopicInput {
   id?: string;
@@ -386,15 +405,24 @@ export function CourseView({ navigate, params }: CourseViewProps) {
   const { t, language: interfaceLanguage } = useLanguage();
   const { user: authUser, loading: authLoading } = useAuth();
   const { enabledLanguages } = useLearningLanguages();
+  const isOffline = useIsOffline();
+  const { vault: offlineVault } = useOfflineVault(authUser?.id);
+  const recordedCourseKeysRef = useRef<Set<string>>(new Set());
+  const interfaceCourseLang = normalizeInterfaceLanguageToCourse(interfaceLanguage);
   const initialStoredLang =
     typeof window !== "undefined" ? localStorage.getItem("luxen_course_lang") : null;
-  const initialLangGuess: LearningLanguage | null =
-    initialStoredLang && isLearningLanguage(initialStoredLang) ? initialStoredLang : null;
-  const initialHotCatalog = initialLangGuess
-    ? studentCache.getHot<CourseCatalogCache>(`course_catalog_${initialLangGuess}`, {
-        tier: "public",
-      })
-    : null;
+  const initialManualOverride =
+    typeof window !== "undefined" && localStorage.getItem(COURSE_LANG_MANUAL_KEY) === "1";
+  const initialLangGuess: LearningLanguage =
+    initialManualOverride && initialStoredLang && isLearningLanguage(initialStoredLang)
+      ? initialStoredLang
+      : interfaceCourseLang;
+  const initialHotCatalog = studentCache.getHot<CourseCatalogCache>(
+    `course_catalog_${initialLangGuess}`,
+    {
+      tier: "public",
+    }
+  );
   const initialHotProgress =
     initialLangGuess && authUser?.id
       ? studentCache.getHot<CourseProgressCache>(`course_progress_${initialLangGuess}`, {
@@ -493,6 +521,11 @@ export function CourseView({ navigate, params }: CourseViewProps) {
     };
 
     const checkLearningTTS = () => {
+      if (getIsOfflineNow()) {
+        setIsTTSDisabled(true);
+        setIsTTSOpen(false);
+        return;
+      }
       const activeLang = translatedLang || learningLanguage || "Kinyarwanda";
       fetch(`/api/ai/tts?scope=learning&language=${encodeURIComponent(activeLang)}`, {
         cache: "no-store",
@@ -866,7 +899,7 @@ export function CourseView({ navigate, params }: CourseViewProps) {
     } else {
       const persistedCatalog = await studentCache.read<CourseCatalogCache>(catalogKey, {
         tier: "public",
-        maxAgeMs: 30 * 60 * 1000,
+        maxAgeMs: 180 * 24 * 60 * 60 * 1000,
       });
       if (persistedCatalog?.data?.course) {
         hasCachedCatalog = true;
@@ -883,13 +916,18 @@ export function CourseView({ navigate, params }: CourseViewProps) {
       const persistedProgress = await studentCache.read<CourseProgressCache>(progressKey, {
         tier: "private",
         userId: authUser.id,
-        maxAgeMs: 5 * 60 * 1000,
+        maxAgeMs: 180 * 24 * 60 * 60 * 1000,
       });
       if (persistedProgress?.data) {
         setModuleProgress(new Map(persistedProgress.data.moduleProgress || []));
         setLessonProgress(new Map(persistedProgress.data.lessonProgress || []));
         setCompletedItems(new Set(persistedProgress.data.completedKeys || []));
       }
+    }
+
+    if (getIsOfflineNow()) {
+      setLoading(false);
+      return;
     }
 
     if (!hasCachedCatalog) {
@@ -932,6 +970,11 @@ export function CourseView({ navigate, params }: CourseViewProps) {
   const paramCourseLang: LearningLanguage | null = isLearningLanguage(paramCourseLangRaw)
     ? paramCourseLangRaw
     : null;
+  const interfaceCourseLangRef = useRef<LearningLanguage>(interfaceCourseLang);
+  interfaceCourseLangRef.current = interfaceCourseLang;
+  const prevInterfaceLangRef = useRef<LearningLanguage>(interfaceCourseLang);
+  const learningLanguageRef = useRef<LearningLanguage | null>(learningLanguage);
+  learningLanguageRef.current = learningLanguage;
 
   useEffect(() => {
     if (authLoading) return;
@@ -942,12 +985,18 @@ export function CourseView({ navigate, params }: CourseViewProps) {
 
     const loadLearningLanguage = async () => {
       const storedLocal = typeof window !== "undefined" ? localStorage.getItem("luxen_course_lang") : null;
-      const cachedUiLang = typeof window !== "undefined" ? localStorage.getItem("navo-language") : null;
+      const isManualOverride =
+        typeof window !== "undefined" && localStorage.getItem(COURSE_LANG_MANUAL_KEY) === "1";
+      const cachedUiLangRaw =
+        typeof window !== "undefined" ? localStorage.getItem("navo-language") : null;
+      const activeUiLang = cachedUiLangRaw
+        ? normalizeInterfaceLanguageToCourse(cachedUiLangRaw)
+        : interfaceCourseLangRef.current;
       const persistedLangRec = authUser?.id
         ? await studentCache.read<LearningLanguage>("course_learning_language", {
             tier: "private",
             userId: authUser.id,
-            maxAgeMs: 24 * 60 * 60 * 1000,
+            maxAgeMs: 180 * 24 * 60 * 60 * 1000,
           })
         : null;
 
@@ -959,16 +1008,19 @@ export function CourseView({ navigate, params }: CourseViewProps) {
             localStorage.setItem("luxen_course_lang", paramCourseLang);
           } catch {}
         }
-      } else if (persistedLangRec?.data && isLearningLanguage(persistedLangRec.data)) {
-        quickLang = persistedLangRec.data;
+      } else if (!isManualOverride) {
+        quickLang = activeUiLang;
+        if (typeof window !== "undefined") {
+          try {
+            localStorage.setItem("luxen_course_lang", activeUiLang);
+          } catch {}
+        }
       } else if (storedLocal && isLearningLanguage(storedLocal)) {
         quickLang = storedLocal;
-      } else if (
-        cachedUiLang &&
-        cachedUiLang !== "Kinyarwanda" &&
-        isLearningLanguage(cachedUiLang)
-      ) {
-        quickLang = cachedUiLang;
+      } else if (persistedLangRec?.data && isLearningLanguage(persistedLangRec.data)) {
+        quickLang = persistedLangRec.data;
+      } else {
+        quickLang = activeUiLang;
       }
 
       if (quickLang) {
@@ -977,35 +1029,49 @@ export function CourseView({ navigate, params }: CourseViewProps) {
         void loadCourse(quickLang);
       }
 
+      if (getIsOfflineNow()) {
+        const offlineLang: LearningLanguage = quickLang || activeUiLang || "Kinyarwanda";
+        setShowLanguagePicker(false);
+        setLearningLanguage(offlineLang);
+        if (!quickLang) {
+          await loadCourse(offlineLang);
+        }
+        return;
+      }
+
       const supabase = createClient();
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) {
         setLoading(false);
         return;
       }
-      const { data: profile } = await supabase
-        .from("user_profiles")
-        .select("learning_language")
-        .eq("id", user.id)
-        .maybeSingle();
-      const savedLanguage = profile?.learning_language;
+
+      let savedLanguage: string | null = null;
+      if (isManualOverride && !storedLocal) {
+        const { data: profile } = await supabase
+          .from("user_profiles")
+          .select("learning_language")
+          .eq("id", user.id)
+          .maybeSingle();
+        savedLanguage = profile?.learning_language ?? null;
+      }
 
       let effectiveLang: LearningLanguage | null = null;
       if (paramCourseLang) {
         effectiveLang = paramCourseLang;
+      } else if (!isManualOverride) {
+        effectiveLang = activeUiLang;
       } else if (storedLocal && isLearningLanguage(storedLocal)) {
         effectiveLang = storedLocal;
       } else if (savedLanguage && isLearningLanguage(savedLanguage)) {
         effectiveLang = savedLanguage;
-        if (typeof window !== "undefined" && savedLanguage !== "Kinyarwanda") {
-          localStorage.setItem("luxen_course_lang", savedLanguage);
+        if (typeof window !== "undefined") {
+          try {
+            localStorage.setItem("luxen_course_lang", savedLanguage);
+          } catch {}
         }
-      } else if (
-        cachedUiLang &&
-        cachedUiLang !== "Kinyarwanda" &&
-        isLearningLanguage(cachedUiLang)
-      ) {
-        effectiveLang = cachedUiLang;
+      } else {
+        effectiveLang = activeUiLang;
       }
 
       const selectedLanguage: LearningLanguage = effectiveLang || "Kinyarwanda";
@@ -1024,15 +1090,84 @@ export function CourseView({ navigate, params }: CourseViewProps) {
     void loadLearningLanguage();
   }, [authLoading, authUser, loadCourse, paramCourseLang]);
 
+  const selectLearningLanguage = useCallback(async (selectedLanguage: LearningLanguage) => {
+    setSavingLanguage(true);
+    if (typeof window !== "undefined") {
+      try {
+        localStorage.setItem("luxen_course_lang", selectedLanguage);
+      } catch {}
+    }
+    setLearningLanguage(selectedLanguage);
+
+    if (getIsOfflineNow()) {
+      await loadCourse(selectedLanguage);
+      setSavingLanguage(false);
+      return;
+    }
+
+    const supabase = createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) {
+      await loadCourse(selectedLanguage);
+      setSavingLanguage(false);
+      return;
+    }
+
+    const { error } = await supabase
+      .from("user_profiles")
+      .update({ learning_language: selectedLanguage })
+      .eq("id", user.id);
+    if (!error) {
+      void studentCache.write("course_learning_language", selectedLanguage, {
+        tier: "private",
+        userId: user.id,
+        category: "course_progress",
+      });
+      void invalidateStudentDashboardCache(user.id);
+    }
+    await loadCourse(selectedLanguage);
+    setSavingLanguage(false);
+  }, [loadCourse]);
+
+  // Automatically switch course language whenever the user changes the app interface language,
+  // unless the user has manually selected a different course language inside CourseView.
+  useEffect(() => {
+    if (prevInterfaceLangRef.current === interfaceCourseLang) return;
+    prevInterfaceLangRef.current = interfaceCourseLang;
+
+    if (authLoading || !authUser || paramCourseLang) return;
+    const isManualOverride =
+      typeof window !== "undefined" && localStorage.getItem(COURSE_LANG_MANUAL_KEY) === "1";
+    if (isManualOverride) return;
+    if (learningLanguageRef.current === interfaceCourseLang) return;
+
+    setTranslatedContent(null);
+    setTranslatedTitle(null);
+    setTranslatedLang(null);
+    setShowLanguagePicker(false);
+    void selectLearningLanguage(interfaceCourseLang);
+  }, [interfaceCourseLang, authLoading, authUser, paramCourseLang, selectLearningLanguage]);
+
   const handleChooseCourseLanguage = async (chosen: LearningLanguage) => {
     setShowLanguagePicker(false);
     setLoading(true);
+    setTranslatedContent(null);
+    setTranslatedTitle(null);
+    setTranslatedLang(null);
     setLearningLanguage(chosen);
     if (typeof window !== "undefined") {
-      localStorage.setItem("luxen_course_lang", chosen);
+      try {
+        localStorage.setItem("luxen_course_lang", chosen);
+        if (chosen === interfaceCourseLang) {
+          // Resuming alignment with app UI language allows future UI switches to auto-sync again.
+          localStorage.removeItem(COURSE_LANG_MANUAL_KEY);
+        } else {
+          // User manually chose a course language different from the UI language; keep it pinned.
+          localStorage.setItem(COURSE_LANG_MANUAL_KEY, "1");
+        }
+      } catch {}
     }
     await selectLearningLanguage(chosen);
-    await loadCourse(chosen);
     setLoading(false);
   };
 
@@ -1190,38 +1325,7 @@ export function CourseView({ navigate, params }: CourseViewProps) {
     };
   }, [viewMode, currentItem, activeExam, showLessonCompleteModal, showCelebration, isFocusActive]);
 
-  const selectLearningLanguage = async (selectedLanguage: LearningLanguage) => {
-    const supabase = createClient();
-    setSavingLanguage(true);
-    if (typeof window !== "undefined") {
-      try {
-        localStorage.setItem("luxen_course_lang", selectedLanguage);
-      } catch {}
-    }
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) {
-      setLearningLanguage(selectedLanguage);
-      await loadCourse(selectedLanguage);
-      setSavingLanguage(false);
-      return;
-    }
 
-    const { error } = await supabase
-      .from("user_profiles")
-      .update({ learning_language: selectedLanguage })
-      .eq("id", user.id);
-    if (!error) {
-      void studentCache.write("course_learning_language", selectedLanguage, {
-        tier: "private",
-        userId: user.id,
-        category: "course_progress",
-      });
-      void invalidateStudentDashboardCache(user.id);
-      setLearningLanguage(selectedLanguage);
-      await loadCourse(selectedLanguage);
-    }
-    setSavingLanguage(false);
-  };
 
   /**
    * Unlock Logic:
@@ -1260,33 +1364,52 @@ export function CourseView({ navigate, params }: CourseViewProps) {
   }, [effectiveCourse, isLessonCompleted, moduleProgress]);
 
   const isModuleUnlocked = useCallback((modIdx: number): boolean => {
+    const mod = effectiveCourse?.modules[modIdx];
+    if (isOffline) {
+      if (!mod) return false;
+      return isModuleViewedInVault(
+        offlineVault,
+        mod.id,
+        mod.lessons.map((l) => l.id),
+        completedItems
+      );
+    }
     if (isRoadSignsFilter || !sequentialUnlockEnabled) return true;
     if (modIdx === 0) return true;
     if (!effectiveCourse) return false;
     const prevMod = effectiveCourse.modules[modIdx - 1];
     return prevMod ? isModuleCompleted(prevMod.id) : false;
-  }, [effectiveCourse, isModuleCompleted, sequentialUnlockEnabled, isRoadSignsFilter]);
+  }, [effectiveCourse, isModuleCompleted, sequentialUnlockEnabled, isRoadSignsFilter, isOffline, offlineVault, completedItems]);
 
   const isLessonUnlocked = useCallback((moduleId: string, lessonIdx: number): boolean => {
     if (!effectiveCourse) return false;
-    if (isRoadSignsFilter || !sequentialUnlockEnabled) return true;
     const modIdx = effectiveCourse.modules.findIndex((m) => m.id === moduleId);
+    const mod = modIdx >= 0 ? effectiveCourse.modules[modIdx] : undefined;
+    const lesson = mod?.lessons[lessonIdx];
+    if (isOffline) {
+      if (!lesson) return false;
+      return isLessonViewedInVault(offlineVault, lesson.id, completedItems);
+    }
+    if (isRoadSignsFilter || !sequentialUnlockEnabled) return true;
     if (modIdx < 0 || !isModuleUnlocked(modIdx)) return false;
 
     // First lesson in an unlocked module is unlocked
     if (lessonIdx === 0) return true;
 
     // Subsequent lessons unlock ONLY after the previous lesson is completed!
-    const mod = effectiveCourse.modules[modIdx];
-    const prevLesson = mod.lessons[lessonIdx - 1];
+    const prevLesson = mod?.lessons[lessonIdx - 1];
     return prevLesson ? isLessonCompleted(prevLesson.id) : false;
-  }, [effectiveCourse, isModuleUnlocked, isLessonCompleted, sequentialUnlockEnabled, isRoadSignsFilter]);
+  }, [effectiveCourse, isModuleUnlocked, isLessonCompleted, sequentialUnlockEnabled, isRoadSignsFilter, isOffline, offlineVault, completedItems]);
 
   const isItemUnlocked = useCallback((index: number): boolean => {
-    if (isRoadSignsFilter || !sequentialUnlockEnabled) return true;
-    if (index === 0) return true;
     const item = flatList[index];
     if (!item) return false;
+    if (isOffline) {
+      if (item.type === "exam") return false;
+      return isTopicViewedInVault(offlineVault, item.lessonId, item.topicId, completedItems);
+    }
+    if (isRoadSignsFilter || !sequentialUnlockEnabled) return true;
+    if (index === 0) return true;
     if (completedItems.has(itemKey(item))) return true;
 
     // Find the lesson and module for this item
@@ -1304,7 +1427,7 @@ export function CourseView({ navigate, params }: CourseViewProps) {
     }
 
     return true;
-  }, [flatList, completedItems, effectiveCourse, isModuleUnlocked, isLessonUnlocked, sequentialUnlockEnabled, isRoadSignsFilter]);
+  }, [flatList, completedItems, effectiveCourse, isModuleUnlocked, isLessonUnlocked, sequentialUnlockEnabled, isRoadSignsFilter, isOffline, offlineVault]);
 
   // Deep-linking: jump to a specific topic or lesson via ?lesson=<id>&topic=<id>
   useEffect(() => {
@@ -1366,7 +1489,7 @@ export function CourseView({ navigate, params }: CourseViewProps) {
   };
 
   const saveLessonProgress = useCallback(async (item: FlatItem, isFullyCompleted = true, customTimeSpent?: number) => {
-    if (item.type === "exam") return;
+    if (item.type === "exam" || getIsOfflineNow()) return;
     const timeSpent = Math.max(customTimeSpent ?? lessonElapsedSeconds, 1);
 
     const mod = effectiveCourse?.modules.find((m) => m.id === item.moduleId);
@@ -1498,6 +1621,21 @@ export function CourseView({ navigate, params }: CourseViewProps) {
     void saveLessonProgress(currentItem, false, topicElapsedSeconds);
 
     // Intermediate topic: Smooth and instant transition with ZERO distracting popup animation!
+    if (isOffline) {
+      const nextUnlocked = flatList.findIndex((_, idx) => idx > currentItemIndex && isItemUnlocked(idx));
+      if (nextUnlocked >= 0) {
+        setCurrentItemIndex(nextUnlocked);
+      } else {
+        toast.info(
+          interfaceLanguage === "Kinyarwanda" || interfaceLanguage === "rw"
+            ? "Wageze ku musozo w'ibyo wari warize kuri murandasi."
+            : interfaceLanguage === "French" || interfaceLanguage === "fr"
+            ? "Vous avez atteint la fin des contenus déjà consultés hors ligne."
+            : "You reached the end of your previously viewed offline study items."
+        );
+      }
+      return;
+    }
     if (currentItemIndex < flatList.length - 1) {
       setCurrentItemIndex(currentItemIndex + 1);
     }
@@ -1505,6 +1643,15 @@ export function CourseView({ navigate, params }: CourseViewProps) {
 
   const goToPrevious = () => {
     if (showLessonCompleteModal) return;
+    if (isOffline) {
+      for (let i = currentItemIndex - 1; i >= 0; i--) {
+        if (isItemUnlocked(i)) {
+          setCurrentItemIndex(i);
+          return;
+        }
+      }
+      return;
+    }
     if (currentItemIndex > 0) {
       setCurrentItemIndex(currentItemIndex - 1);
     }
@@ -1512,8 +1659,23 @@ export function CourseView({ navigate, params }: CourseViewProps) {
 
   const goToNext = () => {
     if (showLessonCompleteModal) return;
-    if (currentItem && isLastItemInLesson(currentItem) && !isLessonCompleted(currentItem.lessonId)) {
+    if (!isOffline && currentItem && isLastItemInLesson(currentItem) && !isLessonCompleted(currentItem.lessonId)) {
       void markCompleteAndAdvance();
+      return;
+    }
+    if (isOffline) {
+      const nextUnlocked = flatList.findIndex((_, idx) => idx > currentItemIndex && isItemUnlocked(idx));
+      if (nextUnlocked >= 0) {
+        setCurrentItemIndex(nextUnlocked);
+      } else {
+        toast.info(
+          interfaceLanguage === "Kinyarwanda" || interfaceLanguage === "rw"
+            ? "Ibindi bice bisaba murandasi kuko utari warabisomye."
+            : interfaceLanguage === "French" || interfaceLanguage === "fr"
+            ? "Les leçons suivantes n'ont pas encore été consultées en ligne."
+            : "Remaining topics have not been viewed online yet."
+        );
+      }
       return;
     }
     if (currentItemIndex < flatList.length - 1) {
@@ -1663,15 +1825,35 @@ export function CourseView({ navigate, params }: CourseViewProps) {
     };
   }, [viewMode, currentItem, completedItems, currentItemIndex, flatList.length, goToNext, goToPrevious, markCompleteAndAdvance]);
 
+  const offlineLockedMessage =
+    interfaceLanguage === "Kinyarwanda" || interfaceLanguage === "rw"
+      ? "Kuri offline wemerewe gusa gusubiramo ibice n'ibyapa wari warize kuri murandasi."
+      : interfaceLanguage === "French" || interfaceLanguage === "fr"
+      ? "Hors ligne, vous ne pouvez revoir que les cours et panneaux déjà consultés en ligne."
+      : "Offline mode only unlocks lessons, topics, and signs you have already viewed online.";
+
+  const offlineExamBlockedMessage =
+    interfaceLanguage === "Kinyarwanda" || interfaceLanguage === "rw"
+      ? "Ibizamini by'amasomo bisaba murandasi."
+      : interfaceLanguage === "French" || interfaceLanguage === "fr"
+      ? "Les examens de cours nécessitent une connexion Internet."
+      : "Course exams require an internet connection.";
+
   const openModuleLessons = (moduleId: string) => {
-    if (sequentialUnlockEnabled && !isRoadSignsFilter && effectiveCourse) {
+    if (effectiveCourse) {
       const modIdx = effectiveCourse.modules.findIndex((m) => m.id === moduleId);
-      if (modIdx > 0 && !isModuleUnlocked(modIdx)) {
-        toast.error(
-          t("courseLockedPassPrevious") ||
-            "This course is locked. Complete and pass the previous course first."
-        );
+      if (isOffline && (modIdx < 0 || !isModuleUnlocked(modIdx))) {
+        toast.error(offlineLockedMessage);
         return;
+      }
+      if (sequentialUnlockEnabled && !isRoadSignsFilter) {
+        if (modIdx > 0 && !isModuleUnlocked(modIdx)) {
+          toast.error(
+            t("courseLockedPassPrevious") ||
+              "This course is locked. Complete and pass the previous course first."
+          );
+          return;
+        }
       }
     }
     setSelectedModuleId(moduleId);
@@ -1679,20 +1861,31 @@ export function CourseView({ navigate, params }: CourseViewProps) {
   };
 
   const startLesson = (moduleId: string, lessonId: string, topicId?: string) => {
-    if (sequentialUnlockEnabled && !isRoadSignsFilter && effectiveCourse) {
+    if (effectiveCourse) {
       const modIdx = effectiveCourse.modules.findIndex((m) => m.id === moduleId);
-      if (modIdx > 0 && !isModuleUnlocked(modIdx)) {
-        toast.error(
-          t("courseLockedPassPrevious") ||
-            "This course is locked. Complete and pass the previous course first."
-        );
+      if (isOffline && (modIdx < 0 || !isModuleUnlocked(modIdx))) {
+        toast.error(offlineLockedMessage);
         return;
+      }
+      if (sequentialUnlockEnabled && !isRoadSignsFilter) {
+        if (modIdx > 0 && !isModuleUnlocked(modIdx)) {
+          toast.error(
+            t("courseLockedPassPrevious") ||
+              "This course is locked. Complete and pass the previous course first."
+          );
+          return;
+        }
       }
     }
     let targetIdx = -1;
     if (topicId) {
       targetIdx = flatList.findIndex(
         (f) => f.moduleId === moduleId && f.lessonId === lessonId && (f.topicId === topicId || f.lessonId === topicId)
+      );
+    }
+    if (targetIdx < 0 && isOffline) {
+      targetIdx = flatList.findIndex(
+        (f, idx) => f.moduleId === moduleId && f.lessonId === lessonId && isItemUnlocked(idx)
       );
     }
     if (targetIdx < 0) {
@@ -1711,34 +1904,50 @@ export function CourseView({ navigate, params }: CourseViewProps) {
       setViewMode("study");
     } else if (targetIdx >= 0) {
       toast.error(
-        t("lessonLockedFinishPrevious") ||
-          "Complete the previous lesson or course exam first to unlock this lesson."
+        isOffline
+          ? offlineLockedMessage
+          : t("lessonLockedFinishPrevious") ||
+              "Complete the previous lesson or course exam first to unlock this lesson."
       );
     }
   };
 
   const startModule = (moduleId: string) => {
-    if (sequentialUnlockEnabled && !isRoadSignsFilter && effectiveCourse) {
+    if (effectiveCourse) {
       const modIdx = effectiveCourse.modules.findIndex((m) => m.id === moduleId);
-      if (modIdx > 0 && !isModuleUnlocked(modIdx)) {
-        toast.error(
-          t("courseLockedPassPrevious") ||
-            "This course is locked. Complete and pass the previous course first."
-        );
+      if (isOffline && (modIdx < 0 || !isModuleUnlocked(modIdx))) {
+        toast.error(offlineLockedMessage);
         return;
       }
+      if (sequentialUnlockEnabled && !isRoadSignsFilter) {
+        if (modIdx > 0 && !isModuleUnlocked(modIdx)) {
+          toast.error(
+            t("courseLockedPassPrevious") ||
+              "This course is locked. Complete and pass the previous course first."
+          );
+          return;
+        }
+      }
     }
-    const firstInModule = flatList.findIndex((f) => f.moduleId === moduleId);
+    const firstInModule = isOffline
+      ? flatList.findIndex((f, idx) => f.moduleId === moduleId && isItemUnlocked(idx))
+      : flatList.findIndex((f) => f.moduleId === moduleId);
     if (firstInModule >= 0 && isItemUnlocked(firstInModule)) {
       setSelectedModuleId(moduleId);
       setCurrentItemIndex(firstInModule);
       setViewMode("study");
+    } else if (isOffline) {
+      toast.error(offlineLockedMessage);
     } else {
       openModuleLessons(moduleId);
     }
   };
 
   const startModuleExam = (moduleId: string, moduleTitle: string) => {
+    if (isOffline) {
+      toast.error(offlineExamBlockedMessage);
+      return;
+    }
     if (sequentialUnlockEnabled && !isRoadSignsFilter && effectiveCourse) {
       const modIdx = effectiveCourse.modules.findIndex((m) => m.id === moduleId);
       if (modIdx > 0 && !isModuleUnlocked(modIdx)) {
@@ -1754,11 +1963,19 @@ export function CourseView({ navigate, params }: CourseViewProps) {
 
   const startMidtermExam = () => {
     if (!course) return;
+    if (isOffline) {
+      toast.error(offlineExamBlockedMessage);
+      return;
+    }
     setActiveExam({ type: "midterm" });
   };
 
   const startFinalExam = () => {
     if (!course) return;
+    if (isOffline) {
+      toast.error(offlineExamBlockedMessage);
+      return;
+    }
     setActiveExam({ type: "final" });
   };
 
@@ -1865,6 +2082,23 @@ export function CourseView({ navigate, params }: CourseViewProps) {
     () => extractCourseMediaAndCleanContent(currentLesson, activeDisplayedContent),
     [currentLesson, activeDisplayedContent]
   );
+
+  useEffect(() => {
+    if (viewMode !== "study" || isOffline || !authUser?.id || !currentItem || currentItem.type === "exam") return;
+    const compositeKey = itemKey(currentItem);
+    if (recordedCourseKeysRef.current.has(compositeKey)) return;
+    recordedCourseKeysRef.current.add(compositeKey);
+    const thumb = currentLesson ? getLessonThumbnail(currentLesson) : null;
+    const images = thumb ? [thumb, ...extractedMedia.images] : extractedMedia.images;
+    void recordViewedCourseItem(authUser.id, {
+      moduleId: currentItem.moduleId,
+      lessonId: currentItem.lessonId,
+      topicKey: compositeKey,
+      roadSignId: isRoadSignsFilter || extractedMedia.images.length > 0 ? compositeKey : undefined,
+      language: learningLanguage,
+      imageUrls: images,
+    });
+  }, [viewMode, isOffline, authUser?.id, currentItem, currentLesson, extractedMedia.images, isRoadSignsFilter, learningLanguage]);
 
   const currentEstimatedMinutes =
     currentItem?.type === "topic"
@@ -2114,7 +2348,7 @@ export function CourseView({ navigate, params }: CourseViewProps) {
             const matchIdx = flatList.findIndex(
               (f) => (parsed.topicId && f.topicId === parsed.topicId) || f.lessonId === parsed.lessonId
             );
-            if (matchIdx >= 0) {
+            if (matchIdx >= 0 && (!isOffline || isItemUnlocked(matchIdx))) {
               const matchedItem = flatList[matchIdx];
               return {
                 item: matchedItem,
@@ -2129,6 +2363,21 @@ export function CourseView({ navigate, params }: CourseViewProps) {
           }
         }
       } catch {}
+    }
+
+    if (isOffline) {
+      const firstViewedIdx = flatList.findIndex((_, idx) => isItemUnlocked(idx));
+      if (firstViewedIdx < 0) return null;
+      const item = flatList[firstViewedIdx];
+      return {
+        item,
+        index: firstViewedIdx,
+        topicTitle: item.topicTitle || item.lessonTitle,
+        topicIndex: item.topicIndex ?? 0,
+        topicCount: item.topicCount ?? 1,
+        lessonTitle: item.lessonTitle,
+        moduleTitle: item.moduleTitle,
+      };
     }
 
     // 2. First uncompleted topic or lesson
@@ -2161,7 +2410,7 @@ export function CourseView({ navigate, params }: CourseViewProps) {
     }
 
     return null;
-  }, [effectiveCourse, flatList, learningLanguage, completedItems]);
+  }, [effectiveCourse, flatList, learningLanguage, completedItems, isOffline, isItemUnlocked]);
 
   const examAllModuleIds = useMemo(
     () => (effectiveCourse?.modules || []).map((m) => m.id),
@@ -2401,6 +2650,10 @@ export function CourseView({ navigate, params }: CourseViewProps) {
   };
 
   const handleSelectTreeExam = (modId: string, examTitle: string) => {
+    if (isOffline) {
+      toast.error(offlineExamBlockedMessage);
+      return;
+    }
     const modIdx = effectiveCourse.modules.findIndex((m) => m.id === modId);
     if (sequentialUnlockEnabled && !isRoadSignsFilter && modIdx > 0 && !isModuleUnlocked(modIdx)) {
       toast.error(
@@ -2539,6 +2792,20 @@ export function CourseView({ navigate, params }: CourseViewProps) {
             </div>
           </div>
         </div>
+
+        {/* Offline Viewed-Only Notice Banner (View 1) */}
+        {isOffline && (
+          <div className="px-4 sm:px-6 py-2 bg-amber-500/10 border-b border-amber-500/20 flex items-center gap-2 text-xs text-amber-700 dark:text-amber-300 shrink-0">
+            <WifiOff className="w-3.5 h-3.5 shrink-0" />
+            <span>
+              {interfaceLanguage === "Kinyarwanda" || interfaceLanguage === "rw"
+                ? "Uri kuri Offline — Ushobora gusubiramo gusa amasomo n'ibyapa wari warabonye."
+                : interfaceLanguage === "French" || interfaceLanguage === "fr"
+                ? "Hors ligne — Seuls les cours et panneaux déjà consultés sont accessibles."
+                : "Offline Mode — Only courses, lessons, and road signs you have previously viewed can be opened."}
+            </span>
+          </div>
+        )}
 
         {/* Inline Resume Learning Strip */}
         {resumeTarget && (() => {
@@ -2917,12 +3184,47 @@ export function CourseView({ navigate, params }: CourseViewProps) {
           </div>
         </div>
 
+        {/* Offline Viewed-Only Notice Banner (View 2) */}
+        {isOffline && (
+          <div className="px-4 sm:px-6 py-2 bg-amber-500/10 border-b border-amber-500/20 flex items-center gap-2 text-xs text-amber-700 dark:text-amber-300 shrink-0">
+            <WifiOff className="w-3.5 h-3.5 shrink-0" />
+            <span>
+              {interfaceLanguage === "Kinyarwanda" || interfaceLanguage === "rw"
+                ? "Uri kuri Offline — Amasomo n'ibyapa utari warabonye birafunze."
+                : interfaceLanguage === "French" || interfaceLanguage === "fr"
+                ? "Hors ligne — Les leçons et panneaux non encore consultés sont verrouillés."
+                : "Offline Mode — Unviewed lessons, signs, and quizzes are locked."}
+            </span>
+          </div>
+        )}
+
         {/* Explorer Files Grid OR Road Signs Flashcard Swipe Mode */}
         {isRoadSignsFilter && isFlashcardMode ? (
           <RoadSignsFlashcards
-            cards={extractRoadSignFlashcards([currentModule])}
+            cards={
+              isOffline
+                ? filterViewedRoadSignsFromVault(
+                    extractRoadSignFlashcards([currentModule]),
+                    offlineVault,
+                    completedItems
+                  )
+                : extractRoadSignFlashcards([currentModule])
+            }
             userId={authUser?.id}
             studyLanguage={learningLanguage || "Kinyarwanda"}
+            isOffline={isOffline}
+            onCardViewed={(card) => {
+              if (authUser?.id) {
+                void recordViewedCourseItem(authUser.id, {
+                  moduleId: card.moduleId,
+                  lessonId: card.lessonId,
+                  topicKey: card.id,
+                  roadSignId: card.id,
+                  language: learningLanguage,
+                  imageUrls: card.imageUrl ? [card.imageUrl] : [],
+                });
+              }
+            }}
             onExit={() => setIsFlashcardMode(false)}
           />
         ) : (
@@ -2954,14 +3256,22 @@ export function CourseView({ navigate, params }: CourseViewProps) {
                   key={lesson.id}
                   onClick={() => {
                     if (!isUnlocked) {
-                      toast.error("Isomo rirafunze! Banza urangize isomo ribanziriza iri.");
+                      toast.error(
+                        isOffline
+                          ? offlineLockedMessage
+                          : "Isomo rirafunze! Banza urangize isomo ribanziriza iri."
+                      );
                       return;
                     }
-                    const idx = flatList.findIndex((item) => item.lessonId === lesson.id);
+                    const idx = isOffline
+                      ? flatList.findIndex((item, i) => item.lessonId === lesson.id && isItemUnlocked(i))
+                      : flatList.findIndex((item) => item.lessonId === lesson.id);
                     if (idx >= 0) {
                       setCurrentItemIndex(idx);
                       setSelectedModuleId(currentModule.id);
                       setViewMode("study");
+                    } else if (isOffline) {
+                      toast.error(offlineLockedMessage);
                     }
                   }}
                   className={cn(

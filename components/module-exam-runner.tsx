@@ -9,6 +9,9 @@ import { SmartImage, preloadImages } from "@/components/smart-image";
 import { ExamStartVerificationCard } from "@/components/exam-start-verification-card";
 import { toast } from "sonner";
 import { useLanguage } from "@/lib/language-context";
+import { useAuth } from "@/lib/auth-context";
+import { getIsOfflineNow } from "@/lib/offline-status";
+import { recordViewedQuestions } from "@/lib/offline-vault";
 import {
   CheckCircle,
   XCircle,
@@ -96,6 +99,7 @@ export function ModuleExamRunner({
   onExit,
 }: ModuleExamRunnerProps) {
   const { t, language } = useLanguage();
+  const { user: authUser } = useAuth();
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [questions, setQuestions] = useState<ModuleExamQuestion[]>([]);
@@ -131,6 +135,7 @@ export function ModuleExamRunner({
   const tRef = useRef(t);
   tRef.current = t;
   const loadSeqRef = useRef(0);
+  const recordedQuestionIdsRef = useRef<Set<string>>(new Set());
 
   const midtermKey = (midtermModuleIds || []).join(",");
   const finalKey = (finalModuleIds || []).join(",");
@@ -172,6 +177,17 @@ export function ModuleExamRunner({
     const seq = ++loadSeqRef.current;
     setLoading(true);
     setLoadError(null);
+    if (getIsOfflineNow()) {
+      const offlineMsg =
+        language === "Kinyarwanda" || language === "rw"
+          ? "Ibizamini by'amasomo bisaba murandasi. Kuri offline ushobora gusubiramo ibibazo wari warabonye gusa igihe ufite nibura 50."
+          : language === "French" || language === "fr"
+          ? "Les examens de module nécessitent une connexion Internet. Hors ligne, seule la révision des questions déjà consultées (≥ 50) est autorisée."
+          : "Module, midterm, and final exams require an internet connection. Offline mode only allows repeating previously viewed questions once 50+ are cached.";
+      setLoadError(offlineMsg);
+      setLoading(false);
+      return;
+    }
     try {
       const secSettings = await getSecuritySettings("course");
       if (seq !== loadSeqRef.current) return;
@@ -266,6 +282,19 @@ export function ModuleExamRunner({
   }, [questions, safeIndex]);
 
   const isExamActiveNow = questions.length > 0 && secondsLeft !== null && !showResults;
+
+  useEffect(() => {
+    if (!authUser?.id || !isExamActiveNow || !activeQuestion || getIsOfflineNow()) return;
+    if (recordedQuestionIdsRef.current.has(activeQuestion.id)) return;
+    recordedQuestionIdsRef.current.add(activeQuestion.id);
+    void recordViewedQuestions(authUser.id, [
+      {
+        ...(activeQuestion as unknown as ExamQuestion),
+        category_id: moduleId || "module",
+        language: normalizeCanonicalExamLanguage(language),
+      },
+    ]);
+  }, [authUser?.id, isExamActiveNow, activeQuestion, moduleId, language]);
 
   // Arrow key navigation & option selection on desktop
   useEffect(() => {
@@ -442,6 +471,16 @@ export function ModuleExamRunner({
       try {
         const savingCfg = await getExamSavingConfig();
         const targetUid = attemptWithLanguage?.user_id && attemptWithLanguage.user_id !== "guest" ? attemptWithLanguage.user_id : null;
+        if (targetUid) {
+          void recordViewedQuestions(
+            targetUid,
+            questions.map((q) => ({
+              ...(q as unknown as ExamQuestion),
+              category_id: moduleId || "module",
+              language: attemptWithLanguage.exam_language || resolvedExamLanguage,
+            }))
+          );
+        }
         if (savingCfg.saveIndividualExams && targetUid) {
           await saveBrowserExamAttempt(
             targetUid,

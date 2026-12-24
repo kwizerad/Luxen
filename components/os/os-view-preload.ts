@@ -1,27 +1,22 @@
 "use client";
 
 const preloadedViews = new Map<string, Promise<unknown>>();
+let registeredImporters: Record<string, () => Promise<unknown>> = {};
 
-const VIEW_IMPORTERS: Record<string, () => Promise<unknown>> = {
-  course: () => import("@/components/spa-views/course-view"),
-  signs: () => import("@/components/spa-views/course-view"),
-  "traffic-rules": () => import("@/components/spa-views/course-view"),
-  terminal: () => import("@/components/spa-views/course-view"),
-  services: () => import("@/components/spa-views/services-view"),
-  results: () => import("@/components/spa-views/exam-history-view"),
-  phone: () => import("@/components/spa-views/phone-view"),
-  "navo-league": () => import("@/components/spa-views/navo-league-view"),
-  rota: () => import("@/components/spa-views/rota-view"),
-  agora: () => import("@/components/spa-views/classmates-view"),
-  classmates: () => import("@/components/spa-views/classmates-view"),
-  settings: () => import("@/components/spa-views/settings-view"),
-};
+export function registerOSViewPreloaders(
+  importers: Record<string, () => Promise<unknown>>
+): void {
+  registeredImporters = { ...registeredImporters, ...importers };
+}
 
 /**
  * Deduplicated dynamic import preloader for individual OS app chunks.
  * Safe to call on pointer hover, focus, or touchStart for instant app launches.
  */
 export function preloadOSViewChunk(view: string): Promise<unknown> | null {
+  if (typeof window === "undefined" || process.env.NODE_ENV !== "production") {
+    return null;
+  }
   const normalized =
     view === "agora"
       ? "classmates"
@@ -32,7 +27,7 @@ export function preloadOSViewChunk(view: string): Promise<unknown> | null {
   const existing = preloadedViews.get(normalized);
   if (existing) return existing;
 
-  const importer = VIEW_IMPORTERS[normalized];
+  const importer = registeredImporters[normalized];
   if (!importer) return null;
 
   const p = importer().catch(() => {
@@ -49,6 +44,9 @@ let allPreloadedPromise: Promise<void> | null = null;
  * without blocking initial Desktop paint or interaction.
  */
 export function preloadOSAppModules(): Promise<void> {
+  if (typeof window === "undefined" || process.env.NODE_ENV !== "production") {
+    return Promise.resolve();
+  }
   if (!allPreloadedPromise) {
     allPreloadedPromise = Promise.allSettled([
       preloadOSViewChunk("course"),

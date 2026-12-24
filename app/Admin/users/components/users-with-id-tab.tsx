@@ -519,7 +519,13 @@ export function UsersWithIdTab({ users }: UsersWithIdTabProps) {
       });
       const data = await res.json();
       if (data.status === "success") {
-        toast.success(`${record.national_id} updated from Irembo API`);
+        if (data.syncQuality === "full") {
+          toast.success(`${record.national_id} updated with full NIDA & Irembo data`);
+        } else if (data.syncQuality === "partial") {
+          toast.info(data.message || `${record.national_id}: Exam records synced (NIDA pre-fill restricted by Irembo)`);
+        } else {
+          toast.info(data.message || `${record.national_id} checked against Irembo`);
+        }
         fetchRecords();
       } else {
         toast.error(data.message || "Failed to update from Irembo");

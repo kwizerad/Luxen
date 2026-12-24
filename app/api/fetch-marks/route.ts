@@ -14,10 +14,10 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const registrationCode = body.registration_code;
-  if (!registrationCode) {
+  const registrationCode = String(body.registration_code || "").trim().toUpperCase();
+  if (!registrationCode || !/^[A-Z0-9_-]{4,40}$/.test(registrationCode)) {
     return NextResponse.json(
-      { error: "Missing registration_code field." },
+      { error: "Missing or invalid registration_code field." },
       { status: 400 }
     );
   }

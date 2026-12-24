@@ -37,6 +37,8 @@ export type RotaTrickStyle = "direct" | "scenario" | "mistake" | "custom";
 
 export type RotaOptionLetter = "A" | "B" | "C" | "D";
 
+export type RotaJudgeMode = "ai" | "manual";
+
 export interface RotaPlayer {
   id: string;
   name: string;
@@ -66,6 +68,7 @@ export interface RotaSettings {
   timerSeconds: number;
   streakBonus: boolean;
   autoPickQuestions: boolean;
+  judgeMode?: RotaJudgeMode;
 }
 
 export interface RotaOptionItem {
@@ -156,6 +159,22 @@ export interface RotaHistoryEntry {
   submittedSummary: string;
 }
 
+export interface RotaRoomSummary {
+  code: string;
+  entryMode: RotaEntryMode;
+  phase: RotaPhase;
+  hostName: string;
+  playerCount: number;
+  maxPlayers: number;
+  language: RotaLanguage;
+  category: RotaCategory;
+  rounds: number;
+  unlimitedRounds?: boolean;
+  isMember: boolean;
+  isInvited: boolean;
+  updatedAt: number;
+}
+
 export interface RotaClientRoom {
   code: string;
   entryMode: RotaEntryMode;
@@ -163,6 +182,7 @@ export interface RotaClientRoom {
   phase: RotaPhase;
   settings: RotaSettings;
   players: RotaPlayer[];
+  invitedUserIds?: string[];
   roundIndex: number;
   totalRounds: number;
   questionerPlayerId: string | null;
@@ -248,11 +268,14 @@ export function normalizeRotaRoomCode(raw: unknown): string {
   const cleaned = String(raw || "")
     .trim()
     .toUpperCase()
-    .replace(/\s+/g, "")
-    .replace(/^NAVO-?/, "");
-  const alnum = cleaned.replace(/[^A-Z0-9]/g, "").slice(0, 6);
-  if (alnum.length !== 6) return "";
-  return `NAVO-${alnum}`;
+    .replace(/\s+/g, "-")
+    .replace(/[^A-Z0-9-]/g, "")
+    .replace(/-+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  if (!cleaned) return "";
+  const alnumCount = cleaned.replace(/-/g, "").length;
+  if (alnumCount < 4 || cleaned.length > 16) return "";
+  return cleaned;
 }
 
 export function normalizeRotaLanguage(lang?: string | null): RotaLanguage {
@@ -265,8 +288,11 @@ export function normalizeRotaLanguage(lang?: string | null): RotaLanguage {
 export function isValidImageUrl(url: unknown): string | null {
   if (typeof url !== "string") return null;
   const trimmed = url.trim();
-  if (!trimmed || trimmed === "null" || trimmed === "undefined") return null;
+  if (!trimmed || trimmed === "null" || trimmed === "undefined" || trimmed === "N/A") return null;
   if (trimmed.startsWith("/") && !trimmed.startsWith("//")) return trimmed;
+  if (/^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+    return trimmed;
+  }
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol === "https:" || parsed.protocol === "http:") {

@@ -18,8 +18,13 @@ export async function GET(request: NextRequest) {
     const supabase = createAdminClient();
 
     const { searchParams } = new URL(request.url);
-    const userIdParam = searchParams.get("user_id");
+    const userIdParam = searchParams.get("user_id")?.trim() || "";
     const verifiedOnly = searchParams.get("verified") === "true";
+    const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+    if (userIdParam && !UUID_REGEX.test(userIdParam)) {
+      return NextResponse.json({ records: [] });
+    }
 
     let query = supabase
       .from("national_id_records")

@@ -23,7 +23,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { FileText, Plus, BookOpen, CheckCircle, Image as ImageIcon, X, Edit, Trash2, Loader2, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Settings, Eye, EyeOff, AlertTriangle, Trophy, Users, Globe, Lock, ArrowUpDown, ArrowLeft, ArrowRight, Database, Flag, Check } from "lucide-react";
+import { FileText, Plus, BookOpen, CheckCircle, Image as ImageIcon, X, Edit, Trash2, Loader2, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Settings, Eye, EyeOff, AlertTriangle, Trophy, Users, Globe, Lock, ArrowUpDown, ArrowLeft, ArrowRight, Database, Flag, Check, Route } from "lucide-react";
 import { Watermark } from "@/components/watermark";
 import { RotaCategoriesManager } from "@/components/admin/rota-categories-manager";
 import { toast } from "sonner";
@@ -972,6 +972,12 @@ function ExamManagementPageContent() {
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" size="sm" asChild>
+              <Link href="/Admin/scenario-puzzles">
+                <Route className="h-4 w-4 text-emerald-500" />
+                <span>Scenario Puzzles</span>
+              </Link>
+            </Button>
             <Button
               type="button"
               variant={showReportsQueue ? "default" : "outline"}

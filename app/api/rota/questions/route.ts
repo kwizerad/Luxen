@@ -3,6 +3,8 @@ import { getAuthUserFromRequest } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { checkRateLimit, extractRequestIp, parseJsonBody } from "@/lib/safe-request";
 import { isAdmin } from "@/lib/permissions";
+import { generateCustomRotaQuestionWithAi } from "@/lib/rota/ai";
+import { isAiConfigured } from "@/lib/ai/gemini-client";
 import {
   createOrEnsureRotaCategory,
   deleteRotaCategory,
@@ -78,6 +80,7 @@ export async function GET(request: NextRequest) {
     enabledRaw.length > 0 ? normalizeEnabledDifficulties(enabledRaw) : undefined;
   const search = searchParams.get("q") || "";
   const mode = searchParams.get("mode") || "bank";
+  const imagesOnly = searchParams.get("imagesOnly") === "true";
   const excludeSet = new Set(
     (searchParams.get("exclude") || "")
       .split(",")
@@ -97,6 +100,38 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ terms });
   }
 
+  if (mode === "ai_custom") {
+    if (!isAiConfigured()) {
+      return NextResponse.json(
+        { error: "Sofia AI requires GEMINI_API_KEY to be configured on the server." },
+        { status: 503 }
+      );
+    }
+    const topic = searchParams.get("topic") || "";
+    const responseType =
+      searchParams.get("responseType") === "open_ended" ? "open_ended" : "mcq";
+    try {
+      const generated = await generateCustomRotaQuestionWithAi({
+        language,
+        category,
+        difficulty,
+        topic,
+        responseType,
+      });
+      return NextResponse.json({ question: generated });
+    } catch (err) {
+      return NextResponse.json(
+        {
+          error:
+            err instanceof Error
+              ? err.message
+              : "Sofia could not generate a question right now.",
+        },
+        { status: 502 }
+      );
+    }
+  }
+
   const questions = await searchRotaQuestionBank(adminClient, {
     language,
     category,
@@ -104,7 +139,8 @@ export async function GET(request: NextRequest) {
     enabledDifficulties,
     useDifficulty,
     search,
-    limit: mode === "random" ? 36 : 24,
+    imagesOnly,
+    limit: mode === "random" ? 36 : 28,
   });
 
   if (mode === "random") {
@@ -123,6 +159,11 @@ export async function GET(request: NextRequest) {
         options: picked.options,
         imageUrl: picked.imageUrl || null,
         svgSignId: picked.svgSignId || null,
+        hasImage: Boolean(
+          picked.imageUrl ||
+            picked.svgSignId ||
+            picked.options.some((o) => Boolean(o.imageUrl))
+        ),
         source: picked.source,
       },
     });
@@ -135,8 +176,14 @@ export async function GET(request: NextRequest) {
       category: q.category,
       difficulty: q.difficulty,
       optionCount: q.options.length,
+      options: q.options,
       imageUrl: q.imageUrl || null,
       svgSignId: q.svgSignId || null,
+      hasImage: Boolean(
+        q.imageUrl ||
+          q.svgSignId ||
+          q.options.some((o) => Boolean(o.imageUrl))
+      ),
       source: q.source,
     })),
   });

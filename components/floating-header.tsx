@@ -246,10 +246,12 @@ export function FloatingHeader({ adminMode = false }: { adminMode?: boolean } = 
         adminSpaView === "exams" ||
         adminSpaView === "questions" ||
         adminSpaView === "retake-requests" ||
+        adminSpaView === "scenario-puzzles" ||
         Boolean(
           activeAdminPath?.startsWith("/Admin/exams") ||
             activeAdminPath?.startsWith("/Admin/questions") ||
-            activeAdminPath?.startsWith("/Admin/retake-requests")
+            activeAdminPath?.startsWith("/Admin/retake-requests") ||
+            activeAdminPath?.startsWith("/Admin/scenario-puzzles")
         ),
     },
     {

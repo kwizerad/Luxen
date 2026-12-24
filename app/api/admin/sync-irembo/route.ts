@@ -1,17 +1,99 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
-  fetchCitizenFullDetails,
   fetchDLInfoByNationalId,
   fetchTheoryExamDLInfo,
   fetchRegistrationCodes,
-  fetchMarksByCode,
+  fetchCodeDetailsDetailed,
+  extractRegistrationCodes,
+  runInBatches,
+  createBaseCitizenProfile,
+  mergeCitizenFromIremboPayload,
+  applyCandidateToProfile,
+  isLikelyPracticalCode,
+  hydrateCitizenFromSavedRecord,
 } from "@/lib/live-exam/irembo";
 import { saveNationalIdRecord } from "@/lib/live-exam/save-record";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { requirePrimaryAdmin } from "@/app/Admin/actions/_shared";
-import type { DLInfoAPIResponse, ExamResultDetails, TheoryExamDLInfoAPIResponse } from "@/lib/live-exam/types";
+import type {
+  DLInfoAPIResponse,
+  ExamResultDetails,
+  TheoryExamDLInfoAPIResponse,
+} from "@/lib/live-exam/types";
 
 export const dynamic = "force-dynamic";
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export interface EndpointDiagnostic {
+  ok: boolean;
+  status: string;
+  responseCode?: string;
+  message?: string;
+  count?: number;
+  failedCount?: number;
+}
+
+function cleanStr(val?: unknown): string {
+  if (val === null || val === undefined) return "";
+  const s = String(val).trim();
+  return s && s !== "N/A" && s.toLowerCase() !== "null" ? s : "";
+}
+
+function classifyUpstreamFailure(
+  responseCode?: string | null,
+  rawMessage?: string | null,
+  kind?: "dl" | "theory" | "exams"
+): { status: string; message: string } {
+  const code = cleanStr(responseCode);
+  const msg = cleanStr(rawMessage);
+
+  if (code === "3527") {
+    return {
+      status: "no_license",
+      message: msg || "No Driving License issued yet on RNP registry (3527).",
+    };
+  }
+  if (code === "10018") {
+    return {
+      status: "service_restricted",
+      message:
+        msg ||
+        "Irembo restricted Theory Exam NIDA pre-fill for this ID (10018) — typically because the candidate already passed or is ineligible to re-register.",
+    };
+  }
+  if (code === "100010") {
+    return {
+      status: "already_licensed",
+      message: msg || "Citizen already holds a driving license (100010).",
+    };
+  }
+  if (code === "3589") {
+    return {
+      status: "already_registered",
+      message:
+        msg ||
+        "Irembo blocked NIDA pre-fill because this ID already has an active exam registration (3589). Dial *909# on MTN/Airtel to check the exam code.",
+    };
+  }
+  if (code === "1306") {
+    return {
+      status: "no_codes",
+      message: msg || "No driving exam registration codes found on Irembo (1306).",
+    };
+  }
+
+  return {
+    status: kind === "exams" ? "no_codes" : "not_found",
+    message:
+      msg ||
+      (kind === "dl"
+        ? "No Driving License record returned by Irembo."
+        : kind === "exams"
+        ? "No driving exam registration codes found on Irembo."
+        : "No Theory Exam NIDA record returned by Irembo."),
+  };
+}
 
 export async function POST(request: NextRequest) {
   try {
@@ -23,9 +105,23 @@ export async function POST(request: NextRequest) {
         { status: 403 }
       );
     }
-    const body = await request.json();
+
+    let body: Record<string, any> = {};
+    try {
+      body = await request.json();
+    } catch {
+      return NextResponse.json(
+        { status: "error", message: "Invalid JSON request body." },
+        { status: 400 }
+      );
+    }
+
     const rawId = body.national_id || body.nationalId;
-    const userId = body.user_id || body.userId;
+    const rawUserId =
+      typeof (body.user_id || body.userId) === "string"
+        ? (body.user_id || body.userId).trim()
+        : "";
+    const validUserId = UUID_REGEX.test(rawUserId) ? rawUserId : undefined;
 
     const cleanId = String(rawId || "").replace(/\D/g, "").slice(0, 16);
     if (!cleanId || cleanId.length !== 16) {
@@ -35,282 +131,344 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 1. Fetch Driving License info, Theory Exam info, and Registration Codes ONCE in parallel
+    // 1. Fetch Driving License info, Theory Exam info, and Registration Codes in parallel with retries
+    let dlErr: string | null = null;
+    let theoryErr: string | null = null;
+    let codesErr: string | null = null;
+    let codesHttpStatus = 0;
+
     const [dlResult, theoryResult, codesResult] = await Promise.allSettled([
-      fetchDLInfoByNationalId(cleanId).catch(() => null),
-      fetchTheoryExamDLInfo(cleanId).catch(() => null),
-      fetchRegistrationCodes(cleanId).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      fetchDLInfoByNationalId(cleanId).catch((err) => {
+        dlErr = err instanceof Error ? err.message : "Failed to reach Irembo DL endpoint";
+        return null;
+      }),
+      fetchTheoryExamDLInfo(cleanId).catch((err) => {
+        theoryErr = err instanceof Error ? err.message : "Failed to reach Irembo Theory Exam endpoint";
+        return null;
+      }),
+      fetchRegistrationCodes(cleanId)
+        .then(async (r) => {
+          codesHttpStatus = r.status;
+          if (!r.ok) {
+            codesErr = `Exam codes request returned HTTP ${r.status}`;
+            return null;
+          }
+          return r.json();
+        })
+        .catch((err) => {
+          codesErr = err instanceof Error ? err.message : "Failed to reach Irembo Exam Codes endpoint";
+          return null;
+        }),
     ]);
 
     const rawDl = dlResult.status === "fulfilled" ? dlResult.value : null;
     const rawTheory = theoryResult.status === "fulfilled" ? theoryResult.value : null;
     const rawCodesData = codesResult.status === "fulfilled" ? codesResult.value : null;
 
-    // Build unified Citizen Profile from the responses without making duplicate network requests
-    const citizenProfile: any = {
-      nationalId: cleanId,
-      firstName: "",
-      lastName: "",
-      fullName: "",
-      dateOfBirth: "",
-      gender: "Other",
-      photoUrl: "",
-      signatureUrl: "",
-      nationality: "Rwandan",
-      hasOfficialRecord: false,
-    };
+    // 2. Build unified Citizen Profile from all reachable live responses (including partial data objects)
+    const citizenProfile = createBaseCitizenProfile(cleanId);
+    const { hasDocument: hasLiveDocFields, hasLicense: hasLiveLicFields } =
+      mergeCitizenFromIremboPayload(citizenProfile, rawDl, rawTheory);
 
-    // Decode gender and birth year embedded in Rwandan National ID
-    if (cleanId.length === 16) {
-      const yearStr = cleanId.substring(1, 5);
-      const genderDigit = cleanId.substring(5, 6);
-      if (!isNaN(Number(yearStr)) && Number(yearStr) >= 1900 && Number(yearStr) <= 2026) {
-        citizenProfile.embeddedBirthYear = yearStr;
-      }
-      if (genderDigit === "8") citizenProfile.gender = "Male";
-      else if (genderDigit === "7") citizenProfile.gender = "Female";
-    }
+    const hasLiveDlPayload = Boolean(rawDl?.data && (rawDl.data.document || rawDl.data.license));
+    const hasLiveTheoryPayload = Boolean(rawTheory?.data && rawTheory.data.document);
 
-    // Populate from Driving License data if available
-    if (rawDl?.status && rawDl.data) {
-      const doc = rawDl.data.document;
-      const lic = rawDl.data.license;
-      if (doc) {
-        if (doc.firstName) citizenProfile.firstName = doc.firstName;
-        if (doc.lastName) citizenProfile.lastName = doc.lastName;
-        if (doc.names && !citizenProfile.firstName && !citizenProfile.lastName) {
-          const parts = doc.names.trim().split(/\s+/);
-          citizenProfile.firstName = parts[0] || "";
-          citizenProfile.lastName = parts.slice(1).join(" ") || "";
+    const dlDiag: EndpointDiagnostic = hasLiveDlPayload
+      ? {
+          ok: true,
+          status: "found",
+          responseCode: cleanStr(rawDl?.responseCode) || undefined,
+          message: cleanStr(rawDl?.message) || "Driving license & NIDA record retrieved.",
         }
-        if (doc.dateOfBirth) citizenProfile.dateOfBirth = doc.dateOfBirth;
-        if (doc.sex) citizenProfile.gender = doc.sex === "male" ? "Male" : doc.sex === "female" ? "Female" : doc.sex;
-        if (doc.civilStatus) citizenProfile.civilStatus = doc.civilStatus;
-        if (doc.spouse) citizenProfile.spouse = doc.spouse;
-        if (doc.nationality) citizenProfile.nationality = doc.nationality === "RW" ? "Rwandan" : doc.nationality;
-        if (doc.fatherNames) citizenProfile.fatherNames = doc.fatherNames;
-        if (doc.motherNames) citizenProfile.motherNames = doc.motherNames;
-        if (doc.placeOfBirth) citizenProfile.placeOfBirth = doc.placeOfBirth;
-        if (doc.placeOfIssue) citizenProfile.placeOfIssue = doc.placeOfIssue;
-        if (doc.province) citizenProfile.province = doc.province;
-        if (doc.district) citizenProfile.district = doc.district;
-        if (doc.sector) citizenProfile.sector = doc.sector;
-        if (doc.cell) citizenProfile.cell = doc.cell;
-        if (doc.village) citizenProfile.village = doc.village;
-        if (doc.photo) citizenProfile.photoUrl = `data:image/jpeg;base64,${doc.photo}`;
-        if (doc.signature) citizenProfile.signatureUrl = `data:image/jpeg;base64,${doc.signature}`;
-        citizenProfile.hasOfficialRecord = true;
-      }
-      if (lic) {
-        if (!citizenProfile.firstName && lic.firstName) citizenProfile.firstName = lic.firstName;
-        if (!citizenProfile.lastName && lic.lastName) citizenProfile.lastName = lic.lastName;
-        if (!citizenProfile.dateOfBirth && lic.dob) citizenProfile.dateOfBirth = lic.dob;
-        if (lic.licenseNumber) citizenProfile.licenseNumber = lic.licenseNumber;
-        if (lic.vehicleClass) citizenProfile.vehicleClass = lic.vehicleClass;
-        if (lic.status) citizenProfile.licenseStatus = lic.status;
-        if (lic.dateOfIssue) citizenProfile.dateOfIssue = lic.dateOfIssue;
-        if (lic.expiryDate) citizenProfile.dateOfExpiry = lic.expiryDate;
-        citizenProfile.hasOfficialRecord = true;
-      }
-    }
+      : dlErr
+      ? { ok: false, status: "error", message: dlErr }
+      : {
+          ok: false,
+          responseCode: cleanStr(rawDl?.responseCode) || undefined,
+          ...classifyUpstreamFailure(rawDl?.responseCode, rawDl?.message, "dl"),
+        };
 
-    // Populate from Theory Exam DL data if available
-    if (rawTheory?.status && rawTheory.data?.document) {
-      const doc = rawTheory.data.document;
-      if (!citizenProfile.firstName && doc.firstName) citizenProfile.firstName = doc.firstName;
-      if (!citizenProfile.lastName && doc.lastName) citizenProfile.lastName = doc.lastName;
-      if (!citizenProfile.dateOfBirth && doc.dateOfBirth) citizenProfile.dateOfBirth = doc.dateOfBirth;
-      if (doc.sex && (!citizenProfile.gender || citizenProfile.gender === "Other")) {
-        citizenProfile.gender = doc.sex === "male" ? "Male" : doc.sex === "female" ? "Female" : doc.sex;
-      }
-      if (!citizenProfile.civilStatus && doc.civilStatus) citizenProfile.civilStatus = doc.civilStatus;
-      if (!citizenProfile.spouse && doc.spouse) citizenProfile.spouse = doc.spouse;
-      if (!citizenProfile.nationality && doc.nationality) citizenProfile.nationality = doc.nationality === "RW" ? "Rwandan" : doc.nationality;
-      if (!citizenProfile.fatherNames && doc.fatherNames) citizenProfile.fatherNames = doc.fatherNames;
-      if (!citizenProfile.motherNames && doc.motherNames) citizenProfile.motherNames = doc.motherNames;
-      if (!citizenProfile.placeOfBirth && doc.placeOfBirth) citizenProfile.placeOfBirth = doc.placeOfBirth;
-      if (!citizenProfile.placeOfIssue && doc.placeOfIssue) citizenProfile.placeOfIssue = doc.placeOfIssue;
-      if (!citizenProfile.province && doc.province) citizenProfile.province = doc.province;
-      if (!citizenProfile.district && doc.district) citizenProfile.district = doc.district;
-      if (!citizenProfile.sector && doc.sector) citizenProfile.sector = doc.sector;
-      if (!citizenProfile.cell && doc.cell) citizenProfile.cell = doc.cell;
-      if (!citizenProfile.village && doc.village) citizenProfile.village = doc.village;
-      if (!citizenProfile.photoUrl && doc.photo) citizenProfile.photoUrl = `data:image/jpeg;base64,${doc.photo}`;
-      if (!citizenProfile.signatureUrl && doc.signature) citizenProfile.signatureUrl = `data:image/jpeg;base64,${doc.signature}`;
-      citizenProfile.hasOfficialRecord = true;
-    }
+    const theoryDiag: EndpointDiagnostic = hasLiveTheoryPayload
+      ? {
+          ok: true,
+          status: "found",
+          responseCode: cleanStr(rawTheory?.responseCode) || undefined,
+          message: cleanStr(rawTheory?.message) || "Theory exam NIDA record retrieved.",
+        }
+      : theoryErr
+      ? { ok: false, status: "error", message: theoryErr }
+      : {
+          ok: false,
+          responseCode: cleanStr(rawTheory?.responseCode) || undefined,
+          ...classifyUpstreamFailure(rawTheory?.responseCode, rawTheory?.message, "theory"),
+        };
 
-    // Fallback date of birth to embedded birth year only if official record exists
-    if (!citizenProfile.dateOfBirth && citizenProfile.embeddedBirthYear && citizenProfile.hasOfficialRecord) {
-      citizenProfile.dateOfBirth = citizenProfile.embeddedBirthYear;
-    }
-    const nameParts = [citizenProfile.firstName, citizenProfile.middleName, citizenProfile.lastName]
-      .map((s: any) => (s || "").trim())
-      .filter(Boolean);
-    citizenProfile.fullName = nameParts.join(" ");
-
-    // Process Driving License data
+    // Process Driving License response object
     let dlInfo: DLInfoAPIResponse | null = null;
-    if (rawDl?.status && rawDl.data) {
+    if (hasLiveDlPayload && rawDl?.data) {
+      const cats = Array.isArray(rawDl.data.categoriesAllowed) ? rawDl.data.categoriesAllowed : [];
       dlInfo = {
         status: "success",
         license: rawDl.data.license,
         document: rawDl.data.document,
-        categoriesAllowed: rawDl.data.categoriesAllowed || [],
-        categoryCount: rawDl.data.categoriesAllowed?.length || 0,
+        categoriesAllowed: cats,
+        categoryCount: cats.length,
       };
     }
 
-    // Process Theory Exam info
+    // Process Theory Exam info object
     let theoryExamInfo: TheoryExamDLInfoAPIResponse | null = null;
-    if (rawTheory?.status && rawTheory.data) {
+    if (hasLiveTheoryPayload && rawTheory?.data) {
+      const cats = Array.isArray(rawTheory.data.categoriesAllowed) ? rawTheory.data.categoriesAllowed : [];
       theoryExamInfo = {
         status: "success",
         document: rawTheory.data.document,
-        categoriesAllowed: rawTheory.data.categoriesAllowed || [],
-        hasCategories: (rawTheory.data.categoriesAllowed?.length || 0) > 0,
+        categoriesAllowed: cats,
+        hasCategories: cats.length > 0,
       };
     }
 
-    // Process Exam Codes and results
+    // 3. Process deduplicated Exam Codes in small batches to avoid upstream rate limiting
     const practicalCodes: string[] = [];
     const theoryCodes: string[] = [];
     const examResults: Record<string, ExamResultDetails> = {};
-
-    const rawCodes: string[] = Array.isArray(rawCodesData?.data?.registrationCodes)
-      ? rawCodesData.data.registrationCodes
-      : [];
+    const rawCodes = extractRegistrationCodes(rawCodesData);
+    let failedCodeCount = 0;
 
     if (rawCodes.length > 0) {
-      await Promise.all(
-        rawCodes.map(async (code) => {
-          try {
-            const marksRes = await fetchMarksByCode(code);
-            if (marksRes.ok) {
-              const detailData = await marksRes.json();
-              if (detailData?.status && detailData?.data) {
-                const reg = detailData.data.dlExamRegistration;
-                if (reg) {
-                  const schedule = reg.dlExamSchedule || {};
-                  const exam = reg.dlExamination || {};
-                  const candidate = reg.dlExamCandidate || {};
-                  const examType = schedule.examType || "UNKNOWN";
-                  const isPractical = examType === "PRACTICAL";
-                  const isTheory = examType === "THEORY";
+      citizenProfile.hasOfficialRecord = true;
+      const outcomes = await runInBatches(rawCodes, 3, (code) =>
+        fetchCodeDetailsDetailed(code)
+      );
 
-                  if (isPractical) {
-                    if (!practicalCodes.includes(code)) practicalCodes.push(code);
-                  } else {
-                    if (!theoryCodes.includes(code)) theoryCodes.push(code);
-                  }
+      for (const outcome of outcomes) {
+        const { details } = outcome;
+        const code = details.registrationCode;
 
-                  const candFirst = candidate.firstName || "";
-                  const candLast = candidate.lastName || "";
+        if (outcome.candidate) {
+          applyCandidateToProfile(citizenProfile, outcome.candidate);
+        }
 
-                  if (citizenProfile) {
-                    if (candFirst && !citizenProfile.firstName) citizenProfile.firstName = candFirst;
-                    if (candLast && !citizenProfile.lastName) citizenProfile.lastName = candLast;
-                    if (!citizenProfile.fullName && (candFirst || candLast)) {
-                      citizenProfile.fullName = `${candFirst} ${candLast}`.trim();
-                    }
-                    if (candidate.dob && !citizenProfile.dateOfBirth) citizenProfile.dateOfBirth = candidate.dob;
-                    citizenProfile.hasOfficialRecord = true;
-                  }
+        if (!outcome.fetched) {
+          failedCodeCount += 1;
+          const likelyPractical = isLikelyPracticalCode(code);
+          details.status = "FETCH_FAILED";
+          details.examType = likelyPractical ? "Practical (Retry Needed)" : "Theory (Retry Needed)";
+          details.examTypeRaw = "UNAVAILABLE";
+          details.isPractical = likelyPractical;
+          details.isTheory = !likelyPractical;
+          details.grade = "PENDING";
+          details.examDate = "Could not reach Irembo";
+          details.testCenter = outcome.error || "Temporary upstream error";
+        }
 
-                  examResults[code] = {
-                    registrationCode: code,
-                    status: reg.status || "COMPLETED",
-                    examType: isPractical ? "Practical" : isTheory ? "Theory" : examType,
-                    examTypeRaw: examType,
-                    isPractical,
-                    isTheory,
-                    licenseCategory: schedule.licenseCategoryName || "N/A",
-                    examDate: schedule.examStartDate || schedule.examEndDate || "N/A",
-                    testCenter: schedule.examCenters?.[0]?.name || schedule.examCenters?.[0]?.locationName || "N/A",
-                    marksObtained: exam.gainedMark || 0,
-                    totalMarks: exam.totalMark || 20,
-                    passMark: exam.passMark || 20,
-                    passed: exam.grade === "PASS" || (exam.gainedMark || 0) >= (exam.passMark || 20),
-                    grade: exam.grade || (exam.gainedMark >= 20 ? "PASS" : "FAIL"),
-                    candidateName: `${candFirst} ${candLast}`.trim() || citizenProfile?.fullName || "N/A",
-                    nationalId: cleanId,
-                  };
-                }
-              } else {
-                // Exam code exists on Irembo but marks are awaiting police approval or exam is upcoming
-                const typeMatch = String(code || "").trim().toUpperCase().match(/^[A-Z]{3}(\d{2})/);
-                const isPracticalCode = typeMatch ? typeMatch[1] === "01" : /^\d+[A-Za-z]+\d*$/.test(String(code || "").trim());
-                if (isPracticalCode) {
-                  if (!practicalCodes.includes(code)) practicalCodes.push(code);
-                } else {
-                  if (!theoryCodes.includes(code)) theoryCodes.push(code);
-                }
+        if (details.isPractical) {
+          if (!practicalCodes.includes(code)) practicalCodes.push(code);
+        } else {
+          if (!theoryCodes.includes(code)) theoryCodes.push(code);
+        }
 
-                examResults[code] = {
-                  registrationCode: code,
-                  status: "PENDING_APPROVAL",
-                  examType: isPracticalCode ? "Practical (Registered)" : "Theory (Registered)",
-                  examTypeRaw: "PENDING",
-                  isPractical: isPracticalCode,
-                  isTheory: !isPracticalCode,
-                  licenseCategory: "—",
-                  examDate: "Scheduled",
-                  testCenter: "RNP Examination Center",
-                  marksObtained: 0,
-                  totalMarks: 20,
-                  passMark: 12,
-                  passed: false,
-                  grade: "PENDING",
-                  candidateName: citizenProfile?.fullName || "Candidate",
-                  nationalId: cleanId,
-                };
-              }
-            } else {
-              if (!theoryCodes.includes(code)) theoryCodes.push(code);
-            }
-          } catch {
-            if (!theoryCodes.includes(code)) theoryCodes.push(code);
+        examResults[code] = details;
+      }
+    }
+
+    const examsDiag: EndpointDiagnostic =
+      rawCodes.length > 0
+        ? {
+            ok: true,
+            status: failedCodeCount > 0 ? "partial" : "found",
+            count: rawCodes.length,
+            failedCount: failedCodeCount,
+            responseCode: cleanStr(rawCodesData?.responseCode) || undefined,
+            message:
+              failedCodeCount > 0
+                ? `Found ${rawCodes.length} exam code(s); ${failedCodeCount} could not be fetched from Irembo — retry to load missing scores.`
+                : cleanStr(rawCodesData?.message) || `Found ${rawCodes.length} exam registration code(s).`,
           }
-        })
+        : codesErr && codesHttpStatus !== 404 && codesHttpStatus !== 400
+        ? { ok: false, status: "error", count: 0, message: codesErr }
+        : {
+            ok: false,
+            count: 0,
+            responseCode: cleanStr(rawCodesData?.responseCode) || undefined,
+            ...classifyUpstreamFailure(rawCodesData?.responseCode, rawCodesData?.message, "exams"),
+          };
+
+    // 4. Hydrate missing fields from saved Supabase records (national_id_records & user_profiles)
+    //    so previously saved NIDA / license data is never lost when Irembo gates pre-fill endpoints.
+    const supabase = createAdminClient();
+    let existingDbRecord: Record<string, any> | null = null;
+    let matchedUserProfile: Record<string, any> | null = null;
+    let cachedFieldsRestored = false;
+
+    try {
+      const [{ data: nidRow }, { data: userRows }] = await Promise.all([
+        supabase
+          .from("national_id_records")
+          .select("*")
+          .eq("national_id", cleanId)
+          .maybeSingle(),
+        validUserId
+          ? supabase
+              .from("user_profiles")
+              .select("*")
+              .or(`id.eq.${validUserId},national_id.eq.${cleanId},email.eq.${cleanId}@nid.rw`)
+              .limit(2)
+          : supabase
+              .from("user_profiles")
+              .select("*")
+              .or(`national_id.eq.${cleanId},email.eq.${cleanId}@nid.rw`)
+              .limit(2),
+      ]);
+
+      existingDbRecord = nidRow || null;
+      if (Array.isArray(userRows) && userRows.length > 0) {
+        matchedUserProfile =
+          userRows.find((u) => validUserId && u.id === validUserId) || userRows[0] || null;
+      }
+
+      cachedFieldsRestored = hydrateCitizenFromSavedRecord(
+        citizenProfile,
+        existingDbRecord,
+        matchedUserProfile
+      );
+
+      // If live DL lookup was gated but DB holds saved license details, surface them on dlInfo
+      if (!dlInfo && cleanStr(citizenProfile.licenseNumber)) {
+        dlInfo = {
+          status: "success",
+          license: {
+            licenseNumber: citizenProfile.licenseNumber || "",
+            vehicleClass: citizenProfile.vehicleClass || "",
+            status: citizenProfile.licenseStatus || "",
+            placeOfIssue: citizenProfile.placeOfIssue || "",
+            dateOfIssue: citizenProfile.dateOfIssue || "",
+            expiryDate: citizenProfile.dateOfExpiry || "",
+          },
+          categoriesAllowed: [],
+          categoryCount: 0,
+        };
+      }
+    } catch (hydrateErr) {
+      console.warn("DB hydration warning in sync-irembo:", hydrateErr);
+    }
+
+    // Construct combined full name & fallback DOB year only if an official record exists
+    const nameParts = [citizenProfile.firstName, citizenProfile.middleName, citizenProfile.lastName]
+      .map((s) => cleanStr(s))
+      .filter(Boolean);
+    if (nameParts.length > 0) {
+      citizenProfile.fullName = nameParts.join(" ");
+    }
+    if (!cleanStr(citizenProfile.dateOfBirth) && citizenProfile.embeddedBirthYear && citizenProfile.hasOfficialRecord) {
+      citizenProfile.dateOfBirth = citizenProfile.embeddedBirthYear;
+    }
+
+    const hasLiveDocument = Boolean(hasLiveDocFields || hasLiveLicFields || dlDiag.ok || theoryDiag.ok);
+    const hasLiveExams = examsDiag.ok;
+    const hasAnyDbInfo = Boolean(
+      existingDbRecord || matchedUserProfile || cleanStr(citizenProfile.fullName)
+    );
+
+    const syncQuality: "full" | "partial" | "cached" | "none" = hasLiveDocument
+      ? "full"
+      : hasLiveExams
+      ? "partial"
+      : hasAnyDbInfo
+      ? "cached"
+      : "none";
+
+    const allEndpointsErrored =
+      dlDiag.status === "error" && theoryDiag.status === "error" && examsDiag.status === "error";
+
+    if (syncQuality === "none" && allEndpointsErrored) {
+      return NextResponse.json(
+        {
+          status: "error",
+          syncQuality: "none",
+          message:
+            dlDiag.message ||
+            theoryDiag.message ||
+            examsDiag.message ||
+            "Unable to reach Irembo API endpoints right now.",
+          national_id: cleanId,
+          iremboDiagnostics: {
+            dl: dlDiag,
+            theory: theoryDiag,
+            exams: examsDiag,
+            cachedFieldsRestored: false,
+            summary:
+              "All Irembo API endpoints failed or timed out while querying this National ID.",
+          },
+        },
+        { status: 502 }
       );
     }
 
-    // 2. Persist updated record into Supabase safely (non-blocking)
+    // Build clear human-readable explanation for why NIDA/DL document fields may be absent
+    let diagnosticSummary = "Full NIDA & Police driving records retrieved live from Irembo.";
+    if (!hasLiveDocument) {
+      const reasons: string[] = [];
+      if (dlDiag.status === "no_license") {
+        reasons.push("No Driving License issued yet on RNP registry (code 3527)");
+      } else if (dlDiag.status === "already_registered") {
+        reasons.push("Active exam registration blocks DL pre-fill (code 3589)");
+      } else if (dlDiag.message) {
+        reasons.push(`Driving License lookup: ${dlDiag.message}`);
+      }
+      if (theoryDiag.status === "service_restricted") {
+        reasons.push(
+          "Theory Exam NIDA pre-fill blocked by Irembo eligibility rules (code 10018 — candidate already passed Theory or is ineligible for new Theory registration)"
+        );
+      } else if (theoryDiag.status === "already_registered") {
+        reasons.push("Active exam registration blocks Theory NIDA pre-fill (code 3589)");
+      } else if (theoryDiag.message) {
+        reasons.push(`Theory Exam NIDA lookup: ${theoryDiag.message}`);
+      }
+
+      if (hasLiveExams) {
+        diagnosticSummary = `Retrieved ${rawCodes.length} exam registration code(s) live from Irembo${
+          failedCodeCount > 0 ? ` (${failedCodeCount} score lookup(s) timed out — retry to fetch)` : ""
+        }, but official photo, signature, parents, and NIDA document fields were not returned because: ${reasons.join("; ")}.`;
+      } else if (cachedFieldsRestored) {
+        diagnosticSummary = `Live NIDA document lookup returned restricted/empty (${reasons.join("; ")}); restored previously saved profile fields from database.`;
+      } else {
+        diagnosticSummary = `No live NIDA/DL document returned by Irembo (${reasons.join("; ")}).`;
+      }
+    } else if (failedCodeCount > 0) {
+      diagnosticSummary = `NIDA & Police profile retrieved live from Irembo. ${failedCodeCount} of ${rawCodes.length} exam score lookup(s) timed out — click Update from Irembo to retry.`;
+    }
+
+    // 5. Persist updated record into Supabase safely
     const now = new Date().toISOString();
+    const shouldMarkVerified =
+      citizenProfile.hasOfficialRecord ||
+      Boolean(
+        existingDbRecord?.verified ||
+          existingDbRecord?.is_verified ||
+          existingDbRecord?.verified_user_id
+      );
+
     try {
-      await saveNationalIdRecord(cleanId, userId, {
-        isVerified: true,
-        userName: citizenProfile?.fullName || undefined,
+      await saveNationalIdRecord(cleanId, validUserId, {
+        isVerified: shouldMarkVerified,
+        userName: citizenProfile.fullName || undefined,
         citizen: citizenProfile,
       });
 
-      const supabase = createAdminClient();
-
-      // Determine target user id
-      let targetUserId = userId;
-      if (!targetUserId || String(targetUserId).startsWith("manual-") || String(targetUserId).startsWith("national-id-") || String(targetUserId).startsWith("user-")) {
-        // Try finding user by national_id or nid email
-        const { data: matchedProfile } = await supabase
-          .from("user_profiles")
-          .select("id, role, email")
-          .or(`national_id.eq.${cleanId},email.eq.${cleanId}@nid.rw`)
-          .limit(1)
-          .maybeSingle();
-
-        if (matchedProfile?.id) {
-          const isTargetAdmin =
-            matchedProfile.role === "Admin" ||
-            matchedProfile.role === "admin" ||
-            matchedProfile.email === "navo@admin.jn";
-          if (!isTargetAdmin) {
-            targetUserId = matchedProfile.id;
-          }
+      let targetUserId = validUserId;
+      if (!targetUserId && matchedUserProfile?.id) {
+        const isTargetAdmin =
+          matchedUserProfile.role === "Admin" ||
+          matchedUserProfile.role === "admin" ||
+          matchedUserProfile.email === "navo@admin.jn";
+        if (!isTargetAdmin) {
+          targetUserId = matchedUserProfile.id;
         }
       }
 
-      // Check if targetUserId is an admin
       let isTargetAdmin = false;
-      if (targetUserId && !String(targetUserId).startsWith("manual-") && !String(targetUserId).startsWith("national-id-") && !String(targetUserId).startsWith("user-")) {
+      if (targetUserId) {
         const { data: checkTarget } = await supabase
           .from("user_profiles")
           .select("role, email")
@@ -325,60 +483,31 @@ export async function POST(request: NextRequest) {
         }
       }
 
-      // If a real student user account is linked or found, synchronize official details to user_profiles
-      if (!isTargetAdmin && targetUserId && !String(targetUserId).startsWith("manual-") && !String(targetUserId).startsWith("national-id-") && !String(targetUserId).startsWith("user-")) {
+      if (!isTargetAdmin && targetUserId) {
         const updateFields: Record<string, any> = {
           national_id: cleanId,
           updated_at: now,
         };
 
-        const resolvedFullName =
-          citizenProfile?.fullName ||
-          (rawDl?.data?.document?.firstName && rawDl?.data?.document?.lastName
-            ? `${rawDl.data.document.firstName} ${rawDl.data.document.lastName}`.trim()
-            : null) ||
-          (rawTheory?.data?.document?.firstName && rawTheory?.data?.document?.lastName
-            ? `${rawTheory.data.document.firstName} ${rawTheory.data.document.lastName}`.trim()
-            : null) ||
-          rawDl?.data?.document?.names ||
-          undefined;
-
-        const resolvedFirstName =
-          citizenProfile?.firstName ||
-          rawDl?.data?.document?.firstName ||
-          rawTheory?.data?.document?.firstName ||
-          undefined;
-
-        const resolvedLastName =
-          citizenProfile?.lastName ||
-          rawDl?.data?.document?.lastName ||
-          rawTheory?.data?.document?.lastName ||
-          undefined;
-
-        const resolvedDob =
-          citizenProfile?.dateOfBirth ||
-          rawDl?.data?.document?.dateOfBirth ||
-          rawTheory?.data?.document?.dateOfBirth ||
-          undefined;
-
+        const resolvedFullName = cleanStr(citizenProfile.fullName);
+        const resolvedFirstName = cleanStr(citizenProfile.firstName);
+        const resolvedLastName = cleanStr(citizenProfile.lastName);
+        const resolvedDob = cleanStr(citizenProfile.dateOfBirth);
         const resolvedGender =
-          (citizenProfile?.gender && citizenProfile.gender !== "Other" ? citizenProfile.gender : null) ||
-          rawDl?.data?.document?.sex ||
-          rawTheory?.data?.document?.sex ||
-          undefined;
-
-        const resolvedNationality =
-          citizenProfile?.nationality ||
-          rawDl?.data?.document?.nationality ||
-          rawTheory?.data?.document?.nationality ||
-          undefined;
+          citizenProfile.gender && citizenProfile.gender !== "Other" ? citizenProfile.gender : "";
+        const resolvedNationality = cleanStr(citizenProfile.nationality);
 
         if (resolvedFullName) updateFields.full_name = resolvedFullName;
         if (resolvedFirstName) updateFields.first_name = resolvedFirstName;
         if (resolvedLastName) updateFields.last_name = resolvedLastName;
-        if (resolvedDob) updateFields.birthdate = resolvedDob;
+        if (resolvedDob && /^\d{4}-\d{2}-\d{2}$/.test(resolvedDob)) {
+          updateFields.birthdate = resolvedDob;
+        }
         if (resolvedGender) updateFields.gender = resolvedGender;
         if (resolvedNationality) updateFields.nationality = resolvedNationality;
+        if (cleanStr(citizenProfile.photoUrl) && !matchedUserProfile?.avatar_url) {
+          updateFields.avatar_url = citizenProfile.photoUrl;
+        }
 
         await supabase
           .from("user_profiles")
@@ -389,20 +518,31 @@ export async function POST(request: NextRequest) {
       console.warn("Supabase persistence warning in sync-irembo:", dbError);
     }
 
-    return NextResponse.json({
-      status: "success",
-      message: "Data successfully synchronized from Irembo API.",
-      national_id: cleanId,
-      citizenProfile,
-      dlInfo,
-      theoryExamInfo,
-      examCodes: {
-        practical: practicalCodes,
-        theory: theoryCodes,
+    return NextResponse.json(
+      {
+        status: "success",
+        syncQuality,
+        message: diagnosticSummary,
+        national_id: cleanId,
+        citizenProfile,
+        dlInfo,
+        theoryExamInfo,
+        examCodes: {
+          practical: practicalCodes,
+          theory: theoryCodes,
+        },
+        examResults,
+        iremboDiagnostics: {
+          dl: dlDiag,
+          theory: theoryDiag,
+          exams: examsDiag,
+          cachedFieldsRestored,
+          summary: diagnosticSummary,
+        },
+        lastSyncedAt: now,
       },
-      examResults,
-      lastSyncedAt: now,
-    });
+      { headers: { "Cache-Control": "no-store, max-age=0" } }
+    );
   } catch (error) {
     const msg = error instanceof Error ? error.message : "Failed to sync data from Irembo API.";
     return NextResponse.json({ status: "error", message: msg }, { status: 500 });
