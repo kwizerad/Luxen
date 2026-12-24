@@ -262,8 +262,13 @@ export async function POST(request: NextRequest) {
     const codeDetails = codeOutcomes.map((o) => o.details);
 
     for (const outcome of codeOutcomes) {
-      if (outcome.candidate) {
-        applyCandidateToProfile(citizenProfile, outcome.candidate);
+      if (outcome.candidate || outcome.document || outcome.license) {
+        applyCandidateToProfile(
+          citizenProfile,
+          outcome.candidate,
+          outcome.document,
+          outcome.license
+        );
       }
     }
     citizenProfile.fullName = [

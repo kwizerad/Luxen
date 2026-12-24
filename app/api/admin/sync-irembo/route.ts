@@ -245,8 +245,13 @@ export async function POST(request: NextRequest) {
         const { details } = outcome;
         const code = details.registrationCode;
 
-        if (outcome.candidate) {
-          applyCandidateToProfile(citizenProfile, outcome.candidate);
+        if (outcome.candidate || outcome.document || outcome.license) {
+          applyCandidateToProfile(
+            citizenProfile,
+            outcome.candidate,
+            outcome.document,
+            outcome.license
+          );
         }
 
         if (!outcome.fetched) {

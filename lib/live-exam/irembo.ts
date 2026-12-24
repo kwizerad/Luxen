@@ -263,6 +263,8 @@ export interface CodeDetailFetchOutcome {
   responseCode?: string;
   message?: string;
   candidate?: Record<string, any> | null;
+  document?: Record<string, any> | null;
+  license?: Record<string, any> | null;
   error?: string;
   fromCache?: boolean;
 }
@@ -365,10 +367,14 @@ export async function fetchCodeDetailsDetailed(
         responseCode: cleanStr(detailData?.responseCode) || undefined,
         message: cleanStr(detailData?.message) || undefined,
         candidate,
+        document: detailData?.data?.document || reg?.document || null,
+        license: detailData?.data?.license || reg?.license || null,
       };
     }
 
-    // Valid HTTP response, but no nested dlExamRegistration object (e.g. pending/unscheduled)
+    // Valid HTTP response, but no nested dlExamRegistration object (check if doc/license/candidate still present)
+    const fallbackDoc = detailData?.data?.document || null;
+    const fallbackLic = detailData?.data?.license || null;
     const likelyPractical = isLikelyPracticalCode(cleanCode);
     details.status = "PENDING_APPROVAL";
     details.examType = likelyPractical ? "Practical (Registered)" : "Theory (Registered)";
@@ -387,6 +393,8 @@ export async function fetchCodeDetailsDetailed(
       hasRegistration: false,
       responseCode: cleanStr(detailData?.responseCode) || undefined,
       message: cleanStr(detailData?.message) || undefined,
+      document: fallbackDoc,
+      license: fallbackLic,
     };
   } catch (err) {
     const cached = getCachedResult(cleanCode);
@@ -763,46 +771,61 @@ function applyLicenseToProfile(
 
 export function applyCandidateToProfile(
   profile: CitizenFullProfile,
-  cand?: Record<string, any> | null
+  cand?: Record<string, any> | null,
+  extraDoc?: Record<string, any> | null,
+  extraLic?: Record<string, any> | null
 ): boolean {
-  if (!cand || typeof cand !== "object") return false;
   let applied = false;
 
-  const first = cleanStr(cand.firstName);
-  const middle = cleanStr(cand.middleName);
-  const last = cleanStr(cand.lastName);
-  if (first && !cleanStr(profile.firstName)) {
-    profile.firstName = first;
+  if (extraDoc && applyDocumentToProfile(profile, extraDoc)) {
     applied = true;
   }
-  if (middle && !cleanStr(profile.middleName)) {
-    profile.middleName = middle;
+  if (extraLic && applyLicenseToProfile(profile, extraLic)) {
     applied = true;
   }
-  if (last && !cleanStr(profile.lastName)) {
-    profile.lastName = last;
-    applied = true;
-  }
-  if (!cleanStr(profile.firstName) && !cleanStr(profile.lastName) && (cand.names || cand.fullName)) {
-    const split = splitCombinedName(cand.names || cand.fullName);
-    if (split.firstName) {
-      profile.firstName = split.firstName;
+
+  if (cand && typeof cand === "object") {
+    // Also copy any standard NIDA document fields (photo, signature, parents, address, etc.) if present on candidate
+    if (applyDocumentToProfile(profile, cand)) {
       applied = true;
     }
-    if (split.lastName) {
-      profile.lastName = split.lastName;
+
+    const first = cleanStr(cand.firstName);
+    const middle = cleanStr(cand.middleName);
+    const last = cleanStr(cand.lastName);
+    if (first && !cleanStr(profile.firstName)) {
+      profile.firstName = first;
       applied = true;
     }
-  }
-  const dob = cleanStr(cand.dob || cand.dateOfBirth);
-  if (dob && (!cleanStr(profile.dateOfBirth) || (/^\d{4}$/.test(cleanStr(profile.dateOfBirth)) && dob.length > 4))) {
-    profile.dateOfBirth = dob;
-    applied = true;
-  }
-  const gender = normalizeGender(cand.sex || cand.gender);
-  if (gender && (!profile.gender || profile.gender === "Other")) {
-    profile.gender = gender;
-    applied = true;
+    if (middle && !cleanStr(profile.middleName)) {
+      profile.middleName = middle;
+      applied = true;
+    }
+    if (last && !cleanStr(profile.lastName)) {
+      profile.lastName = last;
+      applied = true;
+    }
+    if (!cleanStr(profile.firstName) && !cleanStr(profile.lastName) && (cand.names || cand.fullName)) {
+      const split = splitCombinedName(cand.names || cand.fullName);
+      if (split.firstName) {
+        profile.firstName = split.firstName;
+        applied = true;
+      }
+      if (split.lastName) {
+        profile.lastName = split.lastName;
+        applied = true;
+      }
+    }
+    const dob = cleanStr(cand.dob || cand.dateOfBirth);
+    if (dob && (!cleanStr(profile.dateOfBirth) || (/^\d{4}$/.test(cleanStr(profile.dateOfBirth)) && dob.length > 4))) {
+      profile.dateOfBirth = dob;
+      applied = true;
+    }
+    const gender = normalizeGender(cand.sex || cand.gender);
+    if (gender && (!profile.gender || profile.gender === "Other")) {
+      profile.gender = gender;
+      applied = true;
+    }
   }
 
   if (applied) profile.hasOfficialRecord = true;
@@ -1002,14 +1025,15 @@ export async function fetchCitizenFullDetails(
         fetchCodeDetailsDetailed(code)
       );
       for (const outcome of outcomes) {
-        if (outcome.candidate) {
-          applyCandidateToProfile(profile, outcome.candidate);
+        if (outcome.candidate || outcome.document || outcome.license) {
+          applyCandidateToProfile(profile, outcome.candidate, outcome.document, outcome.license);
         }
         if (
           cleanStr(profile.firstName) &&
           cleanStr(profile.lastName) &&
           cleanStr(profile.dateOfBirth) &&
-          !/^\d{4}$/.test(cleanStr(profile.dateOfBirth))
+          !/^\d{4}$/.test(cleanStr(profile.dateOfBirth)) &&
+          cleanStr(profile.photoUrl)
         ) {
           break;
         }

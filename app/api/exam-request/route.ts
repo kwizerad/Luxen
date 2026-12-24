@@ -143,10 +143,15 @@ export async function POST(request: NextRequest) {
               fetchCodeDetailsDetailed(code)
             );
             for (const outcome of outcomes) {
-              if (outcome.candidate) {
-                applyCandidateToProfile(citizenProfile, outcome.candidate);
+              if (outcome.candidate || outcome.document || outcome.license) {
+                applyCandidateToProfile(
+                  citizenProfile,
+                  outcome.candidate,
+                  outcome.document,
+                  outcome.license
+                );
               }
-              if (citizenProfile.firstName && citizenProfile.lastName) break;
+              if (citizenProfile.firstName && citizenProfile.lastName && citizenProfile.photoUrl) break;
             }
             citizenProfile.fullName = [
               citizenProfile.firstName,
