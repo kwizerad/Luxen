@@ -7,6 +7,7 @@ import {
   normalizeIremboImageSrc,
 } from "@/lib/live-exam/irembo";
 import { isPrimaryAdmin } from "@/lib/permissions";
+import { ensureStoredAvatarUrl } from "@/lib/storage/avatar-uploader";
 
 export const dynamic = "force-dynamic";
 
@@ -96,19 +97,22 @@ export async function POST() {
       null;
 
     if (resolvedPhoto) {
-      await adminClient
-        .from("user_profiles")
-        .update({
-          avatar_url: resolvedPhoto,
-          national_id: cleanId,
-          ...(resolvedFullName && !profile?.full_name ? { full_name: resolvedFullName } : {}),
-        })
-        .eq("id", user.id);
+      const storedAvatarUrl = await ensureStoredAvatarUrl(adminClient, user.id, resolvedPhoto);
+      if (storedAvatarUrl) {
+        await adminClient
+          .from("user_profiles")
+          .update({
+            avatar_url: storedAvatarUrl,
+            national_id: cleanId,
+            ...(resolvedFullName && !profile?.full_name ? { full_name: resolvedFullName } : {}),
+          })
+          .eq("id", user.id);
 
-      return NextResponse.json({
-        avatar_url: resolvedPhoto,
-        full_name: resolvedFullName,
-      });
+        return NextResponse.json({
+          avatar_url: storedAvatarUrl,
+          full_name: resolvedFullName,
+        });
+      }
     }
 
     return NextResponse.json({ avatar_url: null });

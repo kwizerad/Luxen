@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback, useMemo } from "react";
+import { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useAuth } from "@/lib/auth-context";
 import { useLanguage } from "@/lib/language-context";
@@ -122,7 +122,7 @@ export function useNavigationVisibility(adminMode = false) {
             .is("deleted_at", null),
           (async (): Promise<{ data: Array<{ key: string; value: string }> | null }> => {
             try {
-              const r = await fetch("/api/system-config", { cache: "no-store" });
+              const r = await fetch("/api/system-config");
               if (r.ok) {
                 const json = await r.json();
                 if (json && Array.isArray(json.configs)) {
@@ -228,52 +228,46 @@ export function useNavigationVisibility(adminMode = false) {
     }
   }, [user?.id]);
 
+  const lastNavRefreshRef = useRef<number>(0);
+
   useEffect(() => {
+    lastNavRefreshRef.current = Date.now();
     void refreshVisibility();
 
     if (typeof window === "undefined") return;
 
-    const handleRefresh = () => {
+    const handleForceRefresh = () => {
+      lastNavRefreshRef.current = Date.now();
+      void refreshVisibility();
+    };
+    const handleFocusRefresh = () => {
+      if (Date.now() - lastNavRefreshRef.current < 300_000) return;
+      lastNavRefreshRef.current = Date.now();
       void refreshVisibility();
     };
 
-    window.addEventListener("system-config-updated", handleRefresh);
-    window.addEventListener("config-changed", handleRefresh);
-    window.addEventListener("focus", handleRefresh);
+    window.addEventListener("system-config-updated", handleForceRefresh);
+    window.addEventListener("config-changed", handleForceRefresh);
+    window.addEventListener("focus", handleFocusRefresh);
 
     const supabase = createClient();
-    const channelName = `nav_visibility_${Math.random().toString(36).slice(2, 9)}`;
+    const channelName = `nav_visibility_${user?.id || "anon"}`;
     const channel = supabase
       .channel(channelName)
       .on(
         "postgres_changes",
-        { event: "*", schema: "public", table: "system_config" },
-        handleRefresh
-      )
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "course_languages" },
-        handleRefresh
-      )
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "course_modules" },
-        handleRefresh
-      )
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "course_lessons" },
-        handleRefresh
+        { event: "UPDATE", schema: "public", table: "system_config" },
+        handleForceRefresh
       )
       .subscribe();
 
     return () => {
-      window.removeEventListener("system-config-updated", handleRefresh);
-      window.removeEventListener("config-changed", handleRefresh);
-      window.removeEventListener("focus", handleRefresh);
+      window.removeEventListener("system-config-updated", handleForceRefresh);
+      window.removeEventListener("config-changed", handleForceRefresh);
+      window.removeEventListener("focus", handleFocusRefresh);
       supabase.removeChannel(channel);
     };
-  }, [refreshVisibility, interfaceLanguage]);
+  }, [refreshVisibility, interfaceLanguage, user?.id]);
 
   // Active course language strictly follows the selected UI language (interfaceLanguage)
   const activeCourseLanguage = useMemo(() => {

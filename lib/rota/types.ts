@@ -183,6 +183,7 @@ export interface RotaClientRoom {
   settings: RotaSettings;
   players: RotaPlayer[];
   invitedUserIds?: string[];
+  invitedPlayers?: Array<{ id: string; name: string }>;
   roundIndex: number;
   totalRounds: number;
   questionerPlayerId: string | null;
@@ -206,6 +207,7 @@ export interface RotaStoredRoom extends Omit<RotaClientRoom, "currentQuestion" |
   currentQuestion: RotaServerQuestion | null;
   usedQuestionIds: string[];
   invitedUserIds: string[];
+  invitedPlayers?: Array<{ id: string; name: string }>;
   lastWinnerId: string | null;
   wheelAngle: number;
 }

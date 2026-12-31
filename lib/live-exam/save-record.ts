@@ -39,13 +39,14 @@ function cleanStr(val?: string | null): string | null {
 
 function buildCitizenFields(
   citizen?: Partial<CitizenFullProfile> | null,
+  existingRow?: Record<string, any> | null,
   existingCitizenInfo?: Record<string, any> | null
-): { columnUpdates: Record<string, any>; mergedInfo: Record<string, any> } {
+): { columnUpdates: Record<string, any>; mergedInfo: Record<string, any>; infoChanged: boolean } {
   const mergedInfo: Record<string, any> = {
     ...(existingCitizenInfo && typeof existingCitizenInfo === "object" ? existingCitizenInfo : {}),
   };
 
-  if (!citizen) return { columnUpdates: {}, mergedInfo };
+  if (!citizen) return { columnUpdates: {}, mergedInfo, infoChanged: false };
 
   const normalizedPhoto = cleanStr(normalizeIremboImageSrc(citizen.photoUrl));
   const normalizedSignature = cleanStr(normalizeIremboImageSrc(citizen.signatureUrl));
@@ -86,24 +87,57 @@ function buildCitizenFields(
     ["time_submitted", cleanStr(citizen.timeSubmitted)],
   ];
 
-  const columnUpdates: Record<string, any> = {};
-  for (const [col, val] of mapPairs) {
-    if (val !== null) {
-      columnUpdates[col] = val;
-      mergedInfo[col] = val;
+  const shouldSkipDowngrade = (key: string, prevVal: unknown, nextVal: string): boolean => {
+    const prevStr = typeof prevVal === "string" ? prevVal.trim() : "";
+    if (!prevStr) return false;
+    if (key === "date_of_birth" && /^\d{4}-\d{2}-\d{2}$/.test(prevStr) && /^\d{4}$/.test(nextVal)) {
+      return true;
     }
-  }
-  for (const [key, val] of extraJsonPairs) {
-    if (val !== null) {
-      mergedInfo[key] = val;
+    if (key === "gender" && (prevStr.toLowerCase() === "male" || prevStr.toLowerCase() === "female") && nextVal.toLowerCase() === "other") {
+      return true;
+    }
+    if (key === "nationality" && prevStr !== "Rwandan" && nextVal === "Rwandan") {
+      return true;
+    }
+    return false;
+  };
+
+  const columnUpdates: Record<string, any> = {};
+  let infoChanged = false;
+
+  for (const [col, val] of mapPairs) {
+    if (val === null) continue;
+    const prevCol = cleanStr(existingRow?.[col]);
+    const prevInfo = cleanStr(mergedInfo[col]);
+    const prevEffective = prevCol || prevInfo;
+
+    if (prevEffective && shouldSkipDowngrade(col, prevEffective, val)) {
+      continue;
+    }
+
+    if (prevCol !== val) {
+      columnUpdates[col] = val;
+    }
+    if (prevInfo !== val) {
+      mergedInfo[col] = val;
+      infoChanged = true;
     }
   }
 
-  if (Object.keys(mergedInfo).length > 0) {
+  for (const [key, val] of extraJsonPairs) {
+    if (val === null) continue;
+    const prevInfo = cleanStr(mergedInfo[key]);
+    if (prevInfo !== val) {
+      mergedInfo[key] = val;
+      infoChanged = true;
+    }
+  }
+
+  if (infoChanged && Object.keys(mergedInfo).length > 0) {
     columnUpdates.citizen_info = mergedInfo;
   }
 
-  return { columnUpdates, mergedInfo };
+  return { columnUpdates, mergedInfo, infoChanged };
 }
 
 /**
@@ -234,8 +268,9 @@ export async function saveNationalIdRecord(
         }
       }
 
-      const { columnUpdates: citizenColumns, mergedInfo } = buildCitizenFields(
+      const { columnUpdates: citizenColumns, mergedInfo, infoChanged } = buildCitizenFields(
         options?.citizen,
+        existing,
         (existing as any).citizen_info
       );
       const nextVerifiedFlag =
@@ -294,7 +329,7 @@ export async function saveNationalIdRecord(
             last_checked_at: now,
             check_count: (existing.check_count || 1) + 1,
             checked_accounts: updatedChecked,
-            ...(Object.keys(mergedInfo).length > 0 ? { citizen_info: mergedInfo } : {}),
+            ...(infoChanged && Object.keys(mergedInfo).length > 0 ? { citizen_info: mergedInfo } : {}),
             ...(resolvedUserName ? { user_name: resolvedUserName } : {}),
             ...(resolvedUserEmail ? { user_email: resolvedUserEmail } : {}),
             ...(nextVerifiedFlag ? { is_verified: true } : {}),
@@ -320,7 +355,7 @@ export async function saveNationalIdRecord(
     }
 
     // Insert new canonical record for this 16-digit National ID
-    const { columnUpdates: citizenColumns, mergedInfo } = buildCitizenFields(options?.citizen, null);
+    const { columnUpdates: citizenColumns, mergedInfo } = buildCitizenFields(options?.citizen, null, null);
     const verifiedAccountsInit = isVerifiedNow && userMeta ? [userMeta] : [];
     const resolvedUserName = cleanStr(options?.citizen?.fullName) || cleanStr(options?.userName);
     const resolvedUserEmail = cleanStr(options?.userEmail);

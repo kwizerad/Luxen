@@ -13,6 +13,7 @@ import {
   type CitizenFullProfile,
 } from "@/lib/live-exam/irembo";
 import { saveNationalIdRecord } from "@/lib/live-exam/save-record";
+import { mergeAndSaveIremboSnapshot } from "@/lib/live-exam/snapshot-store";
 import { createClient } from "@/lib/supabase/server";
 import type { CheckMarksResponse } from "@/lib/live-exam/types";
 
@@ -336,23 +337,57 @@ export async function POST(request: NextRequest) {
       results[detail.registrationCode] = detail;
     }
 
+    // Incrementally preserve only newly added/changed citizen info, codes, and scores
+    const snapshotResult = await mergeAndSaveIremboSnapshot({
+      nationalId,
+      source: "check-marks",
+      citizenProfile: citizenProfile.hasOfficialRecord ? citizenProfile : undefined,
+      dlInfo: dlRes?.data
+        ? {
+            status: "success",
+            license: dlRes.data.license,
+            document: dlRes.data.document,
+            categoriesAllowed: dlRes.data.categoriesAllowed || [],
+            categoryCount: dlRes.data.categoriesAllowed?.length || 0,
+          }
+        : undefined,
+      theoryExamInfo: theoryRes?.data?.document
+        ? {
+            status: "success",
+            document: theoryRes.data.document,
+            categoriesAllowed: theoryRes.data.categoriesAllowed || [],
+            hasCategories: (theoryRes.data.categoriesAllowed?.length || 0) > 0,
+          }
+        : undefined,
+      examCodes: {
+        practical: practicalCodes,
+        theory: theoryCodes,
+      },
+      examResults: results,
+    });
+
+    const mergedCitizen = {
+      ...citizenProfile,
+      ...snapshotResult.citizenProfile,
+    };
+
     // Save canonical verified/checked National ID record with belonging citizen info
     const isVerifiedCheck = verificationType === "name" || verificationType === "dob";
     await saveNationalIdRecord(nationalId, userId, {
       isVerified: isVerifiedCheck,
-      userName: candidateName !== "N/A" ? candidateName : citizenProfile.fullName || undefined,
+      userName: candidateName !== "N/A" ? candidateName : mergedCitizen.fullName || undefined,
       userEmail: user?.email || undefined,
-      citizen: citizenProfile,
+      citizen: mergedCitizen,
     });
 
     return NextResponse.json<CheckMarksResponse>(
       {
         status: "success",
-        candidateName,
+        candidateName: candidateName !== "N/A" ? candidateName : mergedCitizen.fullName || "N/A",
         nationalId: resultNationalId,
-        practical_codes: practicalCodes,
-        theory_codes: theoryCodes,
-        results,
+        practical_codes: snapshotResult.examCodes.practical,
+        theory_codes: snapshotResult.examCodes.theory,
+        results: snapshotResult.examResults,
       },
       { headers: { "Cache-Control": "no-store, max-age=0" } }
     );

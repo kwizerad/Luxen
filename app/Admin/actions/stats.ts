@@ -341,17 +341,17 @@ export async function getAdminStats(forceRefresh = false): Promise<ActionResult<
         supabase
           .from("visitor_device_logs")
           .select("created_at, ip_address, is_bot")
-          .gte("created_at", sixtyDaysAgoIso)
+          .gte("created_at", thirtyDaysAgoIso)
           .order("created_at", { ascending: false })
-          .limit(5000)
+          .limit(1000)
       ),
       safeQuery(
         supabase
           .from("visitor_logs")
           .select("created_at, ip_address, user_id")
-          .gte("created_at", sixtyDaysAgoIso)
+          .gte("created_at", thirtyDaysAgoIso)
           .order("created_at", { ascending: false })
-          .limit(5000)
+          .limit(1000)
       ),
       safeQuery(
         supabase

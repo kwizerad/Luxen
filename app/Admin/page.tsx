@@ -277,14 +277,28 @@ function AdminDashboardContent() {
     loadData();
   }, [loadData]);
 
-  // Periodic Auto-refresh fallback every 30 seconds
+  // Periodic Auto-refresh fallback every 3 minutes (visible tab only)
   useEffect(() => {
     if (!autoRefresh) return;
     const interval = setInterval(() => {
-      loadData(false);
-    }, 30000);
+      if (document.visibilityState === "visible") {
+        loadData(false);
+      }
+    }, 180_000);
     return () => clearInterval(interval);
   }, [autoRefresh, loadData]);
+
+  // Debounce realtime-triggered dashboard reloads to at most once every 15 seconds
+  const reloadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scheduleReload = useCallback(() => {
+    if (reloadTimerRef.current) return;
+    reloadTimerRef.current = setTimeout(() => {
+      reloadTimerRef.current = null;
+      if (document.visibilityState === "visible") {
+        loadData(false);
+      }
+    }, 15_000);
+  }, [loadData]);
 
   // Trigger temporary pulse banner
   const triggerPulse = useCallback((message: string) => {
@@ -327,7 +341,7 @@ function AdminDashboardContent() {
           setRealtimeEvents((prev) => [eventItem, ...prev.slice(0, 49)]);
           setRealtimeEventCount((c) => c + 1);
           triggerPulse(`⚡ Realtime: ${title}`);
-          loadData(false);
+          scheduleReload();
         }
       )
       // 2. User profile registrations and updates
@@ -354,7 +368,7 @@ function AdminDashboardContent() {
           setRealtimeEvents((prev) => [eventItem, ...prev.slice(0, 49)]);
           setRealtimeEventCount((c) => c + 1);
           triggerPulse(`👤 Realtime: ${title}`);
-          loadData(false);
+          scheduleReload();
         }
       )
       // 3. Visitor device logs & Tablet tracking realtime
@@ -415,8 +429,12 @@ function AdminDashboardContent() {
     return () => {
       supabase.removeChannel(channel);
       if (pulseTimeoutRef.current) clearTimeout(pulseTimeoutRef.current);
+      if (reloadTimerRef.current) {
+        clearTimeout(reloadTimerRef.current);
+        reloadTimerRef.current = null;
+      }
     };
-  }, [loadData, triggerPulse]);
+  }, [scheduleReload, triggerPulse]);
 
   // Calculations & Derived Metrics
   const stats = statsData?.stats;

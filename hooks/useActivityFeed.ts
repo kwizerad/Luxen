@@ -35,10 +35,10 @@ export function useActivityFeed(userId?: string): UseActivityFeedReturn {
           if (!user) throw new Error('User not authenticated');
         }
 
-        // Fetch exam attempts for activity feed
+        // Fetch exam attempts for activity feed (summary columns only)
         const { data: attempts, error: attemptsError } = await supabase
           .from('exam_attempts')
-          .select('*')
+          .select('id, user_id, category_id, category_name, score_percentage, duration_seconds, status, completed_at, created_at')
           .eq('user_id', user)
           .order('completed_at', { ascending: false })
           .limit(20);

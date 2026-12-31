@@ -96,49 +96,20 @@ export function useUnreadMessages(): number {
     window.addEventListener("focus", handleVisibilityOrFocus);
     document.addEventListener("visibilitychange", handleVisibilityOrFocus);
 
-    // Lightweight background sync while tab is visible in case a realtime socket misses an insert
+    // Lightweight fallback sync while tab is visible in case a broadcast packet is missed
     const pollId = window.setInterval(() => {
       if (document.visibilityState === "visible") {
         void refreshUnreadMessages(userId);
       }
-    }, 25_000);
+    }, 120_000);
 
-    // Subscribe to realtime chat message & conversation updates so Agora badge/shake updates instantly
+    // Subscribe to targeted per-user broadcast channel (avoids global chat_messages fan-out)
     const supabase = createClient();
     const channel = supabase
-      .channel(`unread-chat-msg-${userId}-${Math.random().toString(36).slice(2)}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "chat_messages",
-        },
-        (payload: any) => {
-          const row = payload?.new || payload?.old;
-          if (
-            payload?.eventType === "DELETE" ||
-            payload?.eventType === "UPDATE" ||
-            (payload?.eventType === "INSERT" && row?.sender_id !== userId)
-          ) {
-            void refreshUnreadMessages(userId, true);
-          }
-        }
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "chat_conversations",
-        },
-        (payload: any) => {
-          const row = payload?.new || payload?.old;
-          if (row?.driver_id === userId || row?.student_id === userId) {
-            void refreshUnreadMessages(userId, true);
-          }
-        }
-      )
+      .channel(`user-inbox:${userId}`)
+      .on("broadcast", { event: "unread_changed" }, () => {
+        void refreshUnreadMessages(userId, true);
+      })
       .subscribe();
 
     return () => {

@@ -41,6 +41,7 @@ import {
   CheckCircle2,
   Sparkles,
   BarChart3,
+  Download,
 } from "lucide-react";
 import type { Editor } from "@tiptap/core";
 import { ContextSettingsPanel } from "./components/context-settings-panel";
@@ -146,6 +147,36 @@ export function CourseStudioView() {
     window.addEventListener("beforeunload", handleBeforeUnload);
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
   }, [hasUnsavedChanges]);
+
+  const [exportingFormat, setExportingFormat] = useState<"json" | "md" | "csv" | null>(null);
+
+  const handleExportCourses = async (format: "json" | "md" | "csv") => {
+    setExportingFormat(format);
+    try {
+      const res = await fetch(`/api/admin/export-courses?format=${format}&source=all`, {
+        cache: "no-store",
+      });
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        throw new Error(errBody.error || `Export failed (HTTP ${res.status})`);
+      }
+      const blob = await res.blob();
+      const dateStamp = new Date().toISOString().slice(0, 10);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `courses-and-exams-${dateStamp}.${format}`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      toast.success(`Exported courses & exam tests as ${format.toUpperCase()}.`);
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to export courses.");
+    } finally {
+      setExportingFormat(null);
+    }
+  };
 
   const handleSave = async () => {
     const ok = await save();
@@ -473,6 +504,54 @@ export function CourseStudioView() {
                   >
                     <Sparkles className="h-3.5 w-3.5 text-amber-500" />
                     <span className="hidden xl:inline">Gazette AI</span>
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => handleExportCourses("json")}
+                    disabled={exportingFormat !== null}
+                    className="admin-btn-secondary h-8 text-xs px-2.5 gap-1"
+                    title="Export all courses, lessons, and exam tests as JSON"
+                  >
+                    {exportingFormat === "json" ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Download className="h-3.5 w-3.5" />
+                    )}
+                    <span className="hidden xl:inline">JSON</span>
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => handleExportCourses("md")}
+                    disabled={exportingFormat !== null}
+                    className="admin-btn-secondary h-8 text-xs px-2.5 gap-1"
+                    title="Export all courses, lessons, and exam tests as Markdown content pack"
+                  >
+                    {exportingFormat === "md" ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Download className="h-3.5 w-3.5" />
+                    )}
+                    <span className="hidden xl:inline">MD</span>
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => handleExportCourses("csv")}
+                    disabled={exportingFormat !== null}
+                    className="admin-btn-secondary h-8 text-xs px-2.5 gap-1"
+                    title="Export all courses, lessons, and exam tests as CSV"
+                  >
+                    {exportingFormat === "csv" ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Download className="h-3.5 w-3.5" />
+                    )}
+                    <span className="hidden xl:inline">CSV</span>
                   </Button>
                   <div className="w-px h-5 bg-[var(--admin-border)] mx-0.5" />
                   {/* Save status & last saved timestamp */}

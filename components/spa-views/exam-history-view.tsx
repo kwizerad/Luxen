@@ -450,19 +450,21 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
           return;
         }
 
-        // 1. Fetch standard mock/solo/group exam attempts
+        // 1. Fetch recent standard mock/solo/group exam attempts (summary columns only)
         const examPromise = supabase
           .from("exam_attempts")
-          .select("*")
+          .select("id, user_id, category_id, category_name, exam_language, total_questions, correct_answers, score_percentage, duration_seconds, status, started_at, completed_at, created_at, hidden_from_user, submission_reason")
           .eq("user_id", user.id)
-          .order("created_at", { ascending: false });
+          .order("created_at", { ascending: false })
+          .limit(50);
 
-        // 2. Fetch module / curriculum exam attempts
+        // 2. Fetch recent module / curriculum exam attempts (summary columns only)
         const modulePromise = supabase
           .from("module_exam_attempts")
-          .select("*")
+          .select("id, user_id, module_id, module_title, course_id, exam_type, total_questions, correct_answers, score_percentage, passed, duration_seconds, status, started_at, completed_at, created_at, submission_reason")
           .eq("user_id", user.id)
-          .order("created_at", { ascending: false });
+          .order("created_at", { ascending: false })
+          .limit(50);
 
         // 3. Fetch challenge participation to determine which attempts are group exams
         const challengePromise = supabase

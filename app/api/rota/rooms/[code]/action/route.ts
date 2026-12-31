@@ -297,17 +297,30 @@ export async function POST(
           return NextResponse.json({ error: "Join the room first." }, { status: 403 });
         }
         const inviteIds = Array.isArray(body.inviteUserIds) ? body.inviteUserIds : [];
-        const invited = await sendRotaFriendInvites(
+        const inviteResult = await sendRotaFriendInvites(
           adminClient,
           room,
           user.id,
           myPlayer.name,
           inviteIds
         );
+        if (inviteResult.invited.length === 0) {
+          return NextResponse.json(
+            {
+              error: "No eligible friends selected to invite (make sure they are accepted friends and not already in this room).",
+              invitedCount: 0,
+              notifiedCount: 0,
+              failedCount: 0,
+            },
+            { status: 400 }
+          );
+        }
         await saveRotaRoom(adminClient, room);
         return NextResponse.json({
           room: toClientRoomState(room, user.id),
-          invitedCount: invited.length,
+          invitedCount: inviteResult.invited.length,
+          notifiedCount: inviteResult.notifiedCount,
+          failedCount: inviteResult.failedCount,
           event: "state_sync",
         });
       }
@@ -534,6 +547,7 @@ export async function POST(
             const graded = await gradeOpenEndedAnswerWithAi({
               language: room.settings.language,
               prompt: q.prompt,
+              questionMode: q.mode,
               term: q.term,
               referenceAnswer: q.referenceAnswer,
               explanation: q.explanation,
@@ -619,6 +633,7 @@ export async function POST(
             const graded = await gradeOpenEndedAnswerWithAi({
               language: room.settings.language,
               prompt: room.currentQuestion.prompt,
+              questionMode: room.currentQuestion.mode,
               term: room.currentQuestion.term,
               referenceAnswer: room.currentQuestion.referenceAnswer,
               explanation: room.currentQuestion.explanation,
@@ -761,8 +776,10 @@ export async function POST(
           return NextResponse.json({ room: toClientRoomState(room, user.id), event: "answer_revealed" });
         }
 
-        // Bot answering open-ended or custom question: answer strictly in room.settings.language via Sofia AI
-        const hasBankReference = Boolean((q.referenceAnswer || "").trim() || (q.explanation || "").trim());
+        // Bot answering open-ended or custom question: answer in the EXACT language of the question via Sofia AI (Gemini)
+        const hasBankReference =
+          q.mode !== "custom" &&
+          Boolean((q.referenceAnswer || "").trim() || (q.explanation || "").trim());
         const hasVisual = Boolean(
           q.imageUrl || q.svgSignId || q.options?.some((o) => Boolean(o.imageUrl))
         );
@@ -774,6 +791,7 @@ export async function POST(
               botName: activePlayer.name,
               language: room.settings.language,
               prompt: q.prompt,
+              questionMode: q.mode,
               term: q.term,
               options: q.options,
               referenceAnswer: q.referenceAnswer,
@@ -782,23 +800,30 @@ export async function POST(
             });
           } catch (err) {
             console.error("[Rota Bot Gemini Error]:", err);
-            if (!hasBankReference || q.mode === "custom") {
+            if (!hasBankReference) {
               return NextResponse.json(
                 { error: "Unable to get an AI answer right now. Please try again." },
                 { status: 502 }
               );
             }
           }
-        } else if (!hasBankReference || q.mode === "custom") {
+        } else if (!hasBankReference) {
           return NextResponse.json(
             { error: "AI answers require GEMINI_API_KEY to be configured on the server." },
             { status: 503 }
           );
         }
 
-        if (!botText) {
+        if (!botText && hasBankReference) {
           const ref = q.referenceAnswer || q.explanation || "";
           botText = sanitizeText(ref, 450);
+        }
+
+        if (!botText) {
+          return NextResponse.json(
+            { error: "Unable to generate a response for that question right now." },
+            { status: 502 }
+          );
         }
 
         room.pendingReply = {

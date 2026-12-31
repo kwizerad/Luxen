@@ -223,8 +223,12 @@ export function GroupExamCreation({
 
   useEffect(() => {
     if (!userId) return;
-    const id = window.setInterval(() => void fetchPublicRooms(), 10_000);
-    const onFocus = () => void fetchPublicRooms();
+    const id = window.setInterval(() => {
+      if (document.visibilityState === "visible") void fetchPublicRooms();
+    }, 30_000);
+    const onFocus = () => {
+      if (document.visibilityState === "visible") void fetchPublicRooms();
+    };
     window.addEventListener("focus", onFocus);
     return () => {
       window.clearInterval(id);

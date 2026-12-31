@@ -104,7 +104,6 @@ export function RotaView({ navigate, params }: RotaViewProps) {
   const [submitting, setSubmitting] = useState(false);
   const [connected, setConnected] = useState(false);
   const [muted, setMuted] = useState(false);
-  const [copiedKey, setCopiedKey] = useState<"code" | "invite" | null>(null);
 
   // Hub setup state
   const [hubMode, setHubMode] = useState<"choose" | "friends" | "playroom" | "bot">("choose");
@@ -138,6 +137,7 @@ export function RotaView({ navigate, params }: RotaViewProps) {
   const channelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
   const roomVersionRef = useRef<number>(0);
   const lastRevealSoundAtRef = useRef<number>(0);
+  const lastSummaryVersionRef = useRef<number>(0);
   const botStepTriggeredRef = useRef<string>("");
   const joinedParamRef = useRef<string>("");
 
@@ -168,8 +168,8 @@ export function RotaView({ navigate, params }: RotaViewProps) {
         else rotaAudio.playWrong();
       }
     } else if (room.phase === "summary") {
-      if (room.version !== lastRevealSoundAtRef.current) {
-        lastRevealSoundAtRef.current = room.version;
+      if (room.version !== lastSummaryVersionRef.current) {
+        lastSummaryVersionRef.current = room.version;
         rotaAudio.playPodium();
       }
     }
@@ -220,44 +220,60 @@ export function RotaView({ navigate, params }: RotaViewProps) {
         });
     };
     checkPending();
-    const id = window.setInterval(checkPending, 10_000);
+    const id = window.setInterval(() => {
+      if (document.visibilityState === "visible") checkPending();
+    }, 30_000);
     window.addEventListener("focus", checkPending);
+    window.addEventListener("rota-invite-updated", checkPending);
     return () => {
       active = false;
       window.clearInterval(id);
       window.removeEventListener("focus", checkPending);
+      window.removeEventListener("rota-invite-updated", checkPending);
     };
   }, [userId, room, hubMode]);
 
-  // Load accepted friends for Play with Friends / Lobby Invite
-  useEffect(() => {
+  // Load accepted friends for Play with Friends / Lobby Invite (and refresh on friend updates or invite toggle)
+  const loadFriends = useCallback(async () => {
     if (!userId) return;
-    let active = true;
-    authFetch("/api/classmate-requests")
-      .then((r) => (r.ok ? r.json() : { requests: [] }))
-      .then((data) => {
-        if (!active) return;
-        const map = new Map<string, FriendItem>();
-        for (const r of data.requests || []) {
-          if (r.status === "accepted" && r.other_user && r.other_user.id !== userId) {
-            const u = r.other_user;
-            if (!map.has(u.id)) {
-              map.set(u.id, {
-                id: u.id,
-                full_name: u.full_name || u.username || "Driver",
-                username: u.username,
-                avatar_url: u.avatar_url,
-              });
-            }
+    try {
+      const r = await authFetch("/api/classmate-requests", { cache: "no-store" });
+      if (!r.ok) return;
+      const data = await r.json();
+      const map = new Map<string, FriendItem>();
+      for (const req of data.requests || []) {
+        if (req.status === "accepted" && req.other_user && req.other_user.id !== userId) {
+          const u = req.other_user;
+          if (!map.has(u.id)) {
+            map.set(u.id, {
+              id: u.id,
+              full_name: u.full_name || u.username || "Driver",
+              username: u.username,
+              avatar_url: u.avatar_url,
+            });
           }
         }
-        setFriends(Array.from(map.values()));
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
+      }
+      setFriends(Array.from(map.values()));
+    } catch {
+      // Ignore transient network error
+    }
   }, [userId]);
+
+  useEffect(() => {
+    void loadFriends();
+    const onFriendsUpdated = () => void loadFriends();
+    window.addEventListener("friend-request-updated", onFriendsUpdated);
+    return () => {
+      window.removeEventListener("friend-request-updated", onFriendsUpdated);
+    };
+  }, [loadFriends]);
+
+  useEffect(() => {
+    if (inviteOpen) {
+      void loadFriends();
+    }
+  }, [inviteOpen, loadFriends]);
 
   const fetchLatestRoom = useCallback(async (code: string) => {
     try {
@@ -295,12 +311,12 @@ export function RotaView({ navigate, params }: RotaViewProps) {
     });
   }, []);
 
-  const dispatchAction = useCallback(
+  const dispatchActionRaw = useCallback(
     async (
       code: string,
       payload: Record<string, any>,
       options?: { silent?: boolean }
-    ): Promise<RotaClientRoom | null> => {
+    ): Promise<Record<string, any> | null> => {
       if (!options?.silent) setSubmitting(true);
       try {
         const res = await authFetch(
@@ -321,9 +337,8 @@ export function RotaView({ navigate, params }: RotaViewProps) {
           setRoom(data.room);
           setActiveCode(data.room.code);
           broadcastSync(data.event || "state_sync", data.room.version);
-          return data.room as RotaClientRoom;
         }
-        return null;
+        return data;
       } catch {
         if (!options?.silent) toast.error("Network error. Please retry.");
         return null;
@@ -332,6 +347,18 @@ export function RotaView({ navigate, params }: RotaViewProps) {
       }
     },
     [broadcastSync]
+  );
+
+  const dispatchAction = useCallback(
+    async (
+      code: string,
+      payload: Record<string, any>,
+      options?: { silent?: boolean }
+    ): Promise<RotaClientRoom | null> => {
+      const data = await dispatchActionRaw(code, payload, options);
+      return (data?.room as RotaClientRoom) || null;
+    },
+    [dispatchActionRaw]
   );
 
   // Supabase Realtime channel per room code
@@ -365,8 +392,10 @@ export function RotaView({ navigate, params }: RotaViewProps) {
 
     // Gentle fallback sync if broadcast packet drops on mobile networks
     const pollId = window.setInterval(() => {
-      void fetchLatestRoom(activeCode);
-    }, 6000);
+      if (document.visibilityState === "visible") {
+        void fetchLatestRoom(activeCode);
+      }
+    }, 15_000);
 
     return () => {
       window.clearInterval(pollId);
@@ -390,13 +419,13 @@ export function RotaView({ navigate, params }: RotaViewProps) {
       .finally(() => setLoadingRoom(false));
   }, [params?.code, userId, dispatchAction, strings.roomExpired]);
 
-  // Safety fallback so spinning phase always completes if tab was backgrounded
+  // Safety fallback so spinning phase always completes even if host tab backgrounded or disconnected
   useEffect(() => {
     if (!room || room.phase !== "spinning" || !room.currentSpin) return;
-    if (room.hostId !== userId) return;
+    const extraWait = room.hostId === userId ? 1400 : 3200;
     const delay = Math.max(
       1800,
-      room.currentSpin.startedAt + room.currentSpin.durationMs - Date.now() + 1400
+      room.currentSpin.startedAt + room.currentSpin.durationMs - Date.now() + extraWait
     );
     const id = window.setTimeout(() => {
       void dispatchAction(room.code, { action: "finish_spin" }, { silent: true });
@@ -509,12 +538,17 @@ export function RotaView({ navigate, params }: RotaViewProps) {
         toast.error(data?.error || "Could not create room.");
         return;
       }
+      const invitedCount = Number(data.invitedCount || 0);
       roomVersionRef.current = data.room.version;
       setRoom(data.room);
       setActiveCode(data.room.code);
       setSelectedFriends(new Set());
       setDraftCustomCode("");
-      toast.success(`${strings.roomCode}: ${data.room.code}`);
+      if (invitedCount > 0) {
+        toast.success(`${strings.roomCode}: ${data.room.code} · ${strings.inviteSent} ${invitedCount}`);
+      } else {
+        toast.success(`${strings.roomCode}: ${data.room.code}`);
+      }
     } catch {
       toast.error("Could not create room.");
     } finally {
@@ -537,6 +571,7 @@ export function RotaView({ navigate, params }: RotaViewProps) {
   };
 
   const handleLeaveRoom = async () => {
+    joinedParamRef.current = "";
     if (!room) {
       setQuitToScoresRoom(null);
       setHubMode("choose");
@@ -556,28 +591,13 @@ export function RotaView({ navigate, params }: RotaViewProps) {
       await dispatchAction(room.code, { action: "finish_game" });
       return;
     }
+    joinedParamRef.current = "";
     const snapshot: RotaClientRoom = { ...room, phase: "summary" };
     setQuitToScoresRoom(snapshot);
     await dispatchAction(room.code, { action: "leave" }, { silent: true });
     setRoom(null);
     setActiveCode("");
     roomVersionRef.current = 0;
-  };
-
-  const handleCopy = async (kind: "code" | "invite") => {
-    if (!room) return;
-    try {
-      const text =
-        kind === "code"
-          ? room.code
-          : `${strings.appTitle} (${getPublicShareOrigin()}/dashboard#rota?code=${room.code}) · ${strings.roomCode}: ${room.code}`;
-      await navigator.clipboard.writeText(text);
-      setCopiedKey(kind);
-      toast.success(strings.copied);
-      window.setTimeout(() => setCopiedKey(null), 1800);
-    } catch {
-      toast.error("Copy failed");
-    }
   };
 
   const isHost = Boolean(room && room.hostId === userId);
@@ -1646,6 +1666,7 @@ export function RotaView({ navigate, params }: RotaViewProps) {
                 {/* Shareable NAVO code bar */}
                 <RoomCodeShare
                   compact
+                  shareMode="rota"
                   roomCode={room.code}
                   shareUrl={`${getPublicShareOrigin()}/dashboard#rota?code=${encodeURIComponent(room.code)}`}
                   categoryName={getRotaCategoryLabel(room.settings.category, uiLang, categories)}
@@ -1670,18 +1691,16 @@ export function RotaView({ navigate, params }: RotaViewProps) {
                           {strings.inviteFriends}
                         </Button>
                       ) : (
-                        room.entryMode === "friends" && (
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            onClick={() => navigate("classmates", { tab: "classmates" })}
-                            className="min-h-[36px] text-xs whitespace-nowrap"
-                          >
-                            <Users className="w-3.5 h-3.5 mr-1" />
-                            {strings.findFriendsAgora}
-                          </Button>
-                        )
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => navigate("classmates", { tab: "classmates" })}
+                          className="min-h-[36px] text-xs whitespace-nowrap"
+                        >
+                          <Users className="w-3.5 h-3.5 mr-1" />
+                          {strings.findFriendsAgora}
+                        </Button>
                       )}
                       {isHost && room.players.length < ROTA_MAX_PLAYERS && (
                         <Button
@@ -1759,13 +1778,15 @@ export function RotaView({ navigate, params }: RotaViewProps) {
                         {room.invitedUserIds
                           .filter((invId) => !room.players.some((p) => p.id === invId))
                           .map((invId) => {
+                            const saved = room.invitedPlayers?.find((p) => p.id === invId);
                             const f = friends.find((fr) => fr.id === invId);
+                            const label = saved?.name || f?.full_name || f?.username || "Driver";
                             return (
                               <span
                                 key={invId}
                                 className="inline-flex items-center gap-1.5 rounded-md border border-dashed border-border bg-background px-2 py-0.5 text-[11px]"
                               >
-                                <span>{f?.full_name || f?.username || "Driver"}</span>
+                                <span>{label}</span>
                               </span>
                             );
                           })}
@@ -1774,56 +1795,95 @@ export function RotaView({ navigate, params }: RotaViewProps) {
                 </div>
 
                 {/* Quick invite friends panel inside lobby */}
-                {inviteOpen && friends.length > 0 && (
-                  <div className="space-y-2 pt-2 border-t border-border">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-36 overflow-y-auto">
-                      {friends.map((f) => {
-                        const checked = selectedFriends.has(f.id);
-                        return (
-                          <label
-                            key={f.id}
-                            className="flex items-center gap-2 p-2 rounded-lg border border-border bg-background text-xs cursor-pointer"
+                {inviteOpen && friends.length > 0 && (() => {
+                  const invitableFriends = friends.filter(
+                    (f) => !room.players.some((p) => p.id === f.id)
+                  );
+                  return (
+                    <div className="space-y-2 pt-2 border-t border-border">
+                      {invitableFriends.length === 0 ? (
+                        <p className="text-xs text-muted-foreground py-2">
+                          {strings.allFriendsInRoom}
+                        </p>
+                      ) : (
+                        <>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-40 overflow-y-auto">
+                            {invitableFriends.map((f) => {
+                              const checked = selectedFriends.has(f.id);
+                              const alreadyInvited = Boolean(room.invitedUserIds?.includes(f.id));
+                              return (
+                                <label
+                                  key={f.id}
+                                  className={`flex items-center justify-between gap-2 p-2 rounded-lg border text-xs cursor-pointer transition-colors ${
+                                    checked
+                                      ? "border-primary bg-primary/10"
+                                      : "border-border bg-background hover:bg-muted/60"
+                                  }`}
+                                >
+                                  <span className="flex items-center gap-2 min-w-0">
+                                    <Checkbox
+                                      checked={checked}
+                                      onCheckedChange={(v) => {
+                                        setSelectedFriends((prev) => {
+                                          const next = new Set(prev);
+                                          if (v) next.add(f.id);
+                                          else next.delete(f.id);
+                                          return next;
+                                        });
+                                      }}
+                                    />
+                                    <RotaAvatar
+                                      name={f.full_name || f.username || "Driver"}
+                                      avatarUrl={f.avatar_url}
+                                      size="xs"
+                                    />
+                                    <span className="truncate font-medium text-foreground">
+                                      {f.full_name || f.username}
+                                    </span>
+                                  </span>
+                                  {alreadyInvited && (
+                                    <span className="text-[10px] font-semibold text-amber-500 shrink-0">
+                                      {strings.alreadyInvited}
+                                    </span>
+                                  )}
+                                </label>
+                              );
+                            })}
+                          </div>
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={selectedFriends.size === 0 || submitting}
+                            onClick={async () => {
+                              const res = await dispatchActionRaw(room.code, {
+                                action: "invite",
+                                inviteUserIds: Array.from(selectedFriends),
+                              });
+                              if (!res) return;
+                              const invitedCount = Number(res.invitedCount || 0);
+                              const notifiedCount = Number(res.notifiedCount ?? invitedCount);
+                              const failedCount = Number(res.failedCount || 0);
+                              setSelectedFriends(new Set());
+                              setInviteOpen(false);
+                              if (notifiedCount > 0 && failedCount === 0) {
+                                toast.success(`${strings.inviteSent} ${notifiedCount}`);
+                              } else if (notifiedCount > 0 && failedCount > 0) {
+                                toast.warning(
+                                  `${strings.inviteSent} ${notifiedCount} (${failedCount} failed)`
+                                );
+                              } else {
+                                toast.error(strings.inviteFailed);
+                              }
+                            }}
                           >
-                            <Checkbox
-                              checked={checked}
-                              onCheckedChange={(v) => {
-                                setSelectedFriends((prev) => {
-                                  const next = new Set(prev);
-                                  if (v) next.add(f.id);
-                                  else next.delete(f.id);
-                                  return next;
-                                });
-                              }}
-                            />
-                            <RotaAvatar
-                              name={f.full_name || f.username || "Driver"}
-                              avatarUrl={f.avatar_url}
-                              size="xs"
-                            />
-                            <span className="truncate">{f.full_name || f.username}</span>
-                          </label>
-                        );
-                      })}
+                            <Send className="w-3.5 h-3.5 mr-1.5" />
+                            {strings.sendInvitesBtn}
+                          </Button>
+                        </>
+                      )}
                     </div>
-                    <Button
-                      type="button"
-                      size="sm"
-                      disabled={selectedFriends.size === 0 || submitting}
-                      onClick={async () => {
-                        await dispatchAction(room.code, {
-                          action: "invite",
-                          inviteUserIds: Array.from(selectedFriends),
-                        });
-                        setSelectedFriends(new Set());
-                        setInviteOpen(false);
-                        toast.success(strings.copied);
-                      }}
-                    >
-                      <Send className="w-3.5 h-3.5 mr-1.5" />
-                      {strings.inviteFriends}
-                    </Button>
-                  </div>
-                )}
+                  );
+                })()}
 
                 {/* Host lobby rules: rounds, difficulty options, auto-pick, streak */}
                 {isHost && (

@@ -4,16 +4,59 @@ import { pcmToWav } from "@/lib/ai/audio-utils";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { CACHE_KEYS, getCached, invalidateCache } from "@/lib/server-cache";
 import crypto from "crypto";
+import { execFile } from "child_process";
+import { promises as fs } from "fs";
+import os from "os";
+import path from "path";
+import { promisify } from "util";
+
+const execFileAsync = promisify(execFile);
 
 export const dynamic = "force-dynamic";
 
 const TTS_AUDIO_INDEX_CACHE_KEY = "tts:audio_index";
+let ttsBucketEnsured = false;
+
+async function compressWavToMp3(
+  wavBuffer: Buffer
+): Promise<{ buffer: Buffer; contentType: string; extension: "mp3" | "wav" }> {
+  const id = crypto.randomBytes(6).toString("hex");
+  const tmpIn = path.join(os.tmpdir(), `tts_${id}.wav`);
+  const tmpOut = path.join(os.tmpdir(), `tts_${id}.mp3`);
+  try {
+    await fs.writeFile(tmpIn, wavBuffer);
+    await execFileAsync("ffmpeg", [
+      "-y",
+      "-i",
+      tmpIn,
+      "-ac",
+      "1",
+      "-ar",
+      "24000",
+      "-codec:a",
+      "libmp3lame",
+      "-b:a",
+      "40k",
+      tmpOut,
+    ]);
+    const mp3Buffer = await fs.readFile(tmpOut);
+    if (mp3Buffer.length > 0 && mp3Buffer.length < wavBuffer.length) {
+      return { buffer: mp3Buffer, contentType: "audio/mpeg", extension: "mp3" };
+    }
+  } catch {
+    // Fallback to WAV if ffmpeg is unavailable in runtime environment
+  } finally {
+    await fs.unlink(tmpIn).catch(() => {});
+    await fs.unlink(tmpOut).catch(() => {});
+  }
+  return { buffer: wavBuffer, contentType: "audio/wav", extension: "wav" };
+}
 
 async function getTTSAudioIndex(supabase: ReturnType<typeof createAdminClient>): Promise<Set<string>> {
-  return getCached<Set<string>>(TTS_AUDIO_INDEX_CACHE_KEY, 15_000, async () => {
+  return getCached<Set<string>>(TTS_AUDIO_INDEX_CACHE_KEY, 300_000, async () => {
     const { data, error } = await supabase
       .from("course_ai_cache")
-      .select("entity_id, target_language, cached_data")
+      .select("entity_id, target_language")
       .eq("feature_type", "tts_audio");
 
     if (error) {
@@ -22,7 +65,7 @@ async function getTTSAudioIndex(supabase: ReturnType<typeof createAdminClient>):
 
     const keys = new Set<string>();
     for (const row of data || []) {
-      if (row.entity_id && row.target_language && row.cached_data?.audioUrl) {
+      if (row.entity_id && row.target_language) {
         keys.add(`${row.entity_id}:${row.target_language}`);
       }
     }
@@ -243,13 +286,19 @@ export async function POST(req: NextRequest) {
 
     // 2. Check dedicated Supabase Storage bucket ("tts-audio") and course_ai_cache
     const ttsBucket = "tts-audio";
-    const storagePath = `questions/${entityId || "general"}/${contentHash}_${normLang.toLowerCase()}.wav`;
+    const storageFolder = `questions/${entityId || "general"}`;
+    const baseFileName = `${contentHash}_${normLang.toLowerCase()}`;
+    const mp3FileName = `${baseFileName}.mp3`;
+    const wavFileName = `${baseFileName}.wav`;
 
-    // Ensure bucket exists or try to create it
-    try {
-      await supabase.storage.createBucket(ttsBucket, { public: true });
-    } catch {
-      // Bucket may already exist
+    // Ensure bucket exists at most once per server process (not on every request)
+    if (!ttsBucketEnsured) {
+      try {
+        await supabase.storage.createBucket(ttsBucket, { public: true });
+      } catch {
+        // Bucket already exists
+      }
+      ttsBucketEnsured = true;
     }
 
     if (entityId && (preferImportedAudio || (geminiNeuralEnabled && geminiLangEnabled))) {
@@ -288,26 +337,34 @@ export async function POST(req: NextRequest) {
           }
         }
 
-        // Check if generated neural audio file already exists in Supabase Storage bucket
+        // Check if generated neural audio file already exists via metadata-only list()
+        // (avoids downloading the full audio file just to check existence)
         if (geminiNeuralEnabled && geminiLangEnabled) {
-          const { data: fileData, error: fileError } = await supabase.storage
+          const { data: existingFiles, error: listError } = await supabase.storage
             .from(ttsBucket)
-            .download(storagePath);
+            .list(storageFolder, { limit: 5, search: baseFileName });
 
-          if (!fileError && fileData) {
-            const { data: publicData } = supabase.storage
-              .from(ttsBucket)
-              .getPublicUrl(storagePath);
+          if (!listError && Array.isArray(existingFiles) && existingFiles.length > 0) {
+            const matchedFile =
+              existingFiles.find((f) => f.name === mp3FileName) ||
+              existingFiles.find((f) => f.name === wavFileName);
 
-            if (publicData?.publicUrl) {
-              return NextResponse.json({
-                success: true,
-                audioUrl: publicData.publicUrl,
-                fromStorageCache: true,
-                sampleRate: 24000,
-                voice,
-                language: normLang,
-              });
+            if (matchedFile) {
+              const matchedPath = `${storageFolder}/${matchedFile.name}`;
+              const { data: publicData } = supabase.storage
+                .from(ttsBucket)
+                .getPublicUrl(matchedPath);
+
+              if (publicData?.publicUrl) {
+                return NextResponse.json({
+                  success: true,
+                  audioUrl: publicData.publicUrl,
+                  fromStorageCache: true,
+                  sampleRate: 24000,
+                  voice,
+                  language: normLang,
+                });
+              }
             }
           }
         }
@@ -390,13 +447,18 @@ export async function POST(req: NextRequest) {
       audioBuffer.toString("ascii", 0, 4) === "RIFF";
     const wavBuffer = isAlreadyWav ? audioBuffer : pcmToWav(audioBuffer, 24000, 1);
 
-    // Upload WAV to dedicated Supabase Storage bucket "tts-audio"
-    let storageAudioUrl = `data:audio/wav;base64,${wavBuffer.toString("base64")}`;
+    // Compress WAV -> 40kbps mono MP3 via ffmpeg (~8-10x smaller egress) with WAV fallback
+    const encoded = await compressWavToMp3(wavBuffer);
+    const storagePath = `${storageFolder}/${baseFileName}.${encoded.extension}`;
+
+    // Upload to dedicated Supabase Storage bucket "tts-audio" with 1-year immutable CDN cache
+    let storageAudioUrl = "";
     try {
       const { error: uploadError } = await supabase.storage
         .from(ttsBucket)
-        .upload(storagePath, wavBuffer, {
-          contentType: "audio/wav",
+        .upload(storagePath, encoded.buffer, {
+          contentType: encoded.contentType,
+          cacheControl: "31536000",
           upsert: true,
         });
 
@@ -410,6 +472,19 @@ export async function POST(req: NextRequest) {
       }
     } catch (storageErr) {
       console.warn("Failed to upload TTS audio to Supabase Storage bucket:", storageErr);
+    }
+
+    if (!storageAudioUrl) {
+      // Avoid persisting multi-hundred-KB base64 audio into course_ai_cache DB rows
+      const inlineDataUrl = `data:${encoded.contentType};base64,${encoded.buffer.toString("base64")}`;
+      return NextResponse.json({
+        success: true,
+        audioUrl: inlineDataUrl,
+        fromCache: false,
+        sampleRate: 24000,
+        voice,
+        language: normLang,
+      });
     }
 
     const audioUrl = storageAudioUrl;

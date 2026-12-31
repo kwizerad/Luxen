@@ -80,6 +80,17 @@ interface IremboDiagnostics {
   summary?: string;
 }
 
+interface SnapshotMeta {
+  available: boolean;
+  saved: boolean;
+  changedCount: number;
+  changedFields: Array<{ scope: string; field: string; action: "added" | "updated" }>;
+  recoveredCount: number;
+  recoveredFields: string[];
+  lastChangedAt: string | null;
+  syncCount: number;
+}
+
 const RASTER_DATA_URI_RE = /^data:image\/(jpeg|jpg|png|gif|webp|bmp|avif);base64,/i;
 
 function normalizeClientImageSrc(raw?: string | null): string | null {
@@ -141,6 +152,7 @@ export function UserInfoDetailDialog({
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [syncQuality, setSyncQuality] = useState<"full" | "partial" | "cached" | "none" | null>(null);
   const [iremboDiagnostics, setIremboDiagnostics] = useState<IremboDiagnostics | null>(null);
+  const [snapshotMeta, setSnapshotMeta] = useState<SnapshotMeta | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const [activeTab, setActiveTab] = useState<string>("id_info");
@@ -221,6 +233,7 @@ export function UserInfoDetailDialog({
         setExamCodes(syncData.examCodes || { practical: [], theory: [] });
         setSyncQuality(syncData.syncQuality || null);
         setIremboDiagnostics(syncData.iremboDiagnostics || null);
+        setSnapshotMeta(syncData.snapshotMeta || null);
         const timeNow = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
         setLastSyncedAt(timeNow);
         setCurrentNationalId(targetId);
@@ -245,6 +258,7 @@ export function UserInfoDetailDialog({
         }
       } else {
         setIremboDiagnostics(syncData.iremboDiagnostics || null);
+        setSnapshotMeta(syncData.snapshotMeta || null);
         setSyncQuality(syncData.syncQuality || "none");
 
         // Fallback to secondary endpoints if sync route returned non-success
@@ -904,6 +918,39 @@ export function UserInfoDetailDialog({
                               )}
                             </div>
                           </div>
+                        </div>
+                      )}
+
+                      {fetched && snapshotMeta && (
+                        !snapshotMeta.available ||
+                        snapshotMeta.recoveredCount > 0 ||
+                        snapshotMeta.changedCount > 0
+                      ) && (
+                        <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/5 px-3.5 py-2.5 flex flex-wrap items-center gap-2 text-xs">
+                          {!snapshotMeta.available ? (
+                            <span className="text-amber-700 dark:text-amber-300">
+                              Run migration <code>20261224_create_irembo_citizen_snapshots.sql</code> in Supabase SQL Editor to enable snapshot recovery and field-only updates.
+                            </span>
+                          ) : (
+                            <>
+                              {snapshotMeta.recoveredCount > 0 && (
+                                <Badge variant="outline" className="text-[10px] border-emerald-500/30 text-emerald-700 dark:text-emerald-300 bg-background/70">
+                                  {snapshotMeta.recoveredCount} field(s) recovered from snapshot
+                                </Badge>
+                              )}
+                              {snapshotMeta.changedCount > 0 && (
+                                <Badge variant="outline" className="text-[10px] border-sky-500/30 text-sky-700 dark:text-sky-300 bg-background/70">
+                                  {snapshotMeta.changedCount} new/updated field(s) saved
+                                </Badge>
+                              )}
+                              {snapshotMeta.changedFields.length > 0 && (
+                                <span className="text-[11px] text-muted-foreground">
+                                  Changed: {snapshotMeta.changedFields.slice(0, 4).map((c) => c.field).join(", ")}
+                                  {snapshotMeta.changedCount > 4 ? ` +${snapshotMeta.changedCount - 4} more` : ""}
+                                </span>
+                              )}
+                            </>
+                          )}
                         </div>
                       )}
 

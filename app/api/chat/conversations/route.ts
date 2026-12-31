@@ -22,20 +22,26 @@ export async function GET(request: NextRequest) {
     const adminClient = createAdminClient();
     const revealAdminName = await isAdminNameRevealed();
 
-    const { data: asDriver, error: driverErr } = await adminClient
-      .from("chat_conversations")
-      .select("*, student:student_id(id, full_name, username, avatar_url, role)")
-      .eq("driver_id", user.id)
-      .order("last_message_at", { ascending: false });
+    const CONV_SELECT =
+      "id, driver_id, student_id, last_message_at, created_at";
+
+    const [{ data: asDriver, error: driverErr }, { data: asStudent, error: studentErr }] =
+      await Promise.all([
+        adminClient
+          .from("chat_conversations")
+          .select(`${CONV_SELECT}, student:student_id(id, full_name, username, avatar_url, role)`)
+          .eq("driver_id", user.id)
+          .order("last_message_at", { ascending: false })
+          .limit(50),
+        adminClient
+          .from("chat_conversations")
+          .select(`${CONV_SELECT}, driver:driver_id(id, full_name, username, avatar_url, role)`)
+          .eq("student_id", user.id)
+          .order("last_message_at", { ascending: false })
+          .limit(50),
+      ]);
 
     if (driverErr) throw driverErr;
-
-    const { data: asStudent, error: studentErr } = await adminClient
-      .from("chat_conversations")
-      .select("*, driver:driver_id(id, full_name, username, avatar_url, role)")
-      .eq("student_id", user.id)
-      .order("last_message_at", { ascending: false });
-
     if (studentErr) throw studentErr;
 
     const formatOtherParty = (party: any) => {
@@ -65,33 +71,55 @@ export async function GET(request: NextRequest) {
         other_party: formatOtherParty(c.driver),
         role: "student",
       })),
-    ].sort((a, b) => new Date(b.last_message_at).getTime() - new Date(a.last_message_at).getTime());
+    ]
+      .sort(
+        (a, b) =>
+          new Date(b.last_message_at).getTime() - new Date(a.last_message_at).getTime()
+      )
+      .slice(0, 50);
 
-    const conversationsWithMeta = await Promise.all(
-      all.map(async (conv: any) => {
-        const { count } = await adminClient
+    const convIds = all.map((c: any) => c.id).filter(Boolean);
+    const unreadMap = new Map<string, number>();
+    const lastMsgMap = new Map<string, { message: string; created_at: string }>();
+
+    if (convIds.length > 0) {
+      const [{ data: unreadRows }, { data: recentMsgs }] = await Promise.all([
+        adminClient
           .from("chat_messages")
-          .select("*", { count: "exact", head: true })
-          .eq("conversation_id", conv.id)
+          .select("conversation_id")
+          .in("conversation_id", convIds)
           .neq("sender_id", user.id)
-          .eq("is_read", false);
-
-        const { data: lastMsg } = await adminClient
+          .eq("is_read", false),
+        adminClient
           .from("chat_messages")
-          .select("message, created_at")
-          .eq("conversation_id", conv.id)
+          .select("conversation_id, message, created_at")
+          .in("conversation_id", convIds)
           .order("created_at", { ascending: false })
-          .limit(1)
-          .maybeSingle();
+          .limit(Math.max(100, convIds.length * 4)),
+      ]);
 
-        return {
-          ...conv,
-          unread_count: count || 0,
-          last_message: lastMsg?.message || null,
-          last_message_time: lastMsg?.created_at || conv.last_message_at,
-        };
-      })
-    );
+      for (const row of unreadRows || []) {
+        unreadMap.set(row.conversation_id, (unreadMap.get(row.conversation_id) || 0) + 1);
+      }
+      for (const row of recentMsgs || []) {
+        if (!lastMsgMap.has(row.conversation_id)) {
+          lastMsgMap.set(row.conversation_id, {
+            message: row.message,
+            created_at: row.created_at,
+          });
+        }
+      }
+    }
+
+    const conversationsWithMeta = all.map((conv: any) => {
+      const lastMsg = lastMsgMap.get(conv.id);
+      return {
+        ...conv,
+        unread_count: unreadMap.get(conv.id) || 0,
+        last_message: lastMsg?.message || null,
+        last_message_time: lastMsg?.created_at || conv.last_message_at,
+      };
+    });
 
     return NextResponse.json({ conversations: conversationsWithMeta });
   } catch (error) {

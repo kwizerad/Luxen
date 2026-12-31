@@ -13,7 +13,9 @@ import {
   hydrateCitizenFromSavedRecord,
 } from "@/lib/live-exam/irembo";
 import { saveNationalIdRecord } from "@/lib/live-exam/save-record";
+import { mergeAndSaveIremboSnapshot } from "@/lib/live-exam/snapshot-store";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { ensureStoredAvatarUrl } from "@/lib/storage/avatar-uploader";
 import { requirePrimaryAdmin } from "@/app/Admin/actions/_shared";
 import type {
   DLInfoAPIResponse,
@@ -369,10 +371,53 @@ export async function POST(request: NextRequest) {
       citizenProfile.dateOfBirth = citizenProfile.embeddedBirthYear;
     }
 
+    // 5. Incrementally merge with saved irembo_citizen_snapshots table:
+    //    - Recovers any field, image, license, category, exam code, or completed score Irembo stopped returning
+    //    - Writes ONLY newly added or changed fields while keeping all unchanged data untouched
+    const snapshotResult = await mergeAndSaveIremboSnapshot({
+      nationalId: cleanId,
+      source: "sync-irembo",
+      citizenProfile,
+      dlInfo,
+      theoryExamInfo,
+      examCodes: {
+        practical: practicalCodes,
+        theory: theoryCodes,
+      },
+      examResults,
+      diagnostics: {
+        dl: dlDiag,
+        theory: theoryDiag,
+        exams: examsDiag,
+      },
+    });
+
+    const mergedCitizenProfile = {
+      ...citizenProfile,
+      ...snapshotResult.citizenProfile,
+    };
+    const mergedDlInfo = snapshotResult.dlInfo || dlInfo;
+    const mergedTheoryExamInfo = snapshotResult.theoryExamInfo || theoryExamInfo;
+    const mergedPracticalCodes = snapshotResult.examCodes.practical;
+    const mergedTheoryCodes = snapshotResult.examCodes.theory;
+    const mergedExamResults = snapshotResult.examResults;
+    const recoveredFromSnapshot = snapshotResult.recoveredFields.length > 0;
+
+    if (recoveredFromSnapshot) {
+      cachedFieldsRestored = true;
+    }
+
+    const hasRecoveredAnyData =
+      recoveredFromSnapshot ||
+      Boolean(mergedDlInfo || mergedTheoryExamInfo) ||
+      mergedPracticalCodes.length > 0 ||
+      mergedTheoryCodes.length > 0 ||
+      Object.keys(mergedExamResults).length > 0;
+
     const hasLiveDocument = Boolean(hasLiveDocFields || hasLiveLicFields || dlDiag.ok || theoryDiag.ok);
     const hasLiveExams = examsDiag.ok;
     const hasAnyDbInfo = Boolean(
-      existingDbRecord || matchedUserProfile || cleanStr(citizenProfile.fullName)
+      existingDbRecord || matchedUserProfile || hasRecoveredAnyData || cleanStr(mergedCitizenProfile.fullName)
     );
 
     const syncQuality: "full" | "partial" | "cached" | "none" = hasLiveDocument
@@ -404,6 +449,17 @@ export async function POST(request: NextRequest) {
             cachedFieldsRestored: false,
             summary:
               "All Irembo API endpoints failed or timed out while querying this National ID.",
+          },
+          snapshotMeta: {
+            available: snapshotResult.available,
+            saved: snapshotResult.saved,
+            changedCount: 0,
+            changedFields: [],
+            recoveredCount: 0,
+            recoveredFields: [],
+            lastChangedAt: snapshotResult.lastChangedAt,
+            syncCount: snapshotResult.syncCount,
+            fieldHistory: snapshotResult.fieldHistory.slice(0, 12),
           },
         },
         { status: 502 }
@@ -444,10 +500,10 @@ export async function POST(request: NextRequest) {
       diagnosticSummary = `NIDA & Police profile retrieved live from Irembo. ${failedCodeCount} of ${rawCodes.length} exam score lookup(s) timed out — click Update from Irembo to retry.`;
     }
 
-    // 5. Persist updated record into Supabase safely
+    // 6. Persist updated record into Supabase safely (incremental updates only)
     const now = new Date().toISOString();
     const shouldMarkVerified =
-      citizenProfile.hasOfficialRecord ||
+      mergedCitizenProfile.hasOfficialRecord ||
       Boolean(
         existingDbRecord?.verified ||
           existingDbRecord?.is_verified ||
@@ -457,8 +513,8 @@ export async function POST(request: NextRequest) {
     try {
       await saveNationalIdRecord(cleanId, validUserId, {
         isVerified: shouldMarkVerified,
-        userName: citizenProfile.fullName || undefined,
-        citizen: citizenProfile,
+        userName: mergedCitizenProfile.fullName || undefined,
+        citizen: mergedCitizenProfile,
       });
 
       let targetUserId = validUserId;
@@ -489,35 +545,47 @@ export async function POST(request: NextRequest) {
       }
 
       if (!isTargetAdmin && targetUserId) {
-        const updateFields: Record<string, any> = {
-          national_id: cleanId,
-          updated_at: now,
+        const updateFields: Record<string, any> = {};
+
+        const setIfChanged = (col: string, nextVal: string) => {
+          if (!nextVal) return;
+          const prevVal = cleanStr(matchedUserProfile?.[col]);
+          if (prevVal !== nextVal) {
+            updateFields[col] = nextVal;
+          }
         };
 
-        const resolvedFullName = cleanStr(citizenProfile.fullName);
-        const resolvedFirstName = cleanStr(citizenProfile.firstName);
-        const resolvedLastName = cleanStr(citizenProfile.lastName);
-        const resolvedDob = cleanStr(citizenProfile.dateOfBirth);
-        const resolvedGender =
-          citizenProfile.gender && citizenProfile.gender !== "Other" ? citizenProfile.gender : "";
-        const resolvedNationality = cleanStr(citizenProfile.nationality);
-
-        if (resolvedFullName) updateFields.full_name = resolvedFullName;
-        if (resolvedFirstName) updateFields.first_name = resolvedFirstName;
-        if (resolvedLastName) updateFields.last_name = resolvedLastName;
+        setIfChanged("national_id", cleanId);
+        setIfChanged("full_name", cleanStr(mergedCitizenProfile.fullName));
+        setIfChanged("first_name", cleanStr(mergedCitizenProfile.firstName));
+        setIfChanged("last_name", cleanStr(mergedCitizenProfile.lastName));
+        const resolvedDob = cleanStr(mergedCitizenProfile.dateOfBirth);
         if (resolvedDob && /^\d{4}-\d{2}-\d{2}$/.test(resolvedDob)) {
-          updateFields.birthdate = resolvedDob;
+          setIfChanged("birthdate", resolvedDob);
         }
-        if (resolvedGender) updateFields.gender = resolvedGender;
-        if (resolvedNationality) updateFields.nationality = resolvedNationality;
-        if (cleanStr(citizenProfile.photoUrl) && !matchedUserProfile?.avatar_url) {
-          updateFields.avatar_url = citizenProfile.photoUrl;
+        const resolvedGender =
+          mergedCitizenProfile.gender && mergedCitizenProfile.gender !== "Other"
+            ? mergedCitizenProfile.gender
+            : "";
+        setIfChanged("gender", resolvedGender);
+        setIfChanged("nationality", cleanStr(mergedCitizenProfile.nationality));
+        if (cleanStr(mergedCitizenProfile.photoUrl) && !matchedUserProfile?.avatar_url) {
+          const storedAvatarUrl = await ensureStoredAvatarUrl(
+            supabase,
+            targetUserId,
+            mergedCitizenProfile.photoUrl
+          );
+          if (storedAvatarUrl) updateFields.avatar_url = storedAvatarUrl;
         }
 
-        await supabase
-          .from("user_profiles")
-          .update(updateFields)
-          .eq("id", targetUserId);
+        // Only update user_profiles when at least one field actually changed
+        if (Object.keys(updateFields).length > 0) {
+          updateFields.updated_at = now;
+          await supabase
+            .from("user_profiles")
+            .update(updateFields)
+            .eq("id", targetUserId);
+        }
       }
     } catch (dbError) {
       console.warn("Supabase persistence warning in sync-irembo:", dbError);
@@ -529,20 +597,35 @@ export async function POST(request: NextRequest) {
         syncQuality,
         message: diagnosticSummary,
         national_id: cleanId,
-        citizenProfile,
-        dlInfo,
-        theoryExamInfo,
+        citizenProfile: mergedCitizenProfile,
+        dlInfo: mergedDlInfo,
+        theoryExamInfo: mergedTheoryExamInfo,
         examCodes: {
-          practical: practicalCodes,
-          theory: theoryCodes,
+          practical: mergedPracticalCodes,
+          theory: mergedTheoryCodes,
         },
-        examResults,
+        examResults: mergedExamResults,
         iremboDiagnostics: {
           dl: dlDiag,
           theory: theoryDiag,
           exams: examsDiag,
           cachedFieldsRestored,
           summary: diagnosticSummary,
+        },
+        snapshotMeta: {
+          available: snapshotResult.available,
+          saved: snapshotResult.saved,
+          changedCount: snapshotResult.changedFields.length,
+          changedFields: snapshotResult.changedFields.slice(0, 12).map((c) => ({
+            scope: c.scope,
+            field: c.field,
+            action: c.action,
+          })),
+          recoveredCount: snapshotResult.recoveredFields.length,
+          recoveredFields: snapshotResult.recoveredFields.slice(0, 12),
+          lastChangedAt: snapshotResult.lastChangedAt,
+          syncCount: snapshotResult.syncCount,
+          fieldHistory: snapshotResult.fieldHistory.slice(0, 12),
         },
         lastSyncedAt: now,
       },

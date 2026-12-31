@@ -344,12 +344,12 @@ function ExamInvitationsContent({
       .channel(channelName)
       .on(
         "postgres_changes",
-        { event: "*", schema: "public", table: "exam_challenges" },
-        () => fetchChallenges()
-      )
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "exam_challenge_participants" },
+        {
+          event: "*",
+          schema: "public",
+          table: "exam_challenge_participants",
+          filter: `user_id=eq.${user.id}`,
+        },
         () => fetchChallenges()
       )
       .subscribe();
@@ -1404,17 +1404,12 @@ export function ClassmatesView({ navigate, params }: ClassmatesViewProps) {
       .channel(channelName)
       .on(
         "postgres_changes",
-        { event: "*", schema: "public", table: "exam_challenge_participants" },
-        () => {
-          fetchPendingExamInvites();
-          if (selectedFriendRef.current) {
-            fetchChallenges(selectedFriendRef.current.id);
-          }
-        }
-      )
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "exam_challenges" },
+        {
+          event: "*",
+          schema: "public",
+          table: "exam_challenge_participants",
+          filter: `user_id=eq.${user.id}`,
+        },
         () => {
           fetchPendingExamInvites();
           if (selectedFriendRef.current) {
@@ -1433,67 +1428,66 @@ export function ClassmatesView({ navigate, params }: ClassmatesViewProps) {
   useEffect(() => {
     if (!user?.id || typeof window === "undefined") return;
 
-    const channelName = `chat_notifications:${user.id}`;
+    const channelName = `user-inbox:${user.id}`;
     const channel = supabase
       .channel(channelName)
-      .on(
-        "postgres_changes",
-        { event: "INSERT", schema: "public", table: "chat_messages" },
-        async (payload: any) => {
-          const newMsg = payload.new;
-          if (!newMsg || newMsg.sender_id === user.id) return;
-          // Don't notify if we're currently viewing this conversation
-          if (conversationIdRef.current === newMsg.conversation_id) return;
+      .on("broadcast", { event: "unread_changed" }, async (envelope: any) => {
+        const newMsg = envelope?.payload;
+        if (!newMsg || newMsg.read || !newMsg.conversation_id || newMsg.sender_id === user.id) return;
+        // Don't notify if we're currently viewing this conversation
+        if (conversationIdRef.current === newMsg.conversation_id) return;
 
-          // Fetch conversation to get the friend ID
-          const { data: conversation } = await supabase
-            .from("chat_conversations")
-            .select("driver_id, student_id")
-            .eq("id", newMsg.conversation_id)
+        // Fetch conversation to get the friend ID
+        const { data: conversation } = await supabase
+          .from("chat_conversations")
+          .select("driver_id, student_id")
+          .eq("id", newMsg.conversation_id)
+          .maybeSingle();
+
+        if (!conversation) return;
+
+        const friendId = conversation.driver_id === user.id ? conversation.student_id : conversation.driver_id;
+
+        // Update friend last messages
+        setFriendLastMessages((prev) => {
+          const existing = prev.get(friendId);
+          return new Map(prev).set(friendId, {
+            message: newMsg.message,
+            time: newMsg.created_at,
+            unread: (existing?.unread || 0) + 1,
+          });
+        });
+
+        const currentAdminFriend = adminFriendRef.current;
+        let senderName = "Friend";
+        if (currentAdminFriend && newMsg.sender_id === currentAdminFriend.id) {
+          senderName = currentAdminFriend.full_name || "Navo's Admin";
+        } else {
+          // Fetch sender profile
+          const { data: senderProfile } = await supabase
+            .from("user_profiles")
+            .select("full_name, username, role")
+            .eq("id", newMsg.sender_id)
             .maybeSingle();
 
-          if (!conversation) return;
-
-          const friendId = conversation.driver_id === user.id ? conversation.student_id : conversation.driver_id;
-
-          // Update friend last messages
-          setFriendLastMessages((prev) => {
-            const existing = prev.get(friendId);
-            return new Map(prev).set(friendId, {
-              message: newMsg.message,
-              time: newMsg.created_at,
-              unread: (existing?.unread || 0) + 1,
-            });
-          });
-
-          const currentAdminFriend = adminFriendRef.current;
-          let senderName = "Friend";
-          if (currentAdminFriend && newMsg.sender_id === currentAdminFriend.id) {
-            senderName = currentAdminFriend.full_name || "Navo's Admin";
-          } else {
-            // Fetch sender profile
-            const { data: senderProfile } = await supabase
-              .from("user_profiles")
-              .select("full_name, username, role")
-              .eq("id", newMsg.sender_id)
-              .maybeSingle();
-
-            const isSenderAdmin = senderProfile?.role?.toLowerCase() === "admin";
-            senderName = isSenderAdmin
-              ? currentAdminFriend?.full_name || "Navo's Admin"
-              : senderProfile?.full_name || senderProfile?.username || "Friend";
-          }
-          setUnreadNotifications((prev) => {
-            const filtered = prev.filter((n) => n.conversationId !== newMsg.conversation_id);
-            return [...filtered, {
+          const isSenderAdmin = senderProfile?.role?.toLowerCase() === "admin";
+          senderName = isSenderAdmin
+            ? currentAdminFriend?.full_name || "Navo's Admin"
+            : senderProfile?.full_name || senderProfile?.username || "Friend";
+        }
+        setUnreadNotifications((prev) => {
+          const filtered = prev.filter((n) => n.conversationId !== newMsg.conversation_id);
+          return [
+            ...filtered,
+            {
               senderId: newMsg.sender_id,
               senderName,
               message: newMsg.message,
               conversationId: newMsg.conversation_id,
-            }].slice(-5);
-          });
-        }
-      )
+            },
+          ].slice(-5);
+        });
+      })
       .subscribe();
 
     return () => {
@@ -1638,41 +1632,6 @@ export function ClassmatesView({ navigate, params }: ClassmatesViewProps) {
       )
       .subscribe();
 
-    // Subscribe to user_profiles changes for online status and profile updates
-    const profileChannelName = `user_profiles_rt:${user.id}`;
-    const profileChannel = supabase
-      .channel(profileChannelName)
-      .on(
-        "postgres_changes",
-        { event: "UPDATE", schema: "public", table: "user_profiles" },
-        (payload: any) => {
-          const updated = payload.new as FriendProfile;
-          if (!updated?.id) return;
-
-          // Update friends list
-          setFriends((prev) =>
-            prev.map((f) => (f.id === updated.id ? { ...f, ...updated } : f))
-          );
-          // Update classmates list
-          setClassmates((prev) =>
-            prev.map((c) => (c.id === updated.id ? { ...c, ...updated } : c))
-          );
-          // Update selected friend
-          setSelectedFriend((prev) =>
-            prev?.id === updated.id ? { ...prev, ...updated } : prev
-          );
-          // Update requests other_user
-          setRequests((prev) =>
-            prev.map((r) =>
-              r.other_user.id === updated.id
-                ? { ...r, other_user: { ...r.other_user, ...updated } }
-                : r
-            )
-          );
-        }
-      )
-      .subscribe();
-
     // Listen for custom friend-request-updated events from other components (like notifications dropdown)
     const handleFriendRequestEvent = () => {
       void fetchData();
@@ -1681,7 +1640,6 @@ export function ClassmatesView({ navigate, params }: ClassmatesViewProps) {
 
     return () => {
       supabase.removeChannel(reqChannel);
-      supabase.removeChannel(profileChannel);
       window.removeEventListener("friend-request-updated", handleFriendRequestEvent);
     };
   }, [user?.id, supabase, t, fetchData]);

@@ -7,6 +7,7 @@ import {
   type CitizenFullProfile,
 } from "@/lib/live-exam/irembo";
 import { saveNationalIdRecord } from "@/lib/live-exam/save-record";
+import { ensureStoredAvatarUrl } from "@/lib/storage/avatar-uploader";
 
 export const dynamic = "force-dynamic";
 
@@ -431,7 +432,10 @@ export async function POST(request: NextRequest) {
     if (resolvedLastName) profileUpdates.last_name = resolvedLastName;
     if (resolvedFullName) profileUpdates.full_name = resolvedFullName;
     if (resolvedBirthdate) profileUpdates.birthdate = resolvedBirthdate;
-    if (citizen.photoUrl) profileUpdates.avatar_url = citizen.photoUrl;
+    if (citizen.photoUrl) {
+      const storedAvatarUrl = await ensureStoredAvatarUrl(adminSupabase, user.id, citizen.photoUrl);
+      if (storedAvatarUrl) profileUpdates.avatar_url = storedAvatarUrl;
+    }
     if (citizen.nationality) profileUpdates.nationality = citizen.nationality;
     if (citizen.gender) {
       const gLower = citizen.gender.toLowerCase();

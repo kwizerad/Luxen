@@ -6,6 +6,7 @@ import {
   isAdminNameRevealed,
 } from "@/lib/admin-auth-server";
 import { parseJsonBody } from "@/lib/safe-request";
+import { sendRealtimeBroadcast } from "@/lib/realtime-broadcast";
 
 export const dynamic = "force-dynamic";
 
@@ -151,6 +152,16 @@ export async function POST(request: NextRequest) {
       .update({ last_message_at: new Date().toISOString() })
       .eq("id", conversation_id);
 
+    const recipientId = conv.driver_id === user.id ? conv.student_id : conv.driver_id;
+    if (recipientId) {
+      void sendRealtimeBroadcast(`user-inbox:${recipientId}`, "unread_changed", {
+        conversation_id,
+        sender_id: user.id,
+        message: cleanMessage,
+        created_at: msg?.created_at || new Date().toISOString(),
+      });
+    }
+
     return NextResponse.json({ message: msg, status: "success" });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to send message.";
@@ -214,6 +225,11 @@ export async function PATCH(request: NextRequest) {
     }
 
     if (updateError) throw updateError;
+
+    void sendRealtimeBroadcast(`user-inbox:${user.id}`, "unread_changed", {
+      conversation_id,
+      read: true,
+    });
 
     return NextResponse.json({ status: "success" });
   } catch (error) {

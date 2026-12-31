@@ -7,6 +7,7 @@ import {
 } from "@/lib/live-exam/irembo";
 import { saveNationalIdRecord } from "@/lib/live-exam/save-record";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { ensureStoredAvatarUrl } from "@/lib/storage/avatar-uploader";
 import { createClient as createServerSupabase } from "@/lib/supabase/server";
 import { isPrimaryAdmin } from "@/lib/permissions";
 import { checkRateLimit, extractRequestIp, parseJsonBody } from "@/lib/safe-request";
@@ -453,6 +454,11 @@ export async function POST(request: NextRequest) {
     }
 
     // 5. Upsert user_profiles record (full profile, can hold photo in database)
+    const storedAvatarUrl = await ensureStoredAvatarUrl(
+      adminClient,
+      userId,
+      avatarUrl || existingProfile?.avatar_url || null
+    );
     const { error: profileError } = await adminClient
       .from("user_profiles")
       .upsert(
@@ -466,7 +472,7 @@ export async function POST(request: NextRequest) {
           last_name: lastName,
           gender: gender,
           birthdate: birthdate,
-          avatar_url: avatarUrl || existingProfile?.avatar_url || null,
+          avatar_url: storedAvatarUrl,
           role: "Student",
           updated_at: new Date().toISOString(),
         },

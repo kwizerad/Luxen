@@ -472,7 +472,7 @@ export function RotaQuestionComposer({
                       <RoadSignSvg signId={displayPreview.svgSignId} className="w-14 h-14" />
                     </div>
                   ) : displayPreview.imageUrl ? (
-                    <div className="shrink-0 flex items-center justify-center rounded-lg bg-white border border-border p-1.5 w-28 h-22 overflow-hidden">
+                    <div className="shrink-0 flex items-center justify-center rounded-lg bg-white border border-border p-1.5 w-28 h-20 overflow-hidden">
                       <img
                         src={displayPreview.imageUrl}
                         alt=""

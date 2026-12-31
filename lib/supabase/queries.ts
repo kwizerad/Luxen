@@ -464,7 +464,11 @@ export async function getPublicExamQuestions(categoryId?: string, search?: strin
     throw new Error("Unauthorized");
   }
 
-  let query = supabase.from("exam_questions").select("*");
+  let query = supabase
+    .from("exam_questions")
+    .select(
+      "id, category_id, question, option_a, option_b, option_c, option_d, correct_answer, explanation, question_image, option_a_image, option_b_image, option_c_image, option_d_image, language, created_at"
+    );
 
   if (categoryId) {
     query = query.eq("category_id", categoryId);
@@ -474,7 +478,7 @@ export async function getPublicExamQuestions(categoryId?: string, search?: strin
     query = query.or(`question.ilike.%${search}%,option_a.ilike.%${search}%,option_b.ilike.%${search}%,option_c.ilike.%${search}%,option_d.ilike.%${search}%,explanation.ilike.%${search}%`);
   }
 
-  const { data: questions, error } = await query.order("created_at", { ascending: false });
+  const { data: questions, error } = await query.order("created_at", { ascending: false }).limit(500);
 
   if (error) throw error;
   return { questions: questions || [] };
@@ -2077,11 +2081,15 @@ export async function getUsers(type: "students" | "admins" = "students") {
     throw new Error("Unauthorized - Admin access required");
   }
 
-  // Get users from user_profiles table
+  // Get users from user_profiles table (explicit columns, bounded)
   const { data: profiles, error } = await supabase
     .from("user_profiles")
-    .select("*")
-    .eq(type === "admins" ? "role" : "role", type === "admins" ? "Admin" : "Student");
+    .select(
+      "id, email, username, full_name, first_name, last_name, phone_number, role, avatar_url, national_id, id_verified, provision_verified, banned, last_seen, created_at"
+    )
+    .eq("role", type === "admins" ? "Admin" : "Student")
+    .order("created_at", { ascending: false })
+    .limit(500);
 
   if (error) {
     console.error("Failed to fetch users from user_profiles:", error);

@@ -206,7 +206,11 @@ export function GroupExamLiveHUD({
       .subscribe();
 
     channelRef.current = channel;
-    const interval = setInterval(() => void fetchParticipants(), 5000);
+    const interval = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void fetchParticipants();
+      }
+    }, 15_000);
 
     return () => {
       supabase.removeChannel(channel);

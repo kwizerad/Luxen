@@ -127,22 +127,13 @@ export function GlobalGroupExamInvite() {
           checkForPendingInvites();
         }
       )
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "exam_challenges",
-        },
-        () => {
-          checkForPendingInvites();
-        }
-      )
       .subscribe();
 
     const interval = setInterval(() => {
-      checkForPendingInvites();
-    }, 8000);
+      if (document.visibilityState === "visible") {
+        checkForPendingInvites();
+      }
+    }, 30_000);
 
     return () => {
       supabase.removeChannel(channel);

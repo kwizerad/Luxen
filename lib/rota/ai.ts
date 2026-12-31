@@ -34,6 +34,15 @@ function languageScriptRule(lang: RotaLanguage): string {
   return "You MUST write your entire response strictly in natural, clear English. Do not switch to Kinyarwanda or French.";
 }
 
+function languageMatchRule(fallbackLang: RotaLanguage): string {
+  const fallbackName = languageFullName(fallbackLang);
+  return [
+    "CRITICAL LANGUAGE RULE: Carefully detect the language of the exact question/topic asked by the student (for example Kinyarwanda, English, French, or any other language) and write your ENTIRE response strictly in THAT SAME language.",
+    `If the question is mixed-language, respond in its primary/dominant language. Only fall back to ${fallbackName} if the question contains no clear language (such as only a number or symbol).`,
+    "Never switch to a different language than the question that was asked.",
+  ].join(" ");
+}
+
 function extractInteractionText(interaction: any): string {
   if (typeof interaction?.output_text === "string" && interaction.output_text.trim()) {
     return interaction.output_text;
@@ -68,14 +77,14 @@ function extractJsonObject<T = Record<string, any>>(rawText: string): T | null {
 async function runRotaInteraction(params: {
   systemInstruction: string;
   input: string;
-  responseFormat?: Record<string, any>;
+  jsonSchema?: Record<string, any>;
   timeoutMs?: number;
 }): Promise<string> {
   if (!isAiConfigured()) {
     throw new Error("AI answers require GEMINI_API_KEY to be configured on the server.");
   }
   const aiClient = getAiClient();
-  const timeoutMs = params.timeoutMs ?? 14000;
+  const timeoutMs = params.timeoutMs ?? 16000;
   let lastError: unknown = null;
 
   for (const model of MODEL_CANDIDATES) {
@@ -87,8 +96,12 @@ async function runRotaInteraction(params: {
         generation_config: { thinking_level: "low" },
         store: false,
       };
-      if (params.responseFormat) {
-        payload.response_format = params.responseFormat;
+      if (params.jsonSchema) {
+        payload.response_format = {
+          type: "text",
+          mime_type: "application/json",
+          schema: params.jsonSchema,
+        };
       }
 
       const interaction = await Promise.race([
@@ -113,6 +126,7 @@ export async function answerQuestionAsBot(params: {
   botName: string;
   language: RotaLanguage;
   prompt: string;
+  questionMode?: "bank" | "explain_term" | "custom";
   term?: string | null;
   options?: RotaOptionItem[];
   referenceAnswer?: string | null;
@@ -120,33 +134,42 @@ export async function answerQuestionAsBot(params: {
   hasImage?: boolean;
 }): Promise<string> {
   const cleanBotName = params.botName.replace(/\s*\(Bot\)$/i, "").trim() || "Sofia";
-  const langName = languageFullName(params.language);
+  const isCustomQuestion = params.questionMode === "custom";
 
   const contextParts: string[] = [];
   if (params.term) contextParts.push(`Topic / Term: ${params.term}`);
-  contextParts.push(`Question: ${params.prompt}`);
+  contextParts.push(`Question to answer: ${params.prompt}`);
   if (params.hasImage) {
     contextParts.push("Note: This question accompanies a road sign or driving scene illustration.");
   }
   if (Array.isArray(params.options) && params.options.length > 0) {
     contextParts.push(
-      `Options:\n${params.options.map((o) => `${o.letter}. ${o.text}`).join("\n")}`
+      `Answer choices:\n${params.options.map((o) => `${o.letter}. ${o.text}`).join("\n")}`
     );
   }
-  if (params.referenceAnswer) {
-    contextParts.push(`Reference context (summarize accurately in ${langName} if helpful): ${params.referenceAnswer}`);
-  } else if (params.explanation) {
-    contextParts.push(`Rule context (use if relevant): ${params.explanation}`);
+  if (!isCustomQuestion && params.referenceAnswer) {
+    contextParts.push(
+      `Official reference (verify and express clearly in the exact language of the question): ${params.referenceAnswer}`
+    );
+  } else if (!isCustomQuestion && params.explanation) {
+    contextParts.push(
+      `Rule explanation (verify and express clearly in the exact language of the question): ${params.explanation}`
+    );
+  } else if (isCustomQuestion && params.referenceAnswer) {
+    contextParts.push(
+      `Optional note from the asker (only use if factually accurate for traffic law): ${params.referenceAnswer}`
+    );
   }
 
   const raw = await runRotaInteraction({
     systemInstruction: [
-      `You are ${cleanBotName}, an expert, quick-thinking driving instructor and player competing in the Navo Rota quiz game.`,
-      languageScriptRule(params.language),
-      "Even if the user's question is phrased in another language or mixes languages, always answer strictly in the required room language above.",
-      "Give a direct, accurate, clear answer in 2 to 4 concise sentences (under 550 characters).",
-      "For Rwanda road rules or general driving theory, give the exact legal rule and practical safety reason. For custom/random trivia or scenario questions on any subject, answer accurately and intelligently.",
-      "Never use markdown, bullet points, asterisks, quotes around your whole message, or emojis.",
+      `You are ${cleanBotName}, a certified Rwanda Highway Code driving instructor and sharp competitor in the Navo Rota quiz game.`,
+      languageMatchRule(params.language),
+      "Directly answer the EXACT question asked in the first sentence—never dodge, generalize, or repeat the question verbatim.",
+      "For traffic-rule, road-sign, speed-limit, right-of-way, intersection, or driving-safety questions, give the precise Rwanda/international legal rule (include exact speeds, distances, signals, priority order, or legal duty when applicable) followed by a brief practical safety reason.",
+      "If the student asks a random/custom scenario question, break down the exact action the driver must take and why.",
+      "If an answer choice list is provided, explicitly state the best option letter and explain why it is right.",
+      "Write 2 to 4 clear, natural, accurate sentences (under 620 characters). Plain text only: no markdown, asterisks, bullet points, hashtags, or emojis.",
     ].join(" "),
     input: contextParts.join("\n\n"),
   });
@@ -161,19 +184,26 @@ export async function answerQuestionAsBot(params: {
 export async function gradeOpenEndedAnswerWithAi(params: {
   language: RotaLanguage;
   prompt: string;
+  questionMode?: "bank" | "explain_term" | "custom";
   term?: string | null;
   referenceAnswer?: string | null;
   explanation?: string | null;
   playerAnswer: string;
 }): Promise<{ isCorrect: boolean; feedback: string }> {
-  const langName = languageFullName(params.language);
+  const isCustomQuestion = params.questionMode === "custom";
   const inputLines = [
     params.term ? `Term: ${params.term}` : null,
     `Question: ${params.prompt}`,
-    params.referenceAnswer ? `Expected answer / reference: ${params.referenceAnswer}` : null,
-    params.explanation ? `Rule explanation: ${params.explanation}` : null,
+    !isCustomQuestion && params.referenceAnswer
+      ? `Expected answer / reference: ${params.referenceAnswer}`
+      : isCustomQuestion && params.referenceAnswer
+      ? `Asker note (verify against real traffic law): ${params.referenceAnswer}`
+      : null,
+    !isCustomQuestion && params.explanation
+      ? `Rule explanation: ${params.explanation}`
+      : null,
     `Student reply: ${params.playerAnswer}`,
-    `Respond in JSON with boolean "isCorrect" and concise 1-sentence "feedback" written strictly in ${langName}.`,
+    'Respond in JSON with boolean "isCorrect" and concise 1-sentence "feedback" written in the exact same language as the question (or the student reply if clearer).',
   ]
     .filter(Boolean)
     .join("\n");
@@ -181,12 +211,13 @@ export async function gradeOpenEndedAnswerWithAi(params: {
   const raw = await runRotaInteraction({
     systemInstruction: [
       "You are Sofia, an impartial Rwanda Highway Code and driving theory examiner grading a student's short open-ended answer.",
-      languageScriptRule(params.language),
-      "Evaluate the core meaning fairly: if the student states the correct core rule or answer (even briefly or with minor spelling typos), mark isCorrect=true. If factually wrong, dangerous on the road, or irrelevant/gibberish, mark isCorrect=false.",
-      'Return ONLY a JSON object with keys "isCorrect" (boolean) and "feedback" (string, max 160 chars, no markdown).',
+      languageMatchRule(params.language),
+      "Evaluate the core meaning fairly across languages: if the student states the correct core rule or answer (even briefly or with minor spelling typos), mark isCorrect=true. If factually wrong, dangerous on the road, or irrelevant/gibberish, mark isCorrect=false.",
+      "In your feedback sentence, briefly confirm the exact rule or correct the key mistake in the exact same language as the question asked.",
+      'Return ONLY a JSON object with keys "isCorrect" (boolean) and "feedback" (string, max 170 chars, no markdown).',
     ].join(" "),
     input: inputLines,
-    responseFormat: {
+    jsonSchema: {
       type: "object",
       properties: {
         isCorrect: { type: "boolean" },
@@ -244,22 +275,31 @@ export async function generateCustomRotaQuestionWithAi(params: {
   const catHint = params.category && params.category !== "all" ? params.category : "traffic rules";
   const diffHint = params.difficulty && params.difficulty !== "all" ? params.difficulty : "medium";
 
+  const languageDirective = topicText
+    ? languageMatchRule(params.language)
+    : languageScriptRule(params.language);
+
   const raw = await runRotaInteraction({
     systemInstruction: [
-      "You are Sofia, an experienced driving instructor creating an original, practical quiz question for Navo Rota.",
-      languageScriptRule(params.language),
-      `Write the question, all 4 options, referenceAnswer, and explanation strictly in ${langName}.`,
+      "You are Sofia, an experienced Rwanda Highway Code driving instructor creating an original, practical quiz question for Navo Rota.",
+      languageDirective,
+      topicText
+        ? "Write the question, all 4 options, referenceAnswer, and explanation in the exact same language as the requested topic (falling back to " + langName + " only if unclear)."
+        : `Write the question, all 4 options, referenceAnswer, and explanation strictly in ${langName}.`,
       "Make the question crystal clear, unambiguous, realistic, and accurate to Rwanda/international traffic laws (or the specific custom topic requested).",
+      "Make sure the explanation cites the exact rule and practical safety reason concisely.",
       "Return ONLY valid JSON matching the schema with no markdown fences.",
     ].join(" "),
     input: [
-      `Language: ${langName}`,
+      `Default room language: ${langName}`,
       `Format: ${responseType}`,
       `Category: ${catHint}`,
       `Difficulty: ${diffHint}`,
-      topicText ? `Custom topic requested by player: ${topicText}` : "Topic: any high-value driving safety or road rule.",
+      topicText
+        ? `Custom topic requested by player: ${topicText}`
+        : "Topic: any high-value driving safety or Rwanda traffic rule.",
     ].join("\n"),
-    responseFormat: {
+    jsonSchema: {
       type: "object",
       properties: {
         prompt: { type: "string" },
@@ -305,7 +345,7 @@ export async function generateCustomRotaQuestionWithAi(params: {
       cleanAiText(parsed.optionD, 150) || "Option D",
     ],
     correctAnswer,
-    referenceAnswer: cleanAiText(parsed.referenceAnswer || parsed.explanation, 240),
-    explanation: cleanAiText(parsed.explanation || parsed.referenceAnswer, 240),
+    referenceAnswer: cleanAiText(parsed.referenceAnswer || parsed.explanation, 280),
+    explanation: cleanAiText(parsed.explanation || parsed.referenceAnswer, 280),
   };
 }

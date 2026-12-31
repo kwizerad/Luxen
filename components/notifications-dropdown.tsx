@@ -10,7 +10,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
-import { Bell, Check, Trash2, Info, CheckCircle, AlertTriangle, XCircle, FileText, UserPlus, Trophy, Settings, Swords, Users, UserCheck, UserX } from "lucide-react";
+import { Bell, Check, Trash2, Info, CheckCircle, AlertTriangle, XCircle, FileText, UserPlus, Trophy, Settings, Swords, Users, UserCheck, UserX, Gamepad2 } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import { Loader2 } from "lucide-react";
 import {
@@ -44,6 +44,7 @@ const typeIcons: Record<string, React.ComponentType<{ className?: string }>> = {
   reminder: Info,
   admin_message: Info,
   exam_challenge_invite: Swords,
+  rota_invite: Gamepad2,
   friend_request: Users,
   friend_request_accepted: CheckCircle,
   friend_request_rejected: XCircle,
@@ -62,6 +63,7 @@ const typeColors: Record<string, string> = {
   announcement: "text-red-500 bg-red-50",
   admin_message: "text-blue-500 bg-blue-50",
   exam_challenge_invite: "text-purple-500 bg-purple-50",
+  rota_invite: "text-emerald-600 bg-emerald-50",
   friend_request: "text-cyan-500 bg-cyan-50",
   friend_request_accepted: "text-green-500 bg-green-50",
   friend_request_rejected: "text-red-500 bg-red-50",
@@ -212,6 +214,45 @@ export function NotificationsDropdown() {
     if (!user?.id || typeof window === "undefined") return;
 
     const supabase = createClient();
+    const handleNotificationPayload = (payload: any) => {
+      const currentUser = userRef.current;
+      if (!currentUser?.id) return;
+
+      if (payload.eventType === "INSERT") {
+        const newNotification = payload.new as Notification;
+        if (!isNotificationForUser(newNotification, currentUser)) return;
+
+        setNotifications((prev) => {
+          if (prev.some((n) => n.id === newNotification.id)) return prev;
+          return [newNotification, ...prev];
+        });
+        setUnreadCount((prev) => prev + 1);
+
+        playNotificationSound();
+        if (newNotification.type?.startsWith("friend_request")) {
+          window.dispatchEvent(new CustomEvent("friend-request-updated"));
+        }
+        if (
+          newNotification.type === "rota_invite" ||
+          (newNotification.data as any)?.kind === "rota_invite"
+        ) {
+          window.dispatchEvent(new CustomEvent("rota-invite-updated"));
+        }
+        toast.success(newNotification.title, {
+          description: newNotification.message,
+        });
+      } else if (payload.eventType === "UPDATE") {
+        const updated = payload.new as Notification;
+        setNotifications((prev) =>
+          prev.map((n) => (n.id === updated.id ? { ...n, ...updated } : n))
+        );
+      } else if (payload.eventType === "DELETE") {
+        const deleted = payload.old as Notification;
+        setNotifications((prev) => prev.filter((n) => n.id !== deleted.id));
+        setUnreadCount((prev) => Math.max(0, prev - 1));
+      }
+    };
+
     const channel = supabase
       .channel(`notif-rt-${user.id}-${Math.random().toString(36).slice(2)}`)
       .on(
@@ -220,39 +261,19 @@ export function NotificationsDropdown() {
           event: "*",
           schema: "public",
           table: "notifications",
+          filter: `user_id=eq.${user.id}`,
         },
-        (payload: any) => {
-          const currentUser = userRef.current;
-          if (!currentUser?.id) return;
-
-          if (payload.eventType === "INSERT") {
-            const newNotification = payload.new as Notification;
-            if (!isNotificationForUser(newNotification, currentUser)) return;
-
-            setNotifications((prev) => {
-              if (prev.some((n) => n.id === newNotification.id)) return prev;
-              return [newNotification, ...prev];
-            });
-            setUnreadCount((prev) => prev + 1);
-
-            playNotificationSound();
-            if (newNotification.type?.startsWith("friend_request")) {
-              window.dispatchEvent(new CustomEvent("friend-request-updated"));
-            }
-            toast.success(newNotification.title, {
-              description: newNotification.message,
-            });
-          } else if (payload.eventType === "UPDATE") {
-            const updated = payload.new as Notification;
-            setNotifications((prev) =>
-              prev.map((n) => (n.id === updated.id ? { ...n, ...updated } : n))
-            );
-          } else if (payload.eventType === "DELETE") {
-            const deleted = payload.old as Notification;
-            setNotifications((prev) => prev.filter((n) => n.id !== deleted.id));
-            setUnreadCount((prev) => Math.max(0, prev - 1));
-          }
-        }
+        handleNotificationPayload
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "notifications",
+          filter: "user_id=is.null",
+        },
+        handleNotificationPayload
       )
       .subscribe();
 
@@ -517,9 +538,14 @@ export function NotificationsDropdown() {
         ) : (
           <div className="divide-y">
             {notifications.map((notification) => {
-              const Icon = typeIcons[notification.type] || Info;
+              const isRotaInvite =
+                notification.type === "rota_invite" ||
+                (notification.data as any)?.kind === "rota_invite";
+              const Icon = isRotaInvite ? Gamepad2 : typeIcons[notification.type] || Info;
               const priorityClass = priorityColors[notification.priority] || priorityColors.normal;
-              const colorClass = typeColors[notification.type] || typeColors.info;
+              const colorClass = isRotaInvite
+                ? typeColors.rota_invite
+                : typeColors[notification.type] || typeColors.info;
               return (
                 <DropdownMenuItem
                   key={notification.id}
@@ -544,6 +570,19 @@ export function NotificationsDropdown() {
                       <p className="text-xs text-muted-foreground line-clamp-2">
                         {notification.message}
                       </p>
+                      {isRotaInvite && (
+                        <div className="flex items-center gap-2 mt-2" onClick={(e) => e.stopPropagation()}>
+                          <Button
+                            size="sm"
+                            variant="default"
+                            onClick={() => void handleNotificationClick(notification)}
+                            className="h-7 px-3 text-xs bg-emerald-600 hover:bg-emerald-700 text-white"
+                          >
+                            <Gamepad2 className="h-3.5 w-3.5 mr-1" />
+                            Join Room
+                          </Button>
+                        </div>
+                      )}
                       {notification.type === "friend_request" && !notification.is_read && (
                         <div className="flex items-center gap-2 mt-2" onClick={(e) => e.stopPropagation()}>
                           <Button

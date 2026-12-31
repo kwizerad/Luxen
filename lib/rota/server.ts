@@ -151,6 +151,7 @@ export function toClientRoomState(
     settings: normalizedRoomSettings,
     players: room.players,
     invitedUserIds: Array.isArray(room.invitedUserIds) ? room.invitedUserIds : [],
+    invitedPlayers: Array.isArray(room.invitedPlayers) ? room.invitedPlayers : [],
     roundIndex: room.roundIndex,
     totalRounds: room.totalRounds,
     questionerPlayerId: room.questionerPlayerId,
@@ -746,6 +747,7 @@ export async function createRotaRoom(
     history: [],
     usedQuestionIds: [],
     invitedUserIds: [],
+    invitedPlayers: [],
     lastWinnerId: null,
     wheelAngle: 0,
     updatedAt: Date.now(),
@@ -760,13 +762,19 @@ export async function createRotaRoom(
   return saveRotaRoom(adminClient, room);
 }
 
+export interface RotaInviteResult {
+  invited: string[];
+  notifiedCount: number;
+  failedCount: number;
+}
+
 export async function sendRotaFriendInvites(
   adminClient: SupabaseClient,
   room: RotaStoredRoom,
   senderId: string,
   senderName: string,
   rawInviteIds: string[]
-): Promise<string[]> {
+): Promise<RotaInviteResult> {
   const uniqueIds = Array.from(
     new Set(
       rawInviteIds
@@ -774,48 +782,130 @@ export async function sendRotaFriendInvites(
         .slice(0, 7)
     )
   );
-  if (uniqueIds.length === 0) return [];
-
-  const { data: acceptedRequests } = await adminClient
-    .from("classmate_requests")
-    .select("sender_id, receiver_id")
-    .eq("status", "accepted")
-    .or(`sender_id.eq.${senderId},receiver_id.eq.${senderId}`);
-
-  const friendIds = new Set<string>();
-  for (const req of acceptedRequests || []) {
-    if (req.sender_id === senderId) friendIds.add(req.receiver_id);
-    if (req.receiver_id === senderId) friendIds.add(req.sender_id);
+  if (uniqueIds.length === 0) {
+    return { invited: [], notifiedCount: 0, failedCount: 0 };
   }
 
+  const [{ data: sentAccepted }, { data: receivedAccepted }] = await Promise.all([
+    adminClient
+      .from("classmate_requests")
+      .select("receiver_id")
+      .eq("sender_id", senderId)
+      .eq("status", "accepted"),
+    adminClient
+      .from("classmate_requests")
+      .select("sender_id")
+      .eq("receiver_id", senderId)
+      .eq("status", "accepted"),
+  ]);
+
+  const friendIds = new Set<string>();
+  for (const req of sentAccepted || []) {
+    if (req.receiver_id) friendIds.add(req.receiver_id);
+  }
+  for (const req of receivedAccepted || []) {
+    if (req.sender_id) friendIds.add(req.sender_id);
+  }
+
+  const eligibleIds = uniqueIds.filter(
+    (id) => friendIds.has(id) && !room.players.some((p) => p.id === id)
+  );
+  if (eligibleIds.length === 0) {
+    return { invited: [], notifiedCount: 0, failedCount: 0 };
+  }
+
+  // Look up real display names for pending invite chips in the lobby
+  const nameMap = new Map<string, string>();
+  try {
+    const { data: profiles } = await adminClient
+      .from("user_profiles")
+      .select("id, full_name, username")
+      .in("id", eligibleIds);
+    for (const p of profiles || []) {
+      const display = sanitizeText(p.full_name || p.username || "Driver", 32) || "Driver";
+      nameMap.set(p.id, display);
+    }
+  } catch {
+    // Non-fatal profile lookup
+  }
+
+  if (!Array.isArray(room.invitedUserIds)) room.invitedUserIds = [];
+  if (!Array.isArray(room.invitedPlayers)) room.invitedPlayers = [];
+
   const invited: string[] = [];
-  for (const targetId of uniqueIds) {
-    if (!friendIds.has(targetId)) continue;
+  let notifiedCount = 0;
+  let failedCount = 0;
+  const inviteActionUrl = `/dashboard#rota?code=${encodeURIComponent(room.code)}`;
+  const inviteData = {
+    kind: "rota_invite",
+    sender_id: senderId,
+    sender_name: senderName,
+    room_code: room.code,
+    language: room.settings.language,
+  };
+
+  for (const targetId of eligibleIds) {
     invited.push(targetId);
     if (!room.invitedUserIds.includes(targetId)) {
       room.invitedUserIds.push(targetId);
     }
+    const displayName = nameMap.get(targetId) || "Driver";
+    const existingIdx = room.invitedPlayers.findIndex((p) => p.id === targetId);
+    if (existingIdx === -1) {
+      room.invitedPlayers.push({ id: targetId, name: displayName });
+    } else if (displayName !== "Driver") {
+      room.invitedPlayers[existingIdx].name = displayName;
+    }
+
+    const baseNotification = {
+      target_user_id: targetId,
+      title: "Rota Game Invite",
+      message: `${senderName} invited you to play Rota (Room ${room.code}).`,
+      data: inviteData,
+      sender_id: senderId,
+      sender_name: senderName,
+      action_url: inviteActionUrl,
+      priority: "normal",
+    };
+
     try {
-      await adminClient.from("notifications").insert({
-        target_user_id: targetId,
-        type: "rota_invite",
-        title: "Rota Game Invite",
-        message: `${senderName} invited you to play Rota (Room ${room.code}).`,
-        data: {
-          sender_id: senderId,
-          sender_name: senderName,
-          room_code: room.code,
-          language: room.settings.language,
-        },
-        sender_id: senderId,
-        sender_name: senderName,
-        action_url: `/dashboard#rota?code=${encodeURIComponent(room.code)}`,
-      });
-    } catch {
-      // Non-fatal notification insert
+      const { error: primaryError } = await adminClient
+        .from("notifications")
+        .insert({ ...baseNotification, type: "rota_invite" });
+
+      if (!primaryError) {
+        notifiedCount += 1;
+        continue;
+      }
+
+      const errCode = String((primaryError as any)?.code || "");
+      const errMsg = String(primaryError.message || "").toLowerCase();
+      // Fallback when the live DB notifications_type_check constraint does not yet include 'rota_invite'
+      if (
+        errCode === "23514" ||
+        errMsg.includes("notifications_type_check") ||
+        errMsg.includes("check constraint")
+      ) {
+        const { error: fallbackError } = await adminClient
+          .from("notifications")
+          .insert({ ...baseNotification, type: "exam_challenge_invite" });
+        if (!fallbackError) {
+          notifiedCount += 1;
+          continue;
+        }
+        console.error("[Rota Invite] Fallback notification insert failed:", fallbackError.message);
+        failedCount += 1;
+      } else {
+        console.error("[Rota Invite] Notification insert failed:", primaryError.message);
+        failedCount += 1;
+      }
+    } catch (err) {
+      console.error("[Rota Invite] Unexpected notification error:", err);
+      failedCount += 1;
     }
   }
-  return invited;
+
+  return { invited, notifiedCount, failedCount };
 }
 
 function itemHasVisual(item: RotaQuestionSearchItem): boolean {
@@ -1492,13 +1582,7 @@ export function buildServerQuestionFromAskPayload(
         deadlineAt: now + timerMs,
         correctAnswer,
         referenceAnswer: referenceAnswer || null,
-        explanation:
-          referenceAnswer ||
-          (lang === "rw"
-            ? "Iki kibazo cyabajijwe n'umukinnyi."
-            : lang === "fr"
-            ? "Question posée par un joueur."
-            : "Player-submitted traffic rule question."),
+        explanation: referenceAnswer || "",
       },
     };
   }

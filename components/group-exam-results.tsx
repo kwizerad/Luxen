@@ -125,7 +125,11 @@ export function GroupExamResults({
       window.dispatchEvent(new CustomEvent("exam-state-change"));
     }
     fetchResults();
-    const interval = setInterval(fetchResults, 3500);
+    const interval = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        fetchResults();
+      }
+    }, 15_000);
 
     const channelName = `group-results-${challengeId}-${Math.random().toString(36).slice(2, 7)}`;
     const channel = supabase
@@ -147,15 +151,6 @@ export function GroupExamResults({
           schema: "public",
           table: "exam_challenges",
           filter: `id=eq.${challengeId}`,
-        },
-        () => fetchResults()
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "exam_attempts",
         },
         () => fetchResults()
       )

@@ -102,25 +102,38 @@ export async function GET(request: NextRequest) {
         .select(
           "id, full_name, username, first_name, last_name, email, phone_number, role, avatar_url, banned, is_online, created_at, last_seen"
         )
-        .order("created_at", { ascending: false }),
+        .order("created_at", { ascending: false })
+        .limit(1000),
       adminClient
         .from("exam_attempts")
-        .select("id, user_id, score_percentage, status, duration_seconds, started_at, completed_at, created_at"),
+        .select("id, user_id, score_percentage, status, duration_seconds, started_at, completed_at, created_at")
+        .order("created_at", { ascending: false })
+        .limit(5000),
       adminClient
         .from("module_exam_attempts")
-        .select("id, user_id, score_percentage, passed, status, duration_seconds, started_at, completed_at, created_at"),
+        .select("id, user_id, score_percentage, passed, status, duration_seconds, started_at, completed_at, created_at")
+        .order("created_at", { ascending: false })
+        .limit(5000),
       adminClient
         .from("student_lesson_progress")
-        .select("user_id, completed, time_spent_seconds, updated_at, completed_at, created_at"),
+        .select("user_id, completed, time_spent_seconds, updated_at, completed_at, created_at")
+        .limit(10000),
       adminClient
         .from("student_module_progress")
-        .select("user_id, lessons_completed, total_lessons, exam_passed, time_spent_seconds, updated_at, completed_at"),
+        .select("user_id, lessons_completed, total_lessons, exam_passed, time_spent_seconds, updated_at, completed_at")
+        .limit(5000),
       adminClient
         .from("exam_challenge_participants")
-        .select("user_id, status, is_winner, completed_at, created_at"),
-      adminClient.from("user_reports").select("user_id, status, created_at"),
-      adminClient.from("exam_retake_requests").select("user_id, status, created_at"),
-      adminClient.from("login_history").select("user_id, login_at, created_at"),
+        .select("user_id, status, is_winner, completed_at, created_at")
+        .order("created_at", { ascending: false })
+        .limit(5000),
+      adminClient.from("user_reports").select("user_id, status, created_at").limit(2000),
+      adminClient.from("exam_retake_requests").select("user_id, status, created_at").limit(2000),
+      adminClient
+        .from("login_history")
+        .select("user_id, login_at, created_at")
+        .order("login_at", { ascending: false })
+        .limit(5000),
       computePlatformQualificationData(adminClient),
     ]);
 

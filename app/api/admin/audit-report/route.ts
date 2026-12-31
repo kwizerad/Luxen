@@ -72,49 +72,59 @@ export async function GET() {
   try {
     const supabase = createAdminClient();
 
-    // 1. Fetch Courses Data
-    const { data: rawModules } = await supabase
-      .from("course_modules")
-      .select("*")
-      .order("order_index", { ascending: true });
+    // Fetch audit datasets in parallel with minimal column projections (excludes large answers JSONB)
+    const [
+      { data: rawModules },
+      { data: rawLessons },
+      { data: rawCategories },
+      { data: rawSettings },
+      { data: rawQuestions },
+      { data: rawAttempts },
+      { data: rawChallenges },
+      { data: rawParticipants },
+    ] = await Promise.all([
+      supabase
+        .from("course_modules")
+        .select("id, title, is_published, order_index")
+        .order("order_index", { ascending: true }),
+      supabase
+        .from("course_lessons")
+        .select("id, module_id, is_published, content, topics, order_index")
+        .order("order_index", { ascending: true }),
+      supabase
+        .from("exam_categories")
+        .select("id, name, is_published, created_at")
+        .order("created_at", { ascending: true }),
+      supabase
+        .from("exam_settings")
+        .select("category_id, question_count, duration_minutes"),
+      supabase
+        .from("exam_questions")
+        .select("id, category_id, correct_answer, option_a, option_b, question_image, option_a_image, option_b_image, option_c_image, option_d_image, explanation")
+        .limit(5000),
+      supabase
+        .from("exam_attempts")
+        .select("id, user_id, status, score_percentage, duration_seconds, created_at")
+        .order("created_at", { ascending: false })
+        .limit(5000),
+      supabase
+        .from("exam_challenges")
+        .select("id, status, created_at")
+        .order("created_at", { ascending: false })
+        .limit(2000),
+      supabase
+        .from("exam_challenge_participants")
+        .select("challenge_id, status")
+        .limit(5000),
+    ]);
+
     const modules = rawModules || [];
-
-    const { data: rawLessons } = await supabase
-      .from("course_lessons")
-      .select("*")
-      .order("order_index", { ascending: true });
     const lessons = rawLessons || [];
-
-    // 2. Fetch Exams Data
-    const { data: rawCategories } = await supabase
-      .from("exam_categories")
-      .select("*")
-      .order("created_at", { ascending: true });
     const categories = rawCategories || [];
-
-    const { data: rawSettings } = await supabase
-      .from("exam_settings")
-      .select("*");
     const settings = rawSettings || [];
-
-    const { data: rawQuestions } = await supabase
-      .from("exam_questions")
-      .select("*");
     const questions = rawQuestions || [];
-
-    const { data: rawAttempts } = await supabase
-      .from("exam_attempts")
-      .select("*");
     const attempts = rawAttempts || [];
-
-    const { data: rawChallenges } = await supabase
-      .from("exam_challenges")
-      .select("*");
     const challenges = rawChallenges || [];
-
-    const { data: rawParticipants } = await supabase
-      .from("exam_challenge_participants")
-      .select("*");
     const participants = rawParticipants || [];
 
     // Process Courses Audit

@@ -180,6 +180,10 @@ export function RotaQuestionStage({
       if (remainMs <= 0 && timeoutSentFor !== question.id) {
         setTimeoutSentFor(question.id);
         onTimeout();
+        // Allow retry if server did not advance phase after 4s
+        window.setTimeout(() => {
+          setTimeoutSentFor((curr) => (curr === question.id ? "" : curr));
+        }, 4000);
       }
     };
     update();
@@ -203,9 +207,22 @@ export function RotaQuestionStage({
           <p className="text-sm font-semibold text-foreground">{question.prompt}</p>
         </div>
 
-        <div className="rounded-lg bg-muted/60 px-4 py-3 space-y-1">
-          <p className="text-xs text-muted-foreground">
-            {strings.playerReply} · {pendingReply.playerName}
+        <div
+          className={`rounded-xl px-4 py-3.5 space-y-1.5 border ${
+            /\(Bot\)$/i.test(pendingReply.playerName)
+              ? "border-primary/35 bg-primary/5"
+              : "border-border bg-muted/60"
+          }`}
+        >
+          <p className="text-xs font-semibold text-muted-foreground flex items-center gap-1.5">
+            {/\(Bot\)$/i.test(pendingReply.playerName) && (
+              <Sparkles className="w-3.5 h-3.5 text-primary shrink-0" />
+            )}
+            <span>
+              {/\(Bot\)$/i.test(pendingReply.playerName)
+                ? `${strings.sofiaAnswerTitle} · ${pendingReply.playerName}`
+                : `${strings.playerReply} · ${pendingReply.playerName}`}
+            </span>
           </p>
           <p className="text-sm font-medium text-foreground leading-relaxed whitespace-pre-wrap">
             {pendingReply.text}
@@ -400,7 +417,7 @@ export function RotaQuestionStage({
       <div className="flex flex-col sm:flex-row sm:items-center gap-4 py-1">
         {question?.svgSignId ? (
           <div className="shrink-0 flex items-center justify-center rounded-2xl border border-border bg-white/95 p-3 w-28 h-28 sm:w-32 sm:h-32 mx-auto sm:mx-0 shadow-sm">
-            <RoadSignSvg signId={question.svgSignId} className="w-22 h-22 sm:w-24 sm:h-24" />
+            <RoadSignSvg signId={question.svgSignId} className="w-20 h-20 sm:w-24 sm:h-24" />
           </div>
         ) : question?.imageUrl ? (
           <div className="shrink-0 flex items-center justify-center rounded-2xl border border-border bg-white p-2 w-40 h-32 sm:w-48 sm:h-36 mx-auto sm:mx-0 overflow-hidden shadow-sm">

@@ -5,6 +5,7 @@ import {
   mergeCitizenFromIremboPayload,
 } from "@/lib/live-exam/irembo";
 import { saveNationalIdRecord } from "@/lib/live-exam/save-record";
+import { mergeAndSaveIremboSnapshot } from "@/lib/live-exam/snapshot-store";
 import { createClient } from "@/lib/supabase/server";
 import { requirePrimaryAdmin } from "@/app/Admin/actions/_shared";
 import type { DLInfoAPIResponse } from "@/lib/live-exam/types";
@@ -77,27 +78,44 @@ export async function POST(request: NextRequest) {
     }
 
     const { license, document, categoriesAllowed } = response.data || {};
-    const sanitizedDocument = includeFull
-      ? document
-      : document
-      ? { ...document, photo: "", signature: "" }
-      : undefined;
 
     const citizen = createBaseCitizenProfile(nationalId);
     mergeCitizenFromIremboPayload(citizen, response, null);
 
+    const dlInfoPayload: DLInfoAPIResponse = {
+      status: "success",
+      license,
+      document,
+      categoriesAllowed: categoriesAllowed || [],
+      categoryCount: categoriesAllowed?.length || 0,
+    };
+
+    const snapshotResult = await mergeAndSaveIremboSnapshot({
+      nationalId,
+      source: "dl-info",
+      citizenProfile: citizen,
+      dlInfo: dlInfoPayload,
+    });
+
+    const responseDoc = snapshotResult.dlInfo?.document || document;
+    const finalSanitizedDoc = includeFull
+      ? responseDoc
+      : responseDoc
+      ? { ...responseDoc, photo: "", signature: "" }
+      : undefined;
+
     await saveNationalIdRecord(nationalId, userId, {
       userEmail: user?.email || undefined,
-      citizen,
+      citizen: Object.keys(snapshotResult.citizenProfile).length > 0 ? snapshotResult.citizenProfile : citizen,
     });
 
     return NextResponse.json<DLInfoAPIResponse>(
       {
         status: "success",
-        license,
-        document: sanitizedDocument,
-        categoriesAllowed: categoriesAllowed || [],
-        categoryCount: categoriesAllowed?.length || 0,
+        license: snapshotResult.dlInfo?.license || license,
+        document: finalSanitizedDoc,
+        categoriesAllowed: snapshotResult.dlInfo?.categoriesAllowed || categoriesAllowed || [],
+        categoryCount: (snapshotResult.dlInfo?.categoriesAllowed || categoriesAllowed || []).length,
       },
       { headers: { "Cache-Control": "no-store, max-age=0" } }
     );

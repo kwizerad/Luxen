@@ -36,6 +36,7 @@ import {
   Hash,
   Globe,
   Settings2,
+  Download,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -197,6 +198,36 @@ export function ExternalCoursesView({ isAdminMode = false }: ExternalCoursesView
   const [publishPanelOpen, setPublishPanelOpen] = useState(true);
 
   // Fetch all external data
+  const [exportingExtFormat, setExportingExtFormat] = useState<"json" | "md" | "csv" | null>(null);
+
+  const handleExportExternal = async (format: "json" | "md" | "csv") => {
+    setExportingExtFormat(format);
+    try {
+      const res = await fetch(`/api/admin/export-courses?format=${format}&source=external`, {
+        cache: "no-store",
+      });
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        throw new Error(errBody.error || `Export failed (HTTP ${res.status})`);
+      }
+      const blob = await res.blob();
+      const dateStamp = new Date().toISOString().slice(0, 10);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `external-courses-and-exams-${dateStamp}.${format}`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      toast.success(`Exported external courses & exams as ${format.toUpperCase()}.`);
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to export external courses.");
+    } finally {
+      setExportingExtFormat(null);
+    }
+  };
+
   const fetchExternalData = useCallback(async (isRefresh = false) => {
     try {
       if (isRefresh) setRefreshing(true);
@@ -1196,6 +1227,47 @@ export function ExternalCoursesView({ isAdminMode = false }: ExternalCoursesView
               <Plus className="h-3.5 w-3.5" />
               <span>New Course</span>
             </Button>
+          )}
+
+          {isAdmin && (
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => handleExportExternal("json")}
+                disabled={exportingExtFormat !== null}
+                className="h-8 text-xs gap-1 rounded-lg"
+                title="Export external courses, lessons & exams as JSON"
+              >
+                {exportingExtFormat === "json" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+                <span>JSON</span>
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => handleExportExternal("md")}
+                disabled={exportingExtFormat !== null}
+                className="h-8 text-xs gap-1 rounded-lg"
+                title="Export external courses, lessons & exams as Markdown"
+              >
+                {exportingExtFormat === "md" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+                <span>MD</span>
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => handleExportExternal("csv")}
+                disabled={exportingExtFormat !== null}
+                className="h-8 text-xs gap-1 rounded-lg"
+                title="Export external courses, lessons & exams as CSV"
+              >
+                {exportingExtFormat === "csv" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+                <span>CSV</span>
+              </Button>
+            </>
           )}
 
           <Button

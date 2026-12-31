@@ -28,8 +28,11 @@ export async function getAllUsers(): Promise<UserWithStatus[]> {
 
   const { data: profiles, error } = await supabase
     .from("user_profiles")
-    .select("*")
-    .order("created_at", { ascending: false });
+    .select(
+      "id, email, username, full_name, first_name, last_name, phone_number, role, avatar_url, national_id, id_verified, provision_verified, birthdate, gender, nationality, banned, ban_reason, learning_language, last_seen, created_at, updated_at, admin_permissions"
+    )
+    .order("created_at", { ascending: false })
+    .range(0, 499);
 
   if (error) {
     console.error("getAllUsers error:", error);

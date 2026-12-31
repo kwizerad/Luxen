@@ -69,6 +69,13 @@ const nextConfig = {
         ],
       },
       {
+        // Public read-mostly config flags — safe to cache briefly at edge/browser
+        source: '/api/system-config',
+        headers: [
+          { key: 'Cache-Control', value: 'public, max-age=60, s-maxage=300, stale-while-revalidate=600' },
+        ],
+      },
+      {
         // Cache static icons, road signs, and app artwork aggressively in browser/CDN cache
         source: '/assets/:path*',
         headers: [

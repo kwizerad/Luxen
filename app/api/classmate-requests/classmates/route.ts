@@ -16,40 +16,43 @@ export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url);
     const excludeFriends = searchParams.get("exclude_friends") !== "false";
 
+    const limit = Math.min(500, Math.max(1, Number(searchParams.get("limit")) || 200));
+    const offset = Math.max(0, Number(searchParams.get("offset")) || 0);
+
     const admin = createAdminClient();
 
-    // Fetch all students except the current user
-    // Use only columns that are guaranteed to exist in the base table
-    const { data: allStudents, error: studentsError } = await admin
+    let bannedMap: Record<string, boolean> = {};
+    let lastSeenMap: Record<string, string> = {};
+
+    // Single paginated query (falls back to base columns only if banned/last_seen don't exist)
+    let { data: allStudents, error: studentsError } = await admin
       .from("user_profiles")
-      .select("id, full_name, first_name, last_name, username, email, avatar_url")
+      .select("id, full_name, first_name, last_name, username, email, avatar_url, banned, last_seen")
       .eq("role", "Student")
       .neq("id", user.id)
       .order("full_name", { ascending: true, nullsFirst: false })
-      .limit(1000);
+      .range(offset, offset + limit - 1);
+
+    if (studentsError) {
+      const fallback = await admin
+        .from("user_profiles")
+        .select("id, full_name, first_name, last_name, username, email, avatar_url")
+        .eq("role", "Student")
+        .neq("id", user.id)
+        .order("full_name", { ascending: true, nullsFirst: false })
+        .range(offset, offset + limit - 1);
+      allStudents = fallback.data as any;
+      studentsError = fallback.error;
+    } else if (allStudents) {
+      for (const row of allStudents as any[]) {
+        if (row.banned === true) bannedMap[row.id] = true;
+        if (row.last_seen) lastSeenMap[row.id] = row.last_seen;
+      }
+    }
 
     if (studentsError) {
       console.error("Failed to fetch classmates:", studentsError);
       return NextResponse.json({ error: studentsError.message, classmates: [] }, { status: 200 });
-    }
-
-    // Try to fetch banned/last_seen separately in case those columns don't exist
-    let bannedMap: Record<string, boolean> = {};
-    let lastSeenMap: Record<string, string> = {};
-    try {
-      const { data: extraData } = await admin
-        .from("user_profiles")
-        .select("id, banned, last_seen")
-        .eq("role", "Student")
-        .neq("id", user.id);
-      if (extraData) {
-        for (const row of extraData) {
-          if (row.banned === true) bannedMap[row.id] = true;
-          if (row.last_seen) lastSeenMap[row.id] = row.last_seen;
-        }
-      }
-    } catch {
-      // Columns might not exist, ignore
     }
 
     // If excludeFriends is requested, fetch accepted friends to filter them out

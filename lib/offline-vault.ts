@@ -779,10 +779,8 @@ export async function syncOfflineVaultInBackground(
           }
         }
 
-        // Silently cache full course catalogs in background (gating ensures unviewed items stay locked offline)
-        const langsToWarm = Array.from(
-          new Set([preferredLanguage, "Kinyarwanda", "English", "French"].filter(Boolean) as string[])
-        ).slice(0, 3);
+        // Silently cache only the user's active language course catalog in background
+        const langsToWarm = [preferredLanguage || "Kinyarwanda"];
         for (const lang of langsToWarm) {
           if (getIsOfflineNow()) break;
           try {

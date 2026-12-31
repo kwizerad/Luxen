@@ -1703,7 +1703,10 @@ export default function UserSettings({
                 first_name: citizen.firstName || user.user_metadata?.first_name,
                 last_name: citizen.lastName || user.user_metadata?.last_name,
                 full_name: citizen.fullName || user.user_metadata?.full_name,
-                avatar_url: citizen.photoUrl || user.user_metadata?.avatar_url,
+                avatar_url:
+                  citizen.photoUrl && !citizen.photoUrl.startsWith("data:")
+                    ? citizen.photoUrl
+                    : user.user_metadata?.avatar_url,
                 birthdate: citizen.dateOfBirth || user.user_metadata?.birthdate,
               },
             });

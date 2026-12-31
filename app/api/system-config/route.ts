@@ -33,7 +33,9 @@ export async function GET(request: NextRequest) {
     const freshParam = searchParams.get("fresh") === "1" || searchParams.get("fresh") === "true";
 
     const allConfigs = await getAllSystemConfigsCached(freshParam);
-    const headers = { "Cache-Control": "no-store" };
+    const headers = freshParam
+      ? { "Cache-Control": "no-store" }
+      : { "Cache-Control": "public, max-age=60, s-maxage=300, stale-while-revalidate=600" };
 
     if (keyParam) {
       const found = allConfigs.find((row: any) => row.key === keyParam) || null;

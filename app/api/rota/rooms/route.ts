@@ -138,9 +138,12 @@ export async function POST(request: NextRequest) {
       inviteUserIds: Array.isArray(body.inviteUserIds) ? body.inviteUserIds : [],
     });
 
+    const invitedCount = Array.isArray(room.invitedUserIds) ? room.invitedUserIds.length : 0;
+
     return NextResponse.json({
       room: toClientRoomState(room, user.id),
       code: room.code,
+      invitedCount,
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Failed to create Rota room.";

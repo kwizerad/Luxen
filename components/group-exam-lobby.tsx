@@ -271,7 +271,7 @@ export function GroupExamLobby({
 
       const { data: challengeData } = await supabase
         .from("exam_challenges")
-        .select("*")
+        .select("id, status, started_at, language, category_id, creator_id, room_code, expires_at, created_at, is_public")
         .eq("id", challengeId)
         .maybeSingle();
 
@@ -450,7 +450,11 @@ export function GroupExamLobby({
 
     challengeChannelRef.current = channel;
 
-    const pollTimer = setInterval(fetchChallengeDetails, 2500);
+    const pollTimer = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        fetchChallengeDetails();
+      }
+    }, 15_000);
 
     return () => {
       supabase.removeChannel(channel);

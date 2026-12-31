@@ -469,12 +469,12 @@ export function HomeView({ navigate }: HomeViewProps) {
       fetchGroupChallenges();
       const supabase = createClient();
 
-      // Fetch user profile
+      // Fetch user profile (explicit columns)
       const fetchProfile = async () => {
         try {
           const { data } = await supabase
             .from("user_profiles")
-            .select("*")
+            .select("id, full_name, first_name, last_name, username, email, role, avatar_url, national_id, id_verified, learning_language, phone_number, birthdate, gender, nationality, last_seen")
             .eq("id", user.id)
             .maybeSingle();
           return data;
@@ -483,22 +483,24 @@ export function HomeView({ navigate }: HomeViewProps) {
         }
       };
 
-      // Fetch all exam attempts
+      // Fetch recent exam attempts (summary columns only — excludes large answers JSONB blobs)
       const fetchAttempts = async () => {
         try {
           // Fetch from standard mock / category exam_attempts
           const examPromise = supabase
             .from("exam_attempts")
-            .select("*")
+            .select("id, user_id, category_id, category_name, exam_language, total_questions, correct_answers, score_percentage, duration_seconds, status, started_at, completed_at, created_at, hidden_from_user, submission_reason")
             .eq("user_id", user.id)
-            .order("created_at", { ascending: false });
+            .order("created_at", { ascending: false })
+            .limit(50);
 
           // Fetch from module / curriculum course exam_attempts
           const modulePromise = supabase
             .from("module_exam_attempts")
-            .select("*")
+            .select("id, user_id, module_id, module_title, exam_type, total_questions, correct_answers, score_percentage, passed, duration_seconds, status, started_at, completed_at, created_at, submission_reason")
             .eq("user_id", user.id)
-            .order("created_at", { ascending: false });
+            .order("created_at", { ascending: false })
+            .limit(50);
 
           const [examRes, moduleRes] = await Promise.allSettled([examPromise, modulePromise]);
 

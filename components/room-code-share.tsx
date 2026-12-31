@@ -50,6 +50,7 @@ export function sanitizeShareUrl(rawUrl?: string): string {
 interface RoomCodeShareProps {
   roomCode: string;
   shareUrl?: string;
+  shareMode?: "exam" | "rota";
   categoryName?: string;
   examLanguage?: string;
   compact?: boolean;
@@ -64,6 +65,7 @@ interface RoomCodeShareProps {
 export function RoomCodeShare({
   roomCode,
   shareUrl,
+  shareMode = "exam",
   categoryName,
   examLanguage,
   compact = false,
@@ -103,17 +105,30 @@ export function RoomCodeShare({
 
   const resolvedUrl = sanitizeShareUrl(shareUrl);
 
-  const shareMessage = isRw
-    ? `Injira mu kizamini cy'itsinda kuri Navo! Kode: ${roomCode}${
-        categoryName ? ` (${categoryName})` : ""
-      }\n${resolvedUrl}`
-    : isFr
-    ? `Rejoins mon examen de groupe sur Navo ! Code : ${roomCode}${
-        categoryName ? ` (${categoryName})` : ""
-      }\n${resolvedUrl}`
-    : `Join my Navo group exam! Code: ${roomCode}${
-        categoryName ? ` (${categoryName})` : ""
-      }\n${resolvedUrl}`;
+  const shareMessage =
+    shareMode === "rota"
+      ? isRw
+        ? `Ngwino dukine Rota kuri Navo! Kode: ${roomCode}${
+            categoryName ? ` (${categoryName})` : ""
+          }\n${resolvedUrl}`
+        : isFr
+        ? `Rejoins ma partie Rota sur Navo ! Code : ${roomCode}${
+            categoryName ? ` (${categoryName})` : ""
+          }\n${resolvedUrl}`
+        : `Join my Navo Rota game! Code: ${roomCode}${
+            categoryName ? ` (${categoryName})` : ""
+          }\n${resolvedUrl}`
+      : isRw
+      ? `Injira mu kizamini cy'itsinda kuri Navo! Kode: ${roomCode}${
+          categoryName ? ` (${categoryName})` : ""
+        }\n${resolvedUrl}`
+      : isFr
+      ? `Rejoins mon examen de groupe sur Navo ! Code : ${roomCode}${
+          categoryName ? ` (${categoryName})` : ""
+        }\n${resolvedUrl}`
+      : `Join my Navo group exam! Code: ${roomCode}${
+          categoryName ? ` (${categoryName})` : ""
+        }\n${resolvedUrl}`;
 
   const whatsappHref = `https://wa.me/?text=${encodeURIComponent(shareMessage)}`;
   const smsHref = `sms:?body=${encodeURIComponent(shareMessage)}`;

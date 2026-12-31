@@ -16,7 +16,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { ImageUpload } from "@/components/image-upload";
-import { FileText, Edit, Trash2, Loader2, Search, ArrowLeft, Image as ImageIcon, AlertTriangle, Eye, Lock, CheckSquare, Square, ArrowUpDown, ArrowUp, ArrowDown, Volume2 } from "lucide-react";
+import { FileText, Edit, Trash2, Loader2, Search, ArrowLeft, Image as ImageIcon, AlertTriangle, Eye, Lock, CheckSquare, Square, ArrowUpDown, ArrowUp, ArrowDown, Volume2, Download } from "lucide-react";
 import { toast } from "sonner";
 import { Watermark } from "@/components/watermark";
 import { useBrandingConfig } from "@/lib/branding-config";
@@ -207,6 +207,64 @@ export default function QuestionManagementPage() {
     }
     return sortDirection === 'asc' ? comparison : -comparison;
   }), [filteredQuestions, sortField, sortDirection, categories, t]);
+
+  const handleExportQuestions = (format: "json" | "csv") => {
+    const rowsToExport = sortedQuestions.map((q) => ({
+      id: q.id,
+      category: getCategoryName(q.category_id),
+      category_id: q.category_id,
+      question: q.question || "",
+      question_image: q.question_image || "",
+      option_a: q.option_a || "",
+      option_a_image: q.option_a_image || "",
+      option_b: q.option_b || "",
+      option_b_image: q.option_b_image || "",
+      option_c: q.option_c || "",
+      option_c_image: q.option_c_image || "",
+      option_d: q.option_d || "",
+      option_d_image: q.option_d_image || "",
+      correct_answer: q.correct_answer || "",
+      explanation: q.explanation || "",
+      created_at: q.created_at || "",
+    }));
+
+    if (rowsToExport.length === 0) {
+      toast.warning("No questions to export.");
+      return;
+    }
+
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    let blob: Blob;
+    let filename: string;
+
+    if (format === "json") {
+      blob = new Blob([JSON.stringify(rowsToExport, null, 2)], { type: "application/json;charset=utf-8" });
+      filename = `exam-questions-${dateStamp}.json`;
+    } else {
+      const headers = Object.keys(rowsToExport[0]) as Array<keyof (typeof rowsToExport)[0]>;
+      const escapeCell = (val: unknown) => {
+        const s = String(val ?? "");
+        const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+        return `"${safe.replace(/"/g, '""')}"`;
+      };
+      const csv = [
+        headers.join(","),
+        ...rowsToExport.map((row) => headers.map((h) => escapeCell(row[h])).join(",")),
+      ].join("\n");
+      blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8" });
+      filename = `exam-questions-${dateStamp}.csv`;
+    }
+
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    toast.success(`Exported ${rowsToExport.length} question(s) as ${format.toUpperCase()}.`);
+  };
 
   // Bulk selection handlers
   const toggleSelectAll = () => {
@@ -409,6 +467,26 @@ export default function QuestionManagementPage() {
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => handleExportQuestions("json")}
+            disabled={loading || sortedQuestions.length === 0}
+            className="rounded-xl bg-[var(--admin-input-bg)] border-[var(--admin-border)] text-[var(--admin-text)] hover:bg-[var(--admin-hover-bg)]"
+          >
+            <Download className="h-4 w-4 mr-1.5" />
+            Export JSON
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => handleExportQuestions("csv")}
+            disabled={loading || sortedQuestions.length === 0}
+            className="rounded-xl bg-[var(--admin-input-bg)] border-[var(--admin-border)] text-[var(--admin-text)] hover:bg-[var(--admin-hover-bg)]"
+          >
+            <Download className="h-4 w-4 mr-1.5" />
+            Export CSV
+          </Button>
           <Button
             variant="outline"
             size="sm"

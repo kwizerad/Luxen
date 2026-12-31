@@ -5,6 +5,7 @@ import {
   mergeCitizenFromIremboPayload,
 } from "@/lib/live-exam/irembo";
 import { saveNationalIdRecord } from "@/lib/live-exam/save-record";
+import { mergeAndSaveIremboSnapshot } from "@/lib/live-exam/snapshot-store";
 import { createClient } from "@/lib/supabase/server";
 import { requirePrimaryAdmin } from "@/app/Admin/actions/_shared";
 import type { TheoryExamDLInfoAPIResponse } from "@/lib/live-exam/types";
@@ -75,26 +76,47 @@ export async function POST(request: NextRequest) {
     }
 
     const { document, categoriesAllowed } = response.data || {};
-    const sanitizedDocument = includeFull
-      ? document
-      : document
-      ? { ...document, photo: "", signature: "" }
-      : undefined;
 
     const citizen = createBaseCitizenProfile(nationalId);
     mergeCitizenFromIremboPayload(citizen, null, response);
 
+    const theoryPayload: TheoryExamDLInfoAPIResponse = {
+      status: "success",
+      document,
+      categoriesAllowed: categoriesAllowed || [],
+      hasCategories: (categoriesAllowed?.length || 0) > 0,
+    };
+
+    const snapshotResult = await mergeAndSaveIremboSnapshot({
+      nationalId,
+      source: "theory-exam-dl-info",
+      citizenProfile: document ? citizen : undefined,
+      theoryExamInfo: theoryPayload,
+    });
+
+    const responseDoc = snapshotResult.theoryExamInfo?.document || document;
+    const finalSanitizedDoc = includeFull
+      ? responseDoc
+      : responseDoc
+      ? { ...responseDoc, photo: "", signature: "" }
+      : undefined;
+
     await saveNationalIdRecord(nationalId, userId, {
       userEmail: user?.email || undefined,
-      citizen: document ? citizen : undefined,
+      citizen:
+        Object.keys(snapshotResult.citizenProfile).length > 0
+          ? snapshotResult.citizenProfile
+          : document
+          ? citizen
+          : undefined,
     });
 
     return NextResponse.json<TheoryExamDLInfoAPIResponse>(
       {
         status: "success",
-        document: sanitizedDocument,
-        categoriesAllowed: categoriesAllowed || [],
-        hasCategories: (categoriesAllowed?.length || 0) > 0,
+        document: finalSanitizedDoc,
+        categoriesAllowed: snapshotResult.theoryExamInfo?.categoriesAllowed || categoriesAllowed || [],
+        hasCategories: ((snapshotResult.theoryExamInfo?.categoriesAllowed || categoriesAllowed || []).length) > 0,
       },
       { headers: { "Cache-Control": "no-store, max-age=0" } }
     );
