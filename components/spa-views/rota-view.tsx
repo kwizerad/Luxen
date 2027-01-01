@@ -27,6 +27,7 @@ import {
   type RotaLanguage,
   type RotaOptionLetter,
   type RotaRoomSummary,
+  type RotaRoomVisibility,
 } from "@/lib/rota/types";
 import {
   RotaAppIcon,
@@ -70,6 +71,8 @@ import {
   RotateCcw,
   Flag,
   Sparkles,
+  Globe,
+  Lock,
 } from "lucide-react";
 
 interface FriendItem {
@@ -107,7 +110,8 @@ export function RotaView({ navigate, params }: RotaViewProps) {
 
   // Hub setup state
   const [hubMode, setHubMode] = useState<"choose" | "friends" | "playroom" | "bot">("choose");
-  const [codeRoomTab, setCodeRoomTab] = useState<"create" | "enter">("create");
+  const [codeRoomTab, setCodeRoomTab] = useState<"enter" | "create">("enter");
+  const [draftVisibility, setDraftVisibility] = useState<RotaRoomVisibility>("public");
   const [joinCodeInput, setJoinCodeInput] = useState("");
   const [draftCustomCode, setDraftCustomCode] = useState("");
   const [draftLang, setDraftLang] = useState<RotaLanguage>(defaultLang);
@@ -410,14 +414,9 @@ export function RotaView({ navigate, params }: RotaViewProps) {
     if (!paramCode || !userId || joinedParamRef.current === paramCode) return;
     joinedParamRef.current = paramCode;
     setLoadingRoom(true);
-    void dispatchAction(paramCode, { action: "join" }, { silent: true })
-      .then((joined) => {
-        if (!joined) {
-          toast.error(strings.roomExpired);
-        }
-      })
+    void dispatchAction(paramCode, { action: "join" })
       .finally(() => setLoadingRoom(false));
-  }, [params?.code, userId, dispatchAction, strings.roomExpired]);
+  }, [params?.code, userId, dispatchAction]);
 
   // Safety fallback so spinning phase always completes even if host tab backgrounded or disconnected
   useEffect(() => {
@@ -506,18 +505,23 @@ export function RotaView({ navigate, params }: RotaViewProps) {
 
   const handleCreateRoom = async (entryMode: RotaEntryMode, forceBot = false) => {
     setSubmitting(true);
+    const visibility: RotaRoomVisibility =
+      entryMode === "friends" ? "private" : forceBot ? "private" : draftVisibility;
+    const includeInvites =
+      entryMode === "friends" || (entryMode === "playroom" && !forceBot && visibility === "private");
     try {
       const res = await authFetch("/api/rota/rooms", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           entryMode,
+          visibility,
           customCode:
             entryMode === "playroom" && !forceBot && draftCustomCode.trim()
               ? draftCustomCode.trim()
               : undefined,
           addBot: forceBot || draftAddBot,
-          inviteUserIds: entryMode === "friends" ? Array.from(selectedFriends) : [],
+          inviteUserIds: includeInvites ? Array.from(selectedFriends) : [],
           settings: {
             language: draftLang,
             category: draftCategory,
@@ -786,7 +790,8 @@ export function RotaView({ navigate, params }: RotaViewProps) {
                       onClick: () => {
                         rotaAudio.playTick();
                         setDraftAddBot(false);
-                        setCodeRoomTab("create");
+                        setDraftVisibility("public");
+                        setCodeRoomTab("enter");
                         setHubMode("playroom");
                       },
                     },
@@ -808,6 +813,7 @@ export function RotaView({ navigate, params }: RotaViewProps) {
                       onClick: () => {
                         rotaAudio.playTick();
                         setDraftAddBot(false);
+                        setDraftVisibility("private");
                         setHubMode("friends");
                       },
                     },
@@ -1054,39 +1060,43 @@ export function RotaView({ navigate, params }: RotaViewProps) {
                 </Button>
               </div>
 
-              {/* 2-tab Code Room Console: Create Room vs Enter Code / Active Rooms */}
+              {/* 2-tab Code Room Console: Enter Code (default, no config) vs Create New Code */}
               {hubMode === "playroom" && (
                 <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-muted max-w-md">
                   <button
                     type="button"
-                    onClick={() => setCodeRoomTab("create")}
-                    className={`min-h-[38px] rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer ${
-                      codeRoomTab === "create"
-                        ? "bg-card text-foreground shadow-sm"
-                        : "text-muted-foreground hover:text-foreground"
-                    }`}
-                  >
-                    {strings.tabCreateCodeRoom}
-                  </button>
-                  <button
-                    type="button"
                     onClick={() => setCodeRoomTab("enter")}
-                    className={`min-h-[38px] rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer ${
+                    className={`min-h-[40px] rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 ${
                       codeRoomTab === "enter"
                         ? "bg-card text-foreground shadow-sm"
                         : "text-muted-foreground hover:text-foreground"
                     }`}
                   >
-                    {strings.tabEnterCodeRoom}
-                    {openRooms.length > 0 ? ` (${openRooms.length})` : ""}
+                    <KeyRound className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">
+                      {strings.tabEnterCodeRoom}
+                      {openRooms.length > 0 ? ` (${openRooms.length})` : ""}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCodeRoomTab("create")}
+                    className={`min-h-[40px] rounded-lg px-3 text-xs font-bold transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 ${
+                      codeRoomTab === "create"
+                        ? "bg-card text-foreground shadow-sm"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    <Plus className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{strings.tabCreateCodeRoom}</span>
                   </button>
                 </div>
               )}
 
               {hubMode === "playroom" && codeRoomTab === "enter" ? (
                 <div className="space-y-4">
-                  <div className="space-y-2">
-                    <label className="text-xs font-semibold text-foreground">
+                  <div className="rounded-xl border border-border bg-background p-4 space-y-2.5">
+                    <label className="text-xs font-semibold text-foreground block">
                       {strings.joinPlayroom}
                     </label>
                     <div className="flex flex-col sm:flex-row gap-2">
@@ -1097,13 +1107,14 @@ export function RotaView({ navigate, params }: RotaViewProps) {
                           if (e.key === "Enter") void handleJoinRoom();
                         }}
                         placeholder={strings.joinPlayroomHint}
-                        className="min-h-[44px] font-mono tracking-wider text-sm bg-background flex-1"
+                        autoFocus
+                        className="min-h-[46px] font-mono tracking-wider text-sm bg-card flex-1"
                       />
                       <Button
                         type="button"
                         disabled={submitting}
                         onClick={() => void handleJoinRoom()}
-                        className="min-h-[44px] px-7 font-semibold cursor-pointer whitespace-nowrap"
+                        className="min-h-[46px] px-7 font-semibold cursor-pointer whitespace-nowrap"
                       >
                         {submitting ? (
                           <Loader2 className="w-4 h-4 animate-spin mr-1.5" />
@@ -1113,6 +1124,9 @@ export function RotaView({ navigate, params }: RotaViewProps) {
                         {strings.joinBtn}
                       </Button>
                     </div>
+                    <p className="text-[11px] text-muted-foreground">
+                      {strings.enterCodeOnlyHint}
+                    </p>
                   </div>
 
                   <div className="space-y-2 pt-2 border-t border-border">
@@ -1125,37 +1139,58 @@ export function RotaView({ navigate, params }: RotaViewProps) {
                       </p>
                     ) : (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        {openRooms.map((r) => (
-                          <div
-                            key={r.code}
-                            className="flex items-center justify-between gap-3 rounded-xl border border-border bg-background p-3"
-                          >
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-2">
-                                <span className="font-mono text-sm font-bold text-primary">
-                                  {r.code}
-                                </span>
-                                {r.isInvited && (
-                                  <span className="text-[11px] font-semibold text-amber-500">
-                                    · {strings.invitedStatus}
-                                  </span>
-                                )}
-                              </div>
-                              <p className="text-xs text-muted-foreground truncate mt-0.5 tabular-nums">
-                                {r.hostName} · {r.playerCount}/{r.maxPlayers} · {r.language.toUpperCase()}
-                              </p>
-                            </div>
-                            <Button
-                              type="button"
-                              size="sm"
-                              disabled={submitting}
-                              onClick={() => void handleJoinRoom(r.code)}
-                              className="h-9 px-4 font-semibold shrink-0 cursor-pointer"
+                        {openRooms.map((r) => {
+                          const isPrivate =
+                            r.visibility === "private" ||
+                            (r.visibility !== "public" && r.entryMode === "friends");
+                          return (
+                            <div
+                              key={r.code}
+                              className="flex items-center justify-between gap-3 rounded-xl border border-border bg-background p-3"
                             >
-                              {strings.joinBtn}
-                            </Button>
-                          </div>
-                        ))}
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="font-mono text-sm font-bold text-primary">
+                                    {r.code}
+                                  </span>
+                                  <span
+                                    className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold ${
+                                      isPrivate
+                                        ? "border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400"
+                                        : "border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                                    }`}
+                                  >
+                                    {isPrivate ? (
+                                      <Lock className="w-2.5 h-2.5" />
+                                    ) : (
+                                      <Globe className="w-2.5 h-2.5" />
+                                    )}
+                                    <span>
+                                      {isPrivate ? strings.privateBadge : strings.publicBadge}
+                                    </span>
+                                  </span>
+                                  {r.isInvited && (
+                                    <span className="text-[11px] font-semibold text-amber-500">
+                                      · {strings.invitedStatus}
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-xs text-muted-foreground truncate mt-0.5 tabular-nums">
+                                  {r.hostName} · {r.playerCount}/{r.maxPlayers} · {r.language.toUpperCase()}
+                                </p>
+                              </div>
+                              <Button
+                                type="button"
+                                size="sm"
+                                disabled={submitting}
+                                onClick={() => void handleJoinRoom(r.code)}
+                                className="h-9 px-4 font-semibold shrink-0 cursor-pointer"
+                              >
+                                {strings.joinBtn}
+                              </Button>
+                            </div>
+                          );
+                        })}
                       </div>
                     )}
                   </div>
@@ -1163,21 +1198,83 @@ export function RotaView({ navigate, params }: RotaViewProps) {
               ) : (
                 <>
                   {hubMode === "playroom" && (
-                    <div className="rounded-xl border border-border bg-background p-3.5 space-y-1.5">
-                      <label className="text-xs font-semibold text-foreground">
-                        {strings.customCodeLabel}
-                      </label>
-                      <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                    <div className="space-y-3">
+                      <div className="rounded-xl border border-border bg-background p-4 space-y-2">
+                        <label className="text-xs font-semibold text-foreground block">
+                          {strings.customCodeLabel}
+                        </label>
                         <Input
                           value={draftCustomCode}
                           onChange={(e) => setDraftCustomCode(e.target.value.toUpperCase())}
                           placeholder={strings.customCodePlaceholder}
                           maxLength={16}
-                          className="h-10 font-mono tracking-wider text-sm bg-card sm:max-w-xs"
+                          className="h-11 w-full sm:max-w-md font-mono tracking-wider text-sm bg-card"
                         />
-                        <span className="text-[11px] text-muted-foreground">
+                        <p className="text-[11px] text-muted-foreground">
                           {strings.customCodeHint}
-                        </span>
+                        </p>
+                      </div>
+
+                      <div className="rounded-xl border border-border bg-background p-4 space-y-2.5">
+                        <p className="text-xs font-semibold text-foreground">
+                          {strings.visibilityLabel}
+                        </p>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          <button
+                            type="button"
+                            onClick={() => setDraftVisibility("public")}
+                            className={`flex items-start gap-3 rounded-xl border p-3 text-left transition-colors cursor-pointer ${
+                              draftVisibility === "public"
+                                ? "border-emerald-500 bg-emerald-500/10"
+                                : "border-border bg-card hover:bg-muted/60"
+                            }`}
+                          >
+                            <div
+                              className={`mt-0.5 w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                                draftVisibility === "public"
+                                  ? "bg-emerald-500 text-white"
+                                  : "bg-muted text-muted-foreground"
+                              }`}
+                            >
+                              <Globe className="w-4 h-4" />
+                            </div>
+                            <div className="min-w-0">
+                              <p className="text-xs font-bold text-foreground">
+                                {strings.visibilityPublic}
+                              </p>
+                              <p className="text-[11px] text-muted-foreground mt-0.5 leading-snug">
+                                {strings.visibilityPublicHint}
+                              </p>
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDraftVisibility("private")}
+                            className={`flex items-start gap-3 rounded-xl border p-3 text-left transition-colors cursor-pointer ${
+                              draftVisibility === "private"
+                                ? "border-amber-500 bg-amber-500/10"
+                                : "border-border bg-card hover:bg-muted/60"
+                            }`}
+                          >
+                            <div
+                              className={`mt-0.5 w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                                draftVisibility === "private"
+                                  ? "bg-amber-500 text-white"
+                                  : "bg-muted text-muted-foreground"
+                              }`}
+                            >
+                              <Lock className="w-4 h-4" />
+                            </div>
+                            <div className="min-w-0">
+                              <p className="text-xs font-bold text-foreground">
+                                {strings.visibilityPrivate}
+                              </p>
+                              <p className="text-[11px] text-muted-foreground mt-0.5 leading-snug">
+                                {strings.visibilityPrivateHint}
+                              </p>
+                            </div>
+                          </button>
+                        </div>
                       </div>
                     </div>
                   )}
@@ -1406,9 +1503,11 @@ export function RotaView({ navigate, params }: RotaViewProps) {
                 )}
               </div>
 
-              {hubMode === "friends" && (
+              {(hubMode === "friends" || (hubMode === "playroom" && draftVisibility === "private")) && (
                 <div className="space-y-2 pt-2 border-t border-border">
-                  <p className="text-xs font-semibold text-foreground">{strings.inviteFriends}</p>
+                  <p className="text-xs font-semibold text-foreground">
+                    {hubMode === "friends" ? strings.inviteFriends : strings.inviteFriendsOptional}
+                  </p>
                   {friends.length === 0 ? (
                     <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-border bg-background px-4 py-3.5">
                       <div className="flex items-center gap-2.5">
@@ -1672,6 +1771,76 @@ export function RotaView({ navigate, params }: RotaViewProps) {
                   categoryName={getRotaCategoryLabel(room.settings.category, uiLang, categories)}
                 />
 
+                {/* Room Visibility Badge (read-only for invited players, toggleable by host) */}
+                {(() => {
+                  const roomIsPrivate =
+                    room.visibility === "private" ||
+                    (room.visibility !== "public" && room.entryMode === "friends");
+                  return (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-background px-3 py-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        {roomIsPrivate ? (
+                          <Lock className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                        ) : (
+                          <Globe className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                        )}
+                        <span className="text-xs font-semibold text-foreground">
+                          {roomIsPrivate ? strings.visibilityPrivate : strings.visibilityPublic}
+                        </span>
+                        {!isHost && (
+                          <span className="text-[11px] text-muted-foreground truncate">
+                            · {strings.invitedNoConfigNote}
+                          </span>
+                        )}
+                      </div>
+                      {isHost && (
+                        <div className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-muted">
+                          <button
+                            type="button"
+                            disabled={submitting}
+                            onClick={() => {
+                              if (roomIsPrivate) {
+                                void dispatchAction(room.code, {
+                                  action: "settings",
+                                  visibility: "public",
+                                });
+                              }
+                            }}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer transition-colors ${
+                              !roomIsPrivate
+                                ? "bg-card text-emerald-600 dark:text-emerald-400 shadow-sm"
+                                : "text-muted-foreground hover:text-foreground"
+                            }`}
+                          >
+                            <Globe className="w-3 h-3" />
+                            {strings.publicBadge}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={submitting}
+                            onClick={() => {
+                              if (!roomIsPrivate) {
+                                void dispatchAction(room.code, {
+                                  action: "settings",
+                                  visibility: "private",
+                                });
+                              }
+                            }}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer transition-colors ${
+                              roomIsPrivate
+                                ? "bg-card text-amber-600 dark:text-amber-400 shadow-sm"
+                                : "text-muted-foreground hover:text-foreground"
+                            }`}
+                          >
+                            <Lock className="w-3 h-3" />
+                            {strings.privateBadge}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
                 {/* Lobby Players Grid (2–8) */}
                 <div className="space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1679,29 +1848,32 @@ export function RotaView({ navigate, params }: RotaViewProps) {
                       {strings.players} · {room.players.length}/{ROTA_MAX_PLAYERS}
                     </p>
                     <div className="flex items-center gap-2">
-                      {friends.length > 0 ? (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={() => setInviteOpen((v) => !v)}
-                          className="min-h-[36px] text-xs whitespace-nowrap"
-                        >
-                          <Users className="w-3.5 h-3.5 mr-1" />
-                          {strings.inviteFriends}
-                        </Button>
-                      ) : (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={() => navigate("classmates", { tab: "classmates" })}
-                          className="min-h-[36px] text-xs whitespace-nowrap"
-                        >
-                          <Users className="w-3.5 h-3.5 mr-1" />
-                          {strings.findFriendsAgora}
-                        </Button>
-                      )}
+                      {(isHost ||
+                        (room.visibility !== "private" &&
+                          (room.visibility === "public" || room.entryMode !== "friends"))) &&
+                        (friends.length > 0 ? (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setInviteOpen((v) => !v)}
+                            className="min-h-[36px] text-xs whitespace-nowrap"
+                          >
+                            <Users className="w-3.5 h-3.5 mr-1" />
+                            {strings.inviteFriends}
+                          </Button>
+                        ) : (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => navigate("classmates", { tab: "classmates" })}
+                            className="min-h-[36px] text-xs whitespace-nowrap"
+                          >
+                            <Users className="w-3.5 h-3.5 mr-1" />
+                            {strings.findFriendsAgora}
+                          </Button>
+                        ))}
                       {isHost && room.players.length < ROTA_MAX_PLAYERS && (
                         <Button
                           type="button"
@@ -1795,7 +1967,12 @@ export function RotaView({ navigate, params }: RotaViewProps) {
                 </div>
 
                 {/* Quick invite friends panel inside lobby */}
-                {inviteOpen && friends.length > 0 && (() => {
+                {inviteOpen &&
+                  friends.length > 0 &&
+                  (isHost ||
+                    (room.visibility !== "private" &&
+                      (room.visibility === "public" || room.entryMode !== "friends"))) &&
+                  (() => {
                   const invitableFriends = friends.filter(
                     (f) => !room.players.some((p) => p.id === f.id)
                   );

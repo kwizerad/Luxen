@@ -1,4 +1,6 @@
--- Migration: Allow 'rota_invite' (and friend request response types) in notifications_type_check
+-- Migration: Allow 'rota_invite', 'question_report', 'exam_challenge_cancelled'
+-- (and friend request response types) in notifications_type_check without failing
+-- on pre-existing legacy rows.
 
 DO $$
 DECLARE
@@ -9,7 +11,7 @@ BEGIN
     FROM pg_constraint
     WHERE conrelid = 'public.notifications'::regclass
       AND contype = 'c'
-      AND conname LIKE '%type%'
+      AND (conname = 'notifications_type_check' OR conname LIKE '%_type_check')
   LOOP
     EXECUTE format('ALTER TABLE public.notifications DROP CONSTRAINT IF EXISTS %I', constraint_name);
   END LOOP;
@@ -37,10 +39,12 @@ ALTER TABLE public.notifications
       'exam_available',
       'course_updated',
       'reminder',
+      'question_report',
       'exam_challenge_invite',
+      'exam_challenge_cancelled',
       'rota_invite',
       'friend_request',
       'friend_request_accepted',
       'friend_request_rejected'
     )
-  );
+  ) NOT VALID;

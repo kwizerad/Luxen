@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAuthUserFromRequest } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { checkRateLimit, extractRequestIp, parseJsonBody } from "@/lib/safe-request";
-import { createRotaRoom, toClientRoomState } from "@/lib/rota/server";
+import { createRotaRoom, resolveRoomVisibility, toClientRoomState } from "@/lib/rota/server";
 import { ROTA_MAX_PLAYERS, type RotaRoomSummary, type RotaStoredRoom } from "@/lib/rota/types";
 
 export const dynamic = "force-dynamic";
@@ -14,6 +14,7 @@ function toRoomSummary(room: RotaStoredRoom, userId: string): RotaRoomSummary {
   return {
     code: room.code,
     entryMode: room.entryMode,
+    visibility: resolveRoomVisibility(room),
     phase: room.phase,
     hostName: host?.name || "Host",
     playerCount: room.players.length,
@@ -70,7 +71,7 @@ export async function GET(request: NextRequest) {
           invitedRooms.push(summary);
         } else if (
           room.phase === "lobby" &&
-          room.entryMode === "playroom" &&
+          summary.visibility === "public" &&
           room.players.length < ROTA_MAX_PLAYERS
         ) {
           openRooms.push(summary);
@@ -132,6 +133,12 @@ export async function POST(request: NextRequest) {
     const adminClient = createAdminClient();
     const room = await createRotaRoom(adminClient, user, {
       entryMode: body.entryMode === "friends" ? "friends" : "playroom",
+      visibility:
+        body.visibility === "private"
+          ? "private"
+          : body.visibility === "public"
+          ? "public"
+          : undefined,
       customCode: typeof body.customCode === "string" ? body.customCode : undefined,
       settings: body.settings,
       addBot: Boolean(body.addBot),

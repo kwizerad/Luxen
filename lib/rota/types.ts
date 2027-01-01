@@ -29,6 +29,8 @@ export type RotaPhase =
 
 export type RotaEntryMode = "friends" | "playroom";
 
+export type RotaRoomVisibility = "public" | "private";
+
 export type RotaQuestionMode = "bank" | "explain_term" | "custom";
 
 export type RotaResponseType = "mcq" | "open_ended";
@@ -162,6 +164,7 @@ export interface RotaHistoryEntry {
 export interface RotaRoomSummary {
   code: string;
   entryMode: RotaEntryMode;
+  visibility?: RotaRoomVisibility;
   phase: RotaPhase;
   hostName: string;
   playerCount: number;
@@ -178,6 +181,7 @@ export interface RotaRoomSummary {
 export interface RotaClientRoom {
   code: string;
   entryMode: RotaEntryMode;
+  visibility?: RotaRoomVisibility;
   hostId: string;
   phase: RotaPhase;
   settings: RotaSettings;

@@ -1,5 +1,6 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { verifyAdminRequest } from "@/lib/admin-auth-server";
 import { logAdminAction } from "@/lib/admin-audit";
 
 export const dynamic = "force-dynamic";
@@ -68,8 +69,16 @@ export interface AuditReportData {
   };
 }
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
+    const { user, isAdminUser } = await verifyAdminRequest(request);
+    if (!user) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    if (!isAdminUser) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+
     const supabase = createAdminClient();
 
     // Fetch audit datasets in parallel with minimal column projections (excludes large answers JSONB)

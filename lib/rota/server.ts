@@ -35,6 +35,7 @@ import {
   type RotaQuestionMode,
   type RotaQuestionSearchItem,
   type RotaResponseType,
+  type RotaRoomVisibility,
   type RotaServerQuestion,
   type RotaSettings,
   type RotaStoredRoom,
@@ -85,6 +86,58 @@ export function sanitizeText(raw: unknown, maxLen: number): string {
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, maxLen);
+}
+
+export function resolveRoomVisibility(
+  room: Pick<RotaStoredRoom, "visibility" | "entryMode">
+): RotaRoomVisibility {
+  if (room.visibility === "private" || room.visibility === "public") {
+    return room.visibility;
+  }
+  return room.entryMode === "friends" ? "private" : "public";
+}
+
+export async function areAcceptedFriends(
+  adminClient: SupabaseClient,
+  userA: string,
+  userB: string
+): Promise<boolean> {
+  if (!userA || !userB) return false;
+  if (userA === userB) return true;
+  try {
+    const [{ data: sent }, { data: received }] = await Promise.all([
+      adminClient
+        .from("classmate_requests")
+        .select("id")
+        .eq("sender_id", userA)
+        .eq("receiver_id", userB)
+        .eq("status", "accepted")
+        .limit(1),
+      adminClient
+        .from("classmate_requests")
+        .select("id")
+        .eq("sender_id", userB)
+        .eq("receiver_id", userA)
+        .eq("status", "accepted")
+        .limit(1),
+    ]);
+    return Boolean((sent && sent.length > 0) || (received && received.length > 0));
+  } catch {
+    return false;
+  }
+}
+
+export async function canUserAccessRotaRoom(
+  adminClient: SupabaseClient,
+  room: RotaStoredRoom,
+  userId: string
+): Promise<boolean> {
+  if (resolveRoomVisibility(room) === "public") return true;
+  if (!userId) return false;
+  if (room.hostId === userId) return true;
+  if (Array.isArray(room.players) && room.players.some((p) => p.id === userId)) return true;
+  if (Array.isArray(room.invitedUserIds) && room.invitedUserIds.includes(userId)) return true;
+  return areAcceptedFriends(adminClient, room.hostId, userId);
 }
 
 export function toClientRoomState(
@@ -146,6 +199,7 @@ export function toClientRoomState(
   return {
     code: room.code,
     entryMode: room.entryMode,
+    visibility: resolveRoomVisibility(room),
     hostId: room.hostId,
     phase: room.phase,
     settings: normalizedRoomSettings,
@@ -657,6 +711,7 @@ export async function createRotaRoom(
   hostUser: { id: string; email?: string | null; user_metadata?: Record<string, any> },
   options: {
     entryMode?: RotaEntryMode;
+    visibility?: RotaRoomVisibility;
     customCode?: string;
     settings?: Partial<RotaSettings>;
     addBot?: boolean;
@@ -668,6 +723,14 @@ export async function createRotaRoom(
   const profile = await getUserProfileSnippet(adminClient, hostUser);
   const settings = normalizeSettings(options.settings);
   const entryMode: RotaEntryMode = options.entryMode === "friends" ? "friends" : "playroom";
+  const visibility: RotaRoomVisibility =
+    options.visibility === "private"
+      ? "private"
+      : options.visibility === "public"
+      ? "public"
+      : entryMode === "friends"
+      ? "private"
+      : "public";
 
   let code = "";
   const rawCustom = typeof options.customCode === "string" ? options.customCode.trim() : "";
@@ -731,6 +794,7 @@ export async function createRotaRoom(
   const room: RotaStoredRoom = {
     code,
     entryMode,
+    visibility,
     hostId: profile.id,
     phase: "lobby",
     settings,

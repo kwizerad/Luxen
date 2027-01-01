@@ -10,6 +10,7 @@ import {
   buildBotQuestionForRoom,
   buildServerQuestionFromAskPayload,
   buildServerQuestionFromBankItem,
+  canUserAccessRotaRoom,
   deleteRotaRoom,
   getAskDeadline,
   getJudgeDeadline,
@@ -21,6 +22,7 @@ import {
   normalizeRotaTimerSeconds,
   performSpin,
   pickRandomBankQuestion,
+  resolveRoomVisibility,
   sanitizeText,
   saveRotaRoom,
   sendRotaFriendInvites,
@@ -162,6 +164,13 @@ export async function POST(
             { status: 409 }
           );
         }
+        const canJoin = await canUserAccessRotaRoom(adminClient, room, user.id);
+        if (!canJoin) {
+          return NextResponse.json(
+            { error: "This private room is for the host's friends only." },
+            { status: 403 }
+          );
+        }
         const profile = await getUserProfileSnippet(adminClient, user);
         const usedColors = new Set(room.players.map((p) => p.color));
         const color =
@@ -263,6 +272,9 @@ export async function POST(
         if (body.judgeMode === "ai" || body.judgeMode === "manual") {
           room.settings.judgeMode = body.judgeMode;
         }
+        if (body.visibility === "public" || body.visibility === "private") {
+          room.visibility = body.visibility;
+        }
         await saveRotaRoom(adminClient, room);
         return NextResponse.json({ room: toClientRoomState(room, user.id), event: "state_sync" });
       }
@@ -295,6 +307,12 @@ export async function POST(
       case "invite": {
         if (!myPlayer) {
           return NextResponse.json({ error: "Join the room first." }, { status: 403 });
+        }
+        if (resolveRoomVisibility(room) === "private" && !isHost) {
+          return NextResponse.json(
+            { error: "Only the host can invite friends to a private room." },
+            { status: 403 }
+          );
         }
         const inviteIds = Array.isArray(body.inviteUserIds) ? body.inviteUserIds : [];
         const inviteResult = await sendRotaFriendInvites(

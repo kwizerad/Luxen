@@ -38,6 +38,7 @@ import {
   Folder,
   AlertTriangle,
   WifiOff,
+  Loader2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useLanguage } from "@/lib/language-context";
@@ -323,6 +324,9 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
   } | null>(null);
   const tooltipRef = useRef<HTMLDivElement | null>(null);
   const [measuredTooltipHeight, setMeasuredTooltipHeight] = useState<number>(0);
+  const [attemptsLimit, setAttemptsLimit] = useState<number>(50);
+  const [hasMoreAttempts, setHasMoreAttempts] = useState<boolean>(false);
+  const [loadingOlder, setLoadingOlder] = useState<boolean>(false);
   const hoveredId = hoveredAttemptCard?.attemptId ?? null;
   const hoveredZeroCause = hoveredAttemptCard?.zeroCause ?? null;
 
@@ -456,7 +460,7 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
           .select("id, user_id, category_id, category_name, exam_language, total_questions, correct_answers, score_percentage, duration_seconds, status, started_at, completed_at, created_at, hidden_from_user, submission_reason")
           .eq("user_id", user.id)
           .order("created_at", { ascending: false })
-          .limit(50);
+          .limit(attemptsLimit);
 
         // 2. Fetch recent module / curriculum exam attempts (summary columns only)
         const modulePromise = supabase
@@ -464,7 +468,7 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
           .select("id, user_id, module_id, module_title, course_id, exam_type, total_questions, correct_answers, score_percentage, passed, duration_seconds, status, started_at, completed_at, created_at, submission_reason")
           .eq("user_id", user.id)
           .order("created_at", { ascending: false })
-          .limit(50);
+          .limit(attemptsLimit);
 
         // 3. Fetch challenge participation to determine which attempts are group exams
         const challengePromise = supabase
@@ -889,6 +893,15 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
 
         if (!active) return;
         freshLoaded = true;
+        const stdCount =
+          examRes.status === "fulfilled" && Array.isArray(examRes.value.data)
+            ? examRes.value.data.length
+            : 0;
+        const modCount =
+          moduleRes.status === "fulfilled" && Array.isArray(moduleRes.value.data)
+            ? moduleRes.value.data.length
+            : 0;
+        setHasMoreAttempts(stdCount >= attemptsLimit || modCount >= attemptsLimit);
         setAttempts(combined);
         const historyPayload = {
           attempts: combined,
@@ -905,6 +918,7 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
       } finally {
         if (active) {
           setLoading(false);
+          setLoadingOlder(false);
         }
       }
     };
@@ -924,7 +938,7 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
       active = false;
       window.removeEventListener("navo-cache-invalidated", handleCacheInvalidated);
     };
-  }, [user, t]);
+  }, [user, t, attemptsLimit]);
 
   const handleReview = async (attempt: ExamAttemptWithAnswers) => {
     setHoveredAttemptCard(null);
@@ -2866,6 +2880,38 @@ export function ExamHistoryView({ navigate }: ExamHistoryViewProps) {
                 </div>
               );
             })}
+            {hasMoreAttempts && !getIsOfflineNow() && (
+              <div className="flex justify-center pt-2">
+                <button
+                  type="button"
+                  disabled={loadingOlder}
+                  onClick={() => {
+                    setLoadingOlder(true);
+                    setAttemptsLimit((prev) => prev + 50);
+                  }}
+                  className="inline-flex items-center gap-2 rounded-xl border border-border dark:border-zinc-700 bg-background hover:bg-muted/60 dark:bg-zinc-900 dark:hover:bg-zinc-800 px-4 py-2 text-xs font-semibold text-foreground dark:text-zinc-200 transition-colors disabled:opacity-60"
+                >
+                  {loadingOlder ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Clock className="h-3.5 w-3.5" />
+                  )}
+                  <span>
+                    {isRw
+                      ? loadingOlder
+                        ? "Birimo gukurura ibizamini bya kera..."
+                        : "Reba ibindi bizamini bya kera"
+                      : isFr
+                      ? loadingOlder
+                        ? "Chargement..."
+                        : "Charger des tentatives plus anciennes"
+                      : loadingOlder
+                      ? "Loading older attempts..."
+                      : "Load older attempts"}
+                  </span>
+                </button>
+              </div>
+            )}
           </div>
         )
       )}

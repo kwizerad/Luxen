@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAuthUserFromRequest } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { checkRateLimit, extractRequestIp } from "@/lib/safe-request";
-import { loadRotaRoom, toClientRoomState } from "@/lib/rota/server";
+import { canUserAccessRotaRoom, loadRotaRoom, toClientRoomState } from "@/lib/rota/server";
 
 export const dynamic = "force-dynamic";
 
@@ -26,6 +26,14 @@ export async function GET(
   const room = await loadRotaRoom(adminClient, code);
   if (!room) {
     return NextResponse.json({ error: "Room not found or expired." }, { status: 404 });
+  }
+
+  const allowed = await canUserAccessRotaRoom(adminClient, room, user.id);
+  if (!allowed) {
+    return NextResponse.json(
+      { error: "This private room is for the host's friends only." },
+      { status: 403 }
+    );
   }
 
   return NextResponse.json({ room: toClientRoomState(room, user.id) });
